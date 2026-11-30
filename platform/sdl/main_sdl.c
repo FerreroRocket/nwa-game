@@ -41,6 +41,12 @@ typedef struct {
 static color_t s_fb[FB_H][FB_W];
 static color_t s_screen[SCREEN_W * SCREEN_H];
 
+/* Desktop RAM isn't constrained; the readout leaves it out. */
+void platform_ram_info(uint32_t *static_bytes, uint32_t *window_bytes) {
+  *static_bytes = 0;
+  *window_bytes = 0;
+}
+
 void platform_present_rows(int y, int h, const color_t *rows) {
   if (y < 0 || h < 0 || y + h > FB_H) return;
   memcpy(s_fb[y], rows, (size_t)h * FB_W * sizeof(color_t));

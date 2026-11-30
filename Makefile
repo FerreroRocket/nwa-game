@@ -5,6 +5,7 @@
 #   make golden    re-record tests/golden/ after an intended rendering change
 #   make all       all three (do this before calling any change done)
 #   make run       install the .nwa on a calculator connected over USB
+#   make ram-report  RAM layout and the biggest RAM users (device build)
 #   make clean
 # Run from a POSIX shell (Git Bash on Windows). Q= for verbose output.
 
@@ -16,6 +17,13 @@ APP := app
 RAM_BUDGET_KB ?= 100
 FLASH_BUDGET_KB ?= 1024
 
+# Band height (rows rendered and pushed at a time): sizes the renderer's band
+# buffers and sets the default. Empty = the defaults in game/. Use a separate
+# BUILD dir per value (objects don't track flags), e.g.
+#   make device BUILD=build/b8 BAND_H=8
+BAND_H ?=
+BAND_CFLAGS := $(if $(BAND_H),-DR_BAND_H_MAX=$(BAND_H) -DBAND_H_DEFAULT=$(BAND_H))
+
 GAME_SRC := $(wildcard game/*.c game/*/*.c)
 COMMON_SRC := $(wildcard platform/common/*.c)
 EADK_SRC := $(wildcard platform/eadk/*.c)
@@ -23,7 +31,7 @@ SDL_SRC := $(wildcard platform/sdl/*.c)
 TEST_SRC := $(wildcard tests/*.c)
 
 .DEFAULT_GOAL := device
-.PHONY: all device desktop test golden run clean check-layering
+.PHONY: all device desktop test golden run clean check-layering ram-report
 
 all: device desktop test
 
@@ -37,10 +45,10 @@ DEVICE_DIR := $(BUILD)/device
 EADK_CFLAGS = $(eval EADK_CFLAGS := $$(shell $(NWLINK) eadk-cflags-device))$(EADK_CFLAGS)
 EADK_LDFLAGS = $(eval EADK_LDFLAGS := $$(shell $(NWLINK) eadk-ldflags-device))$(EADK_LDFLAGS)
 
-DEVICE_CFLAGS = $(EADK_CFLAGS) -std=c11 -Os -Wall -Wextra -ggdb \
+DEVICE_CFLAGS = $(EADK_CFLAGS) $(BAND_CFLAGS) -std=c11 -Os -Wall -Wextra -ggdb \
   -fno-math-errno -fdata-sections -ffunction-sections \
   -flto -fno-fat-lto-objects -fwhole-program -fvisibility=internal
-DEVICE_LDFLAGS = $(EADK_LDFLAGS) --specs=nano.specs -lm \
+DEVICE_LDFLAGS = $(EADK_LDFLAGS) --specs=nano.specs -lm -Wl,-Map=$(DEVICE_DIR)/$(APP).map \
   -Wl,-e,main -Wl,-u,eadk_app_name -Wl,-u,eadk_app_icon -Wl,-u,eadk_api_level \
   -Wl,--gc-sections -flinker-output=nolto-rel
 
@@ -73,6 +81,11 @@ $(DEVICE_DIR)/icon.o: assets/icon.png
 	@mkdir -p $(@D)
 	@echo "ICON    $<"
 	$(Q)$(NWLINK) png-icon-o $< $@
+
+# The map comes from linking the .nwa (-Wl,-Map); sizes and layout from the
+# .elf that nwlink links with its device linker script.
+ram-report: device
+	$(Q)sh tools/ram-report.sh $(DEVICE_DIR)/$(APP).elf $(DEVICE_DIR)/$(APP).map
 
 run: $(DEVICE_DIR)/$(APP).nwa
 	@echo "INSTALL $<"

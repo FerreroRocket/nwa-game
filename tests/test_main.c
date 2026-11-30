@@ -18,6 +18,11 @@ static int s_failures, s_checks;
 /* The game reads a clock only for its debug readout; tests run without one. */
 uint32_t platform_perf_micros(void) { return 0; }
 
+void platform_ram_info(uint32_t *static_bytes, uint32_t *window_bytes) {
+  *static_bytes = 0;
+  *window_bytes = 0;
+}
+
 /* Bands the game presents land here, and must cover the screen each frame. */
 static color_t s_presented[FB_H][FB_W];
 static int s_presented_rows, s_present_next_y;

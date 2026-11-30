@@ -42,25 +42,49 @@
   park crack scan; replays `cube` and `park` with goldens (shots checked by
   eye). The demo replay/test pattern are gone.
 
+- 2026-11-30: Milestone 3.5, banded rendering. No framebuffer or
+  full-screen z-buffer any more: `r_draw` queues snapped screen triangles
+  (28 B each, `R_MAX_TRIS` 384; the park peaks at ~180), and `r_render`
+  rasterises bands of 8/15/20 rows into band buffers and pushes each one
+  (`platform_present_rows`, new in both backends). Output is bit-identical:
+  the old goldens passed unchanged on the banding commit, and a unit test
+  compares park frames at every band height 1..20. Readout now: FRAME ms =
+  update + render + push, split into REN / PUSH; triangles; band height
+  (ALPHA cycles it); `RAM static/window KB` on the calculator, from linker
+  symbols. The vblank wait moved before `game_update`, out of the timings.
+  Goldens re-recorded for the new readout only (diffs confined to its box).
+  `make ram-report` lists RAM users from the linker map. Budget check now
+  measures `_heap_start - _data_section_start_ram`.
+  Static RAM (linker): band 8 = 23,260 B, 15 = 27,740 B, 20 = 30,940 B
+  (was 79,504 B). Biggest users at 20: triangle queue 10.5 KB, band z and
+  colour 6.25 KB each. Host benchmark: 8-row bands rasterise ~9% slower
+  than 15/20 (which match a whole-screen pass); pushes are the same for all.
+
 ## Known issues / open questions
 
-- Measured on a real N0120 (2026-11-30): park 5-7 ms/frame (~170-230
-  triangles), cube ~1 ms. That is update + render only (the readout excludes
-  the display push), so there is plenty of headroom in the 33 ms frame. The
-  display push itself is still unmeasured.
-- Only 21 KB of the 100 KiB RAM budget is left after the two 38.4 KB
-  buffers. A 3x2 tile renderer or a smaller z-buffer would be the fix.
+- Band height default is 20 provisionally. To choose: measure FRAME/REN/PUSH
+  on the N0120 at 8/15/20 (ALPHA), then build with that height
+  (`BAND_H_DEFAULT` and `R_BAND_H_MAX` in game/ or `make BAND_H=`) to keep
+  the RAM saving. Device ms per band height: **not measured yet.**
+- EADK's clock has 1 ms resolution, so each band's push time reads 0 or 1
+  ms; the 32-frame average is right on average but noisy frame to frame.
+- The triangle queue drops triangles past `R_MAX_TRIS` (counted in
+  `r_stats()->tris_dropped`); bigger scenes need it raised (34 B each).
+
+- Measured on a real N0120 (2026-11-30, before banding): park 5-7
+  ms/frame (~170-230 triangles), cube ~1 ms, update + render only. The new
+  readout includes the display push.
 - Thin geometry aliases (no AA): the rail's top face is sub-pixel at a
   distance and shows as dashes. The rail was made chunkier and yellow.
 - Fog uses view depth, not distance, so the screen corners fog a little
   less than the centre. Depth precision: 1/w in 16 bits, near 0.3 m;
   ~0.08 m steps at 40 m. Fine for now; avoid coplanar faces.
 - `R_MAX_VERTS` is 64 per mesh (vertex scratch); larger meshes are skipped.
-- Goldens are now ~1.1 MB (cube 4 + park 7 shots at 1x, one 2x each).
+- Goldens are ~1.1 MB (cube 4 + park 7 shots at 1x, one 2x each).
 
 - Real RAM window and free flash on the target calculator are unmeasured (see
-  CLAUDE.md, Hardware limits). To do: a debug readout of
-  `_heap_end - _data_section_start_ram` on device, then revisit the budgets.
+  CLAUDE.md, Hardware limits). The readout's RAM line now shows the window
+  on device; read it, then revisit the budgets.
 - The stack headroom left by Epsilon below the 32 KiB userland stack is
   unknown.
 - `--record` with real key presses has only been unit-tested (writer →

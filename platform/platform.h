@@ -56,4 +56,10 @@ uint32_t platform_perf_micros(void);
  * valid during the call. */
 void platform_present_rows(int y, int h, const color_t *rows);
 
+/* For the debug readout: the app's static RAM (.data + .bss) and the whole
+ * RAM window the firmware gave it (static + heap), in bytes. On the
+ * calculator the window is the real one: the .nwa is linked at install time
+ * with the firmware's bounds. Both 0 where unknown (desktop). */
+void platform_ram_info(uint32_t *static_bytes, uint32_t *window_bytes);
+
 #endif

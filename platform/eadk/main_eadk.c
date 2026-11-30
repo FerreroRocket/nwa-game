@@ -14,6 +14,14 @@ const uint32_t eadk_api_level
  * is no framebuffer: the game renders in bands and pushes each one. */
 static color_t s_row[SCREEN_W * SCREEN_SCALE];
 
+/* Defined by nwlink's linker script (see `make ram-report`). */
+extern char _data_section_start_ram[], _heap_start[], _heap_end[];
+
+void platform_ram_info(uint32_t *static_bytes, uint32_t *window_bytes) {
+  *static_bytes = (uint32_t)(_heap_start - _data_section_start_ram);
+  *window_bytes = (uint32_t)(_heap_end - _data_section_start_ram);
+}
+
 uint32_t platform_perf_micros(void) {
   return (uint32_t)(eadk_timing_millis() * 1000u);
 }
