@@ -16,7 +16,7 @@ APP := app
 RAM_BUDGET_KB ?= 100
 FLASH_BUDGET_KB ?= 1024
 
-GAME_SRC := $(wildcard game/*.c)
+GAME_SRC := $(wildcard game/*.c game/*/*.c)
 COMMON_SRC := $(wildcard platform/common/*.c)
 EADK_SRC := $(wildcard platform/eadk/*.c)
 SDL_SRC := $(wildcard platform/sdl/*.c)
@@ -38,9 +38,9 @@ EADK_CFLAGS = $(eval EADK_CFLAGS := $$(shell $(NWLINK) eadk-cflags-device))$(EAD
 EADK_LDFLAGS = $(eval EADK_LDFLAGS := $$(shell $(NWLINK) eadk-ldflags-device))$(EADK_LDFLAGS)
 
 DEVICE_CFLAGS = $(EADK_CFLAGS) -std=c11 -Os -Wall -Wextra -ggdb \
-  -fdata-sections -ffunction-sections \
+  -fno-math-errno -fdata-sections -ffunction-sections \
   -flto -fno-fat-lto-objects -fwhole-program -fvisibility=internal
-DEVICE_LDFLAGS = $(EADK_LDFLAGS) --specs=nano.specs \
+DEVICE_LDFLAGS = $(EADK_LDFLAGS) --specs=nano.specs -lm \
   -Wl,-e,main -Wl,-u,eadk_app_name -Wl,-u,eadk_app_icon -Wl,-u,eadk_api_level \
   -Wl,--gc-sections -flinker-output=nolto-rel
 
@@ -82,7 +82,10 @@ run: $(DEVICE_DIR)/$(APP).nwa
 
 HOST_CC ?= gcc
 DESKTOP_DIR := $(BUILD)/desktop
-HOST_CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -MMD -MP
+# Float results must not depend on the host (golden screenshots): no FMA
+# contraction, and sqrtf as the plain IEEE instruction.
+HOST_CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -MMD -MP \
+  -ffp-contract=off -fno-math-errno
 DESKTOP_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(GAME_SRC) $(COMMON_SRC) $(SDL_SRC))
 
 ifeq ($(OS),Windows_NT)
@@ -115,7 +118,7 @@ desktop: $(DESKTOP_BIN) $(SDL_RUNTIME)
 
 $(DESKTOP_BIN): $(DESKTOP_OBJ)
 	@echo "LD      $@"
-	$(Q)$(HOST_CC) $^ $(SDL_LIBS) -o $@
+	$(Q)$(HOST_CC) $^ $(SDL_LIBS) -lm -o $@
 
 $(DESKTOP_DIR)/obj/%.o: %.c | $(SDL_STAMP)
 	@mkdir -p $(@D)
@@ -130,47 +133,58 @@ TEST_BIN := $(TEST_DIR)/run_tests$(EXE)
 TEST_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(TEST_SRC) $(GAME_SRC) $(COMMON_SRC) \
   $(filter-out %/main_sdl.c,$(SDL_SRC)))
 
-# Golden screenshots: the demo replay must reproduce these byte for byte.
-# Every 1x shot is kept, plus the final 2x one (it checks the upscaler path;
-# 2x PNGs are 230 KB each, so not all of them are committed).
-DEMO_REPLAY := tests/replays/demo.txt
-DEMO_ARGS := --replay $(DEMO_REPLAY) --frames 120 --shot-every 30
-GOLDEN_DIR := tests/golden/demo
-GOLDEN_FILES := $(foreach f,000000 000030 000060 000090 000120,frame_$(f).png) \
-  frame_000120_2x.png
+# Golden screenshots: each replay tests/replays/NAME.txt must reproduce
+# tests/golden/NAME/ byte for byte. REPLAYS lists NAME:N, a screenshot every
+# N frames; all 1x shots are kept, plus the final 2x one (it checks the
+# upscaler path; 2x PNGs are ~230 KB, so not all are committed).
+REPLAYS := cube:30 park:50
+GOLDEN_ROOT := tests/golden
+SHOTS = $(DESKTOP_BIN) --replay tests/replays/$(1).txt --shot-every $(2) \
+  --out $(3) >/dev/null
 
 test: check-layering $(TEST_BIN) desktop
 	@echo "TEST    unit"
 	$(Q)$(TEST_BIN)
-	@echo "TEST    replay $(DEMO_REPLAY) is deterministic"
-	$(Q)rm -rf $(TEST_DIR)/shots_a $(TEST_DIR)/shots_b
-	$(Q)$(DESKTOP_BIN) $(DEMO_ARGS) --out $(TEST_DIR)/shots_a >/dev/null
-	$(Q)$(DESKTOP_BIN) $(DEMO_ARGS) --out $(TEST_DIR)/shots_b >/dev/null
-	$(Q)diff -r $(TEST_DIR)/shots_a $(TEST_DIR)/shots_b >/dev/null || \
-	  { echo "two runs of $(DEMO_REPLAY) gave different frames" >&2; exit 1; }
-	@echo "TEST    screenshots match $(GOLDEN_DIR)"
-	$(Q)fail=0; for f in $(GOLDEN_FILES); do \
-	  if [ ! -f $(GOLDEN_DIR)/$$f ]; then \
-	    echo "missing golden $(GOLDEN_DIR)/$$f" >&2; fail=1; \
-	  elif ! cmp -s $(GOLDEN_DIR)/$$f $(TEST_DIR)/shots_a/$$f; then \
-	    echo "differs: $(TEST_DIR)/shots_a/$$f vs $(GOLDEN_DIR)/$$f" >&2; fail=1; \
-	  fi; \
-	done; \
-	[ $$fail = 0 ] || { echo "if the change is intended: make golden" >&2; exit 1; }
+	$(Q)for spec in $(REPLAYS); do \
+	  r=$${spec%%:*}; n=$${spec##*:}; \
+	  echo "TEST    replay $$r: deterministic, matches $(GOLDEN_ROOT)/$$r"; \
+	  rm -rf $(TEST_DIR)/$$r $(TEST_DIR)/$$r.b; \
+	  $(call SHOTS,$$r,$$n,$(TEST_DIR)/$$r) || exit 1; \
+	  $(call SHOTS,$$r,$$n,$(TEST_DIR)/$$r.b) || exit 1; \
+	  diff -r $(TEST_DIR)/$$r $(TEST_DIR)/$$r.b >/dev/null || \
+	    { echo "two runs of replay $$r gave different frames" >&2; exit 1; }; \
+	  fail=0; found=0; \
+	  for g in $(GOLDEN_ROOT)/$$r/*.png; do \
+	    [ -f "$$g" ] || continue; found=1; \
+	    f=$(TEST_DIR)/$$r/$${g##*/}; \
+	    cmp -s "$$g" "$$f" || { echo "differs: $$f vs $$g" >&2; fail=1; }; \
+	  done; \
+	  [ $$found = 1 ] || { echo "no goldens in $(GOLDEN_ROOT)/$$r" >&2; fail=1; }; \
+	  for f in $(TEST_DIR)/$$r/*.png; do \
+	    case $$f in *_2x.png) continue;; esac; \
+	    [ -f $(GOLDEN_ROOT)/$$r/$${f##*/} ] || \
+	      { echo "missing golden for $$f" >&2; fail=1; }; \
+	  done; \
+	  [ $$fail = 0 ] || { echo "if the change is intended: make golden" >&2; exit 1; }; \
+	done
 	@echo "TEST    ok"
 
 # Re-record the golden screenshots. Look at them before committing.
 golden: desktop
-	@echo "GOLDEN  $(GOLDEN_DIR)"
-	$(Q)rm -rf $(TEST_DIR)/golden && mkdir -p $(GOLDEN_DIR)
-	$(Q)$(DESKTOP_BIN) $(DEMO_ARGS) --out $(TEST_DIR)/golden >/dev/null
-	$(Q)rm -f $(GOLDEN_DIR)/*.png
-	$(Q)for f in $(GOLDEN_FILES); do cp $(TEST_DIR)/golden/$$f $(GOLDEN_DIR)/; done
+	$(Q)for spec in $(REPLAYS); do \
+	  r=$${spec%%:*}; n=$${spec##*:}; \
+	  echo "GOLDEN  $(GOLDEN_ROOT)/$$r"; \
+	  rm -rf $(TEST_DIR)/golden/$$r $(GOLDEN_ROOT)/$$r; \
+	  mkdir -p $(GOLDEN_ROOT)/$$r; \
+	  $(call SHOTS,$$r,$$n,$(TEST_DIR)/golden/$$r) || exit 1; \
+	  cp $$(ls $(TEST_DIR)/golden/$$r/*.png | grep -v _2x) $(GOLDEN_ROOT)/$$r/; \
+	  cp $$(ls $(TEST_DIR)/golden/$$r/*_2x.png | sort | tail -n 1) $(GOLDEN_ROOT)/$$r/; \
+	done
 
 $(TEST_BIN): $(TEST_OBJ)
 	@mkdir -p $(@D)
 	@echo "LD      $@"
-	$(Q)$(HOST_CC) $^ -o $@
+	$(Q)$(HOST_CC) $^ -lm -o $@
 
 # game/ talks to the outside only through platform/platform.h and game.h.
 check-layering:

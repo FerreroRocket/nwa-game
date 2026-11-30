@@ -14,6 +14,10 @@ const uint32_t eadk_api_level
 static color_t s_fb[FB_H][FB_W];
 static color_t s_band[SCREEN_W * SCREEN_SCALE];
 
+uint32_t platform_perf_micros(void) {
+  return (uint32_t)(eadk_timing_millis() * 1000u);
+}
+
 static buttons_t read_buttons(void) {
   static const struct {
     eadk_key_t key;

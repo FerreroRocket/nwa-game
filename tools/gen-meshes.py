@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Generate game/meshes.c: the static (flash-resident) meshes.
+
+usage: python3 tools/gen-meshes.py > game/meshes.c
+
+Every face is given with the outward normal it should have; the generator
+orders each triangle's vertices so that it is counter-clockwise seen from that
+side, which is what the renderer's back-face cull expects. All shapes are
+original, simple low-poly skatepark pieces.
+"""
+import math
+
+# Colours (RGB888, emitted through the RGB565 macro).
+CUBE = [(220, 80, 70), (240, 170, 60), (90, 180, 90),
+        (70, 130, 210), (170, 90, 190), (235, 225, 210)]
+GROUND_A = (150, 150, 144)
+GROUND_B = (124, 124, 120)
+LEDGE_SIDE = (176, 96, 72)
+LEDGE_TOP = (200, 196, 186)
+RAMP_FACE = (96, 136, 176)
+RAMP_DECK = (190, 186, 176)
+RAMP_SIDE = (110, 108, 104)
+RAIL_BAR = (236, 190, 48)
+RAIL_POST = (70, 74, 84)
+
+
+class Mesh:
+    def __init__(self, name):
+        self.name = name
+        self.verts = []
+        self.tris = []
+
+    def v(self, p):
+        p = tuple(round(c, 6) for c in p)
+        if p in self.verts:
+            return self.verts.index(p)
+        self.verts.append(p)
+        return len(self.verts) - 1
+
+    def tri(self, a, b, c, normal, color):
+        ia, ib, ic = self.v(a), self.v(b), self.v(c)
+        A, B, C = self.verts[ia], self.verts[ib], self.verts[ic]
+        e1 = [B[i] - A[i] for i in range(3)]
+        e2 = [C[i] - A[i] for i in range(3)]
+        n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
+             e1[0] * e2[1] - e1[1] * e2[0])
+        d = sum(n[i] * normal[i] for i in range(3))
+        assert abs(d) > 1e-9, f"{self.name}: degenerate or edge-on face"
+        if d < 0:
+            ib, ic = ic, ib
+        self.tris.append((ia, ib, ic, color))
+
+    def quad(self, a, b, c, d, normal, color):
+        """Convex quad a-b-c-d in order around its edge."""
+        self.tri(a, b, c, normal, color)
+        self.tri(a, c, d, normal, color)
+
+    def bounds(self):
+        lo = [min(v[i] for v in self.verts) for i in range(3)]
+        hi = [max(v[i] for v in self.verts) for i in range(3)]
+        c = [(lo[i] + hi[i]) / 2 for i in range(3)]
+        r = max(math.dist(c, v) for v in self.verts)
+        return c, r * 1.001 + 1e-4
+
+
+def box(m, x0, x1, y0, y1, z0, z1, colors, skip=()):
+    """Axis-aligned box. colors: dict face -> rgb, faces +x -x +y -y +z -z."""
+    faces = {
+        '+x': ((x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1), (1, 0, 0)),
+        '-x': ((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0), (-1, 0, 0)),
+        '+y': ((x0, y1, z0), (x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (0, 1, 0)),
+        '-y': ((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), (0, -1, 0)),
+        '+z': ((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), (0, 0, 1)),
+        '-z': ((x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (x1, y0, z0), (0, 0, -1)),
+    }
+    for k, (a, b, c, d, n) in faces.items():
+        if k not in skip:
+            m.quad(a, b, c, d, n, colors[k] if isinstance(colors, dict) else colors)
+
+
+def cube():
+    m = Mesh('cube')
+    s = 0.8
+    names = ['+x', '-x', '+y', '-y', '+z', '-z']
+    box(m, -s, s, -s, s, -s, s, dict(zip(names, CUBE)))
+    return m
+
+
+def ground_block():
+    """Two by two 4 m checker tiles; instanced to tile the ground."""
+    m = Mesh('ground_block')
+    t = 4.0
+    for i in range(2):
+        for j in range(2):
+            col = GROUND_A if (i + j) % 2 == 0 else GROUND_B
+            x0, z0 = i * t, j * t
+            m.quad((x0, 0, z0), (x0 + t, 0, z0), (x0 + t, 0, z0 + t),
+                   (x0, 0, z0 + t), (0, 1, 0), col)
+    return m
+
+
+def ledge():
+    """Box ledge: 1.2 m wide, 0.5 m tall, 5 m long, along z. No bottom."""
+    m = Mesh('ledge')
+    side = {'+x': LEDGE_SIDE, '-x': LEDGE_SIDE, '+z': LEDGE_SIDE,
+            '-z': LEDGE_SIDE, '+y': LEDGE_TOP}
+    box(m, -0.6, 0.6, 0.0, 0.5, -2.5, 2.5, side, skip=('-y',))
+    return m
+
+
+def quarter_pipe():
+    """Quarter pipe facing +z: a circular transition of radius R rising from
+    the ground at z=0 to vertical at z=-R, a flat deck behind it, a back wall
+    and two side walls. No bottom."""
+    m = Mesh('quarter_pipe')
+    R, deck, half_w, segs = 2.0, 1.2, 3.0, 6
+    # Arc points in (z, y); the arc's centre is (z=0, y=R).
+    arc = [(-R * math.sin(a), R - R * math.cos(a))
+           for a in (math.pi / 2 * i / segs for i in range(segs + 1))]
+    for i in range(segs):
+        (za, ya), (zb, yb) = arc[i], arc[i + 1]
+        # Normal of the chord, pointing at the arc's centre (up and toward +z).
+        mid_a = math.pi / 2 * (i + 0.5) / segs
+        n = (0, math.cos(mid_a), math.sin(mid_a))
+        m.quad((-half_w, ya, za), (half_w, ya, za), (half_w, yb, zb),
+               (-half_w, yb, zb), n, RAMP_FACE)
+    zb_back = -R - deck
+    m.quad((-half_w, R, -R), (half_w, R, -R), (half_w, R, zb_back),
+           (-half_w, R, zb_back), (0, 1, 0), RAMP_DECK)
+    m.quad((-half_w, 0, zb_back), (half_w, 0, zb_back), (half_w, R, zb_back),
+           (-half_w, R, zb_back), (0, 0, -1), RAMP_SIDE)
+    # Side walls: fan from the back-bottom corner, which sees the whole
+    # profile (checked by the convexity assert in Mesh.tri).
+    profile = arc + [(zb_back, R)]
+    corner = (zb_back, 0.0)
+    for x, nx in ((-half_w, -1), (half_w, 1)):
+        for i in range(len(profile) - 1):
+            (za, ya), (zb, yb) = profile[i], profile[i + 1]
+            m.tri((x, corner[1], corner[0]), (x, ya, za), (x, yb, zb),
+                  (nx, 0, 0), RAMP_SIDE)
+    return m
+
+
+def rail():
+    """Flat-bar rail along z: a 6 m bar on two posts."""
+    m = Mesh('rail')
+    box(m, -0.1, 0.1, 0.5, 0.7, -3.0, 3.0, RAIL_BAR)
+    for z in (-2.4, 2.4):
+        box(m, -0.06, 0.06, 0.0, 0.5, z - 0.06, z + 0.06, RAIL_POST,
+            skip=('+y', '-y'))
+    return m
+
+
+def fmt(x):
+    s = f"{x:.6f}".rstrip('0')
+    return (s + '0' if s.endswith('.') else s) + 'f'
+
+
+def emit(m):
+    c, r = m.bounds()
+    out = [f"static const vec3_t k_{m.name}_verts[] = {{"]
+    for v in m.verts:
+        out.append(f"    {{{fmt(v[0])}, {fmt(v[1])}, {fmt(v[2])}}},")
+    out.append("};")
+    out.append(f"static const mesh_tri_t k_{m.name}_tris[] = {{")
+    for a, b, cc, col in m.tris:
+        out.append(f"    {{{{{a}, {b}, {cc}}}, RGB565({col[0]}, {col[1]}, {col[2]})}},")
+    out.append("};")
+    out.append(f"const mesh_t mesh_{m.name} = {{")
+    out.append(f"    k_{m.name}_verts, k_{m.name}_tris, {len(m.verts)}, {len(m.tris)},")
+    out.append(f"    {{{fmt(c[0])}, {fmt(c[1])}, {fmt(c[2])}}}, {fmt(r)}}};")
+    return "\n".join(out)
+
+
+def main():
+    meshes = [cube(), ground_block(), ledge(), quarter_pipe(), rail()]
+    for m in meshes:
+        assert len(m.verts) <= 64, m.name  # R_MAX_VERTS
+    print("/* Generated by tools/gen-meshes.py. Do not edit by hand. */")
+    print('#include "meshes.h"\n')
+    print("\n\n".join(emit(m) for m in meshes))
+
+
+if __name__ == '__main__':
+    main()

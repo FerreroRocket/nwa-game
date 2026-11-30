@@ -41,4 +41,12 @@ enum {
 };
 #define BTN_COUNT 9
 
+/* Free-running microsecond counter, implemented by each backend. For
+ * performance readouts ONLY: game state must never depend on it, or replays
+ * stop being deterministic. Headless desktop runs (replays) always return 0,
+ * so screenshots of a readout are reproducible. Resolution is 1 ms on the
+ * calculator (EADK only has a millisecond clock). Wraps after ~71 minutes;
+ * differences of two readings are still correct across the wrap. */
+uint32_t platform_perf_micros(void);
+
 #endif

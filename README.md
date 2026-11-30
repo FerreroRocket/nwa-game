@@ -4,7 +4,11 @@ A game for the NumWorks N0120 calculator, built as an external app (`.nwa`)
 in C with EADK, with an SDL2 desktop build of the same code.
 
 Runs on a real N0120 (installed from `build/device/app.nwa`). There is no
-game yet, only a test pattern with a dot you move with the arrow keys.
+game yet. The current build shows two test scenes for the software 3D
+renderer (`game/render/`): a spinning cube, and a small skatepark you walk
+around. OK switches scene, Shift toggles a readout of ms per frame and
+triangles drawn, and in the park the arrows walk (up/down) and turn
+(left/right).
 
 ```sh
 make device    # build/device/app.nwa: upload at https://my.numworks.com/apps
@@ -20,8 +24,7 @@ make all       # everything; run before committing
 build/desktop/game                           # play in a window (Esc quits)
 build/desktop/game --record captures/me.txt  # play and save your inputs
 # replay headlessly and save 160x120 + 320x240 PNGs every 30 frames
-build/desktop/game --replay tests/replays/demo.txt --frames 120 \
-    --shot-every 30 --out shots/
+build/desktop/game --replay tests/replays/park.txt --shot-every 30 --out shots/
 ```
 
 Keys: arrows, Enter/Z = OK, Backspace/X = Back, LShift = Shift,
@@ -34,9 +37,11 @@ seed 1
 120 end
 ```
 
-The same replay always gives the same frames. `make test` compares the demo
-replay's screenshots with `tests/golden/demo/`. After an intended visual
-change, run `make golden` and commit the new images.
+The same replay always gives the same frames. `make test` compares the
+screenshots of each replay in `tests/replays/` listed in the Makefile's
+`REPLAYS` with `tests/golden/<name>/`. After an intended visual change, run
+`make golden` and commit the new images. Meshes are generated: edit
+`tools/gen-meshes.py`, then `python3 tools/gen-meshes.py > game/meshes.c`.
 
 Needs `arm-none-eabi-gcc`, Node.js (for `nwlink`), a host `gcc`, and SDL2
 (fetched automatically on Windows; `libsdl2-dev` / `brew install sdl2`

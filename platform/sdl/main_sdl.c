@@ -39,6 +39,18 @@ typedef struct {
 static color_t s_fb[FB_H][FB_W];
 static color_t s_screen[SCREEN_W * SCREEN_H];
 
+/* Real clock only with a window; headless runs read 0 so replays (and
+ * screenshots of the debug readout) are deterministic. */
+static bool s_perf_clock;
+
+uint32_t platform_perf_micros(void) {
+  if (!s_perf_clock) return 0;
+  static Uint64 freq;
+  if (!freq) freq = SDL_GetPerformanceFrequency();
+  Uint64 t = SDL_GetPerformanceCounter();
+  return (uint32_t)((t / freq) * 1000000u + (t % freq) * 1000000u / freq);
+}
+
 static void usage(const char *argv0) {
   fprintf(stderr,
           "usage: %s [options]\n"
@@ -248,6 +260,7 @@ int main(int argc, char **argv) {
     return 1;
   }
 
+  s_perf_clock = !o.headless;
   game_init(seed);
   int status = 0;
   uint32_t frame = 0;

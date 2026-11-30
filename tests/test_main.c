@@ -3,12 +3,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <math.h>
+
 #include "../game/game.h"
+#include "../game/meshes.h"
+#include "../game/render/math3d.h"
+#include "../game/render/raster.h"
 #include "../platform/common/upscale.h"
 #include "../platform/sdl/png.h"
 #include "../platform/sdl/replay.h"
 
 static int s_failures, s_checks;
+
+/* The game reads a clock only for its debug readout; tests run without one. */
+uint32_t platform_perf_micros(void) { return 0; }
 
 #define CHECK(cond)                                              \
   do {                                                           \
@@ -150,6 +158,284 @@ static void test_replay_roundtrip(void) {
   replay_free(&r);
 }
 
+static bool near_eq(float a, float b, float eps) { return fabsf(a - b) <= eps; }
+
+static void test_trig(void) {
+  float worst = 0.0f;
+  for (int i = -2000; i <= 2000; i++) {
+    float a = (float)i * 0.01f; /* -20 .. 20 rad */
+    float e1 = fabsf(m_sinf(a) - (float)sin(a));
+    float e2 = fabsf(m_cosf(a) - (float)cos(a));
+    if (e1 > worst) worst = e1;
+    if (e2 > worst) worst = e2;
+  }
+  CHECK(worst < 2e-6f);
+}
+
+static void test_projection(void) {
+  vec3_t eye = v3(1.0f, 2.0f, 5.0f), target = v3(1.0f, 0.5f, -3.0f);
+  mat4_t view = m4_look_at(eye, target, v3(0.0f, 1.0f, 0.0f));
+  mat4_t proj = m4_perspective(DEG2RAD(60.0f), 4.0f / 3.0f, 0.5f, 40.0f);
+  mat4_t vp = m4_mul(&proj, &view);
+  /* The eye sits at the view-space origin. */
+  vec4_t e = m4_mul_point(&view, eye);
+  CHECK(near_eq(e.x, 0, 1e-5f) && near_eq(e.y, 0, 1e-5f) &&
+        near_eq(e.z, 0, 1e-5f));
+  /* The target lands at the screen centre, in front of the camera. */
+  vec4_t t = m4_mul_point(&vp, target);
+  CHECK(near_eq(t.x / t.w, 0, 1e-5f) && near_eq(t.y / t.w, 0, 1e-5f));
+  CHECK(t.w > 0.0f);
+  /* Points on the near / far planes map to z/w = -1 / +1. */
+  vec3_t f = v3_normalize(v3_sub(target, eye));
+  vec4_t n = m4_mul_point(&vp, v3_add(eye, v3_scale(f, 0.5f)));
+  vec4_t r = m4_mul_point(&vp, v3_add(eye, v3_scale(f, 40.0f)));
+  CHECK(near_eq(n.z / n.w, -1.0f, 1e-4f));
+  CHECK(near_eq(r.z / r.w, 1.0f, 1e-3f));
+  CHECK(near_eq(n.w, 0.5f, 1e-5f)); /* w = distance in front */
+  /* Up in the world is up on screen; right is right. */
+  vec4_t up = m4_mul_point(&vp, v3_add(target, v3(0, 1, 0)));
+  CHECK(up.y / up.w > 0.0f);
+  vec4_t rt = m4_mul_point(&vp, v3_add(target, v3(1, 0, 0)));
+  CHECK(rt.x / rt.w > 0.0f);
+  /* Rigid inverse undoes the transform. */
+  mat4_t ry = m4_rotate_y(0.7f), rx = m4_rotate_x(-1.1f);
+  mat4_t m = m4_mul(&ry, &rx);
+  mat4_t tr = m4_translate(v3(3, -2, 1));
+  m = m4_mul(&tr, &m);
+  vec3_t p = v3(0.3f, 1.7f, -2.2f);
+  vec4_t q = m4_mul_point(&m, p);
+  vec3_t back = m4_rigid_inverse_point(&m, v3(q.x, q.y, q.z));
+  CHECK(near_eq(back.x, p.x, 1e-5f) && near_eq(back.y, p.y, 1e-5f) &&
+        near_eq(back.z, p.z, 1e-5f));
+}
+
+static r_camera_t test_camera(void) {
+  r_camera_t c = {0};
+  c.eye = v3(0, 0, 5);
+  c.target = v3(0, 0, 0);
+  c.fovy_deg = 60;
+  c.near = 0.5f;
+  c.fog_start = 30;
+  c.fog_end = 40;
+  c.light_dir = v3(0, -1, 0);
+  c.ambient = 0.5f;
+  c.sky = 0x0000;
+  return c;
+}
+
+static int count_color(color_t fb[FB_H][FB_W], color_t c) {
+  int n = 0;
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) n += fb[y][x] == c;
+  return n;
+}
+
+/* Triangles sharing edges must cover every pixel centre exactly once: no
+ * cracks (pixels left at the clear colour) and no double coverage (counted
+ * by pixels_covered, which is taken before the depth test). */
+static void test_fill_rule(void) {
+  static color_t fb[FB_H][FB_W];
+  r_camera_t cam = test_camera();
+  const float iw[3] = {1, 1, 1};
+
+  /* Full-screen quad as two triangles, edges exactly on pixel boundaries. */
+  r_begin(fb, &cam);
+  const float q1[3][2] = {{0, 0}, {160, 0}, {160, 120}};
+  const float q2[3][2] = {{0, 0}, {160, 120}, {0, 120}};
+  r_fill_test_triangle(q1, iw, 0x1234);
+  r_fill_test_triangle(q2, iw, 0x5678);
+  CHECK(r_stats()->pixels_covered == FB_W * FB_H);
+  CHECK(count_color(fb, 0x0000) == 0);
+
+  /* Jittered grid larger than the screen, both windings, irrational-ish
+   * coordinates so edges pass through pixel centres at sub-pixel offsets. */
+  r_begin(fb, &cam);
+  enum { GX = 9, GY = 7 };
+  float pts[GY][GX][2];
+  uint32_t rng = 12345;
+  for (int j = 0; j < GY; j++) {
+    for (int i = 0; i < GX; i++) {
+      rng = rng * 1103515245u + 12345u;
+      float jx = (float)((rng >> 8) % 1000) / 1000.0f - 0.5f;
+      rng = rng * 1103515245u + 12345u;
+      float jy = (float)((rng >> 8) % 1000) / 1000.0f - 0.5f;
+      bool edge = i == 0 || j == 0 || i == GX - 1 || j == GY - 1;
+      pts[j][i][0] = -10.0f + (float)i * 22.5f + (edge ? 0 : jx * 12.0f);
+      pts[j][i][1] = -10.0f + (float)j * 23.33f + (edge ? 0 : jy * 12.0f);
+    }
+  }
+  for (int j = 0; j + 1 < GY; j++) {
+    for (int i = 0; i + 1 < GX; i++) {
+      const float a[3][2] = {{pts[j][i][0], pts[j][i][1]},
+                             {pts[j][i + 1][0], pts[j][i + 1][1]},
+                             {pts[j + 1][i + 1][0], pts[j + 1][i + 1][1]}};
+      const float b[3][2] = {{pts[j][i][0], pts[j][i][1]},
+                             {pts[j + 1][i][0], pts[j + 1][i][1]},
+                             {pts[j + 1][i + 1][0], pts[j + 1][i + 1][1]}};
+      r_fill_test_triangle(a, iw, (color_t)(0x0841 * ((i + j) % 7 + 1)));
+      r_fill_test_triangle(b, iw, (color_t)(0x1082 * ((i + j) % 5 + 1)));
+    }
+  }
+  CHECK(r_stats()->pixels_covered == FB_W * FB_H);
+  CHECK(count_color(fb, 0x0000) == 0);
+
+  /* A fan of thin triangles around an off-centre point: no overlap. */
+  r_begin(fb, &cam);
+  const int N = 37;
+  float cx = 80.37f, cy = 59.71f, prevx = cx + 50.0f, prevy = cy;
+  for (int k = 1; k <= N; k++) {
+    float a = 2.0f * M_PI_F * (float)k / (float)N;
+    float x = cx + 50.0f * m_cosf(a), y = cy + 50.0f * m_sinf(a);
+    if (k == N) {
+      x = cx + 50.0f;
+      y = cy;
+    }
+    const float t[3][2] = {{cx, cy}, {prevx, prevy}, {x, y}};
+    r_fill_test_triangle(t, iw, 0xFFFF);
+    prevx = x;
+    prevy = y;
+  }
+  CHECK(r_stats()->pixels_covered == (uint32_t)count_color(fb, 0xFFFF));
+  CHECK(fb[60][80] == 0xFFFF);
+}
+
+static void test_depth_order(void) {
+  static color_t fb[FB_H][FB_W];
+  r_camera_t cam = test_camera();
+  const float t[3][2] = {{10, 10}, {150, 20}, {60, 110}};
+  const float nearz[3] = {1.0f, 1.0f, 1.0f}, farz[3] = {0.5f, 0.5f, 0.5f};
+  for (int order = 0; order < 2; order++) {
+    r_begin(fb, &cam);
+    if (order == 0) {
+      r_fill_test_triangle(t, nearz, 0x1111);
+      r_fill_test_triangle(t, farz, 0x2222);
+    } else {
+      r_fill_test_triangle(t, farz, 0x2222);
+      r_fill_test_triangle(t, nearz, 0x1111);
+    }
+    CHECK(count_color(fb, 0x2222) == 0);
+    CHECK(count_color(fb, 0x1111) > 3000);
+  }
+  /* Through the full pipeline: a cube in front of a cube. */
+  r_begin(fb, &cam);
+  mat4_t front = m4_translate(v3(0, 0, 1)), back = m4_translate(v3(0, 0, -3));
+  r_draw(&mesh_cube, &front);
+  color_t centre_front = fb[60][80];
+  r_begin(fb, &cam);
+  r_draw(&mesh_cube, &back);
+  r_draw(&mesh_cube, &front);
+  CHECK(fb[60][80] == centre_front);
+  r_begin(fb, &cam);
+  r_draw(&mesh_cube, &front);
+  r_draw(&mesh_cube, &back);
+  CHECK(fb[60][80] == centre_front);
+  /* Only the 2 front-facing triangles of the +z face are visible head on. */
+  r_begin(fb, &cam);
+  r_draw(&mesh_cube, &front);
+  CHECK(r_stats()->tris_drawn == 2);
+}
+
+/* A camera inside the cube sees nothing (all faces are back faces), and a
+ * camera close enough to cut the cube with the near plane still draws it. */
+static void test_cull_and_near_clip(void) {
+  static color_t fb[FB_H][FB_W];
+  r_camera_t cam = test_camera();
+  mat4_t id = m4_identity();
+  cam.eye = v3(0.1f, 0.2f, 0.3f);
+  r_begin(fb, &cam);
+  r_draw(&mesh_cube, &id);
+  CHECK(count_color(fb, 0x0000) == FB_W * FB_H);
+  /* Eye 0.9 from the centre, near 0.5: the +z face is 0.1 away, so it is
+   * clipped away and the faces behind it... are back faces. Look at an edge
+   * instead, from outside, close enough that the near plane cuts through. */
+  cam.eye = v3(0.95f, 0.95f, 1.0f);
+  cam.target = v3(0.0f, 0.0f, 0.0f);
+  r_begin(fb, &cam);
+  r_draw(&mesh_cube, &id);
+  int covered = FB_W * FB_H - count_color(fb, 0x0000);
+  CHECK(covered > FB_W * FB_H / 2);
+  CHECK(r_stats()->pixels_covered == (uint32_t)covered);
+}
+
+/* A level camera over a ground quad that extends far behind it: the quad
+ * crosses the near plane, and must fill the screen exactly below the horizon
+ * (it ends at the far plane, 40 m, which is a few rows below the centre). */
+static const vec3_t k_quad_verts[] = {
+    {-100, 0, -100}, {-100, 0, 100}, {100, 0, 100}, {100, 0, -100}};
+static const mesh_tri_t k_quad_tris[] = {{{0, 1, 2}, 0x07E0},
+                                         {{0, 2, 3}, 0x07E0}};
+static const mesh_t k_quad = {k_quad_verts, k_quad_tris, 4, 2, {0, 0, 0},
+                              142.0f};
+
+static void test_near_clip_ground(void) {
+  static color_t fb[FB_H][FB_W];
+  r_camera_t cam = test_camera();
+  cam.eye = v3(0.0f, 1.0f, 0.0f);
+  cam.target = v3(0.0f, 1.0f, -1.0f);
+  cam.fog_start = 39.9f;
+  mat4_t id = m4_identity();
+  r_begin(fb, &cam);
+  r_draw(&k_quad, &id);
+  int sky_low = 0, ground_high = 0;
+  for (int x = 0; x < FB_W; x++) {
+    for (int y = 0; y < FB_H / 2; y++) ground_high += fb[y][x] != 0x0000;
+    for (int y = 66; y < FB_H; y++) sky_low += fb[y][x] == 0x0000;
+  }
+  CHECK(ground_high == 0);
+  CHECK(sky_low == 0);
+  CHECK(r_stats()->tris_drawn == 2);
+}
+
+/* A wall at x = 0.2 running past a camera that looks down -z (near 0.5).
+ * Clipped at the near plane, the wall's nearest visible point is 0.5 in
+ * front, at x_ndc = 0.2 * (f / aspect) / 0.5 = 0.52, so it must not reach
+ * past screen column 80 * 1.52 = 121.6. Without near clipping (and the
+ * renderer's w >= near safety clamp) it reaches the right edge. */
+static const vec3_t k_wall_verts[] = {
+    {0.2f, -5, 5}, {0.2f, -5, -5}, {0.2f, 5, -5}, {0.2f, 5, 5}};
+static const mesh_tri_t k_wall_tris[] = {{{0, 2, 1}, 0x07E0},
+                                         {{0, 3, 2}, 0x07E0}};
+static const mesh_t k_wall = {k_wall_verts, k_wall_tris, 4, 2, {0.2f, 0, 0},
+                              7.1f};
+
+static void test_near_clip_wall(void) {
+  static color_t fb[FB_H][FB_W];
+  r_camera_t cam = test_camera();
+  cam.eye = v3(0.0f, 0.0f, 0.0f);
+  cam.target = v3(0.0f, 0.0f, -1.0f);
+  mat4_t id = m4_identity();
+  r_begin(fb, &cam);
+  r_draw(&k_wall, &id);
+  int beyond = 0, drawn = 0;
+  for (int y = 0; y < FB_H; y++) {
+    for (int x = 0; x < FB_W; x++) {
+      drawn += fb[y][x] != 0x0000;
+      beyond += x >= 122 && fb[y][x] != 0x0000;
+    }
+  }
+  CHECK(drawn > 1000);
+  CHECK(beyond == 0);
+  CHECK(fb[60][121] != 0x0000);
+}
+
+/* The park ground must have no cracks: below the horizon, no pixel may be
+ * the sky colour (top-left pixel, debug readout off). */
+static void test_park_no_cracks(void) {
+  static color_t fb[FB_H][FB_W];
+  game_init(0);
+  game_update(BTN_OK); /* switch to the park */
+  for (int f = 0; f < 120; f++) {
+    buttons_t b = f < 40 ? BTN_UP : f < 70 ? BTN_LEFT : BTN_UP | BTN_RIGHT;
+    game_update(b);
+    game_render(fb);
+    color_t sky = fb[0][0];
+    int bad = 0;
+    for (int y = FB_H * 2 / 3; y < FB_H; y++)
+      for (int x = 0; x < FB_W; x++) bad += fb[y][x] == sky;
+    CHECK(bad == 0);
+  }
+}
+
 /* Same seed + same inputs must give the same frames. */
 static void test_game_deterministic(void) {
   static color_t a[FB_H][FB_W], b[FB_H][FB_W];
@@ -171,6 +457,14 @@ int main(void) {
   test_replay_key_name();
   test_replay_roundtrip();
   test_game_deterministic();
+  test_trig();
+  test_projection();
+  test_fill_rule();
+  test_depth_order();
+  test_cull_and_near_clip();
+  test_near_clip_ground();
+  test_near_clip_wall();
+  test_park_no_cracks();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }
