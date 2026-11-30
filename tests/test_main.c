@@ -6,11 +6,13 @@
 #include <math.h>
 
 #include "../game/camera.h"
+#include "../game/flick.h"
 #include "../game/game.h"
 #include "../game/game_debug.h"
 #include "../game/meshes.h"
 #include "../game/park.h"
 #include "../game/skater.h"
+#include "../game/tricks.h"
 #include "../game/tuning.h"
 #include "../game/render/math3d.h"
 #include "../game/render/raster.h"
@@ -558,7 +560,7 @@ static void sim_reset(sim_t *m, float x, float z, float yaw) {
 }
 
 static skater_input_t inp(bool push, bool left, bool right, bool brake) {
-  skater_input_t in = {push, left, right, brake};
+  skater_input_t in = {push, left, right, brake, 0.0f, false};
   return in;
 }
 
@@ -903,6 +905,235 @@ static void test_park_matches_meshes(void) {
   CHECK(lowest == 0.0f);
 }
 
+/* ---- flick tricks ---- */
+
+/* Feeds `frames` rendered frames of held buttons (TICKS_PER_FRAME ticks
+ * each) into the recogniser; returns how many ticks completed from -> to,
+ * and the last flick time in *flick_s. */
+static int flick_frames(flick_t *f, buttons_t held, int frames, int from,
+                        int to, float *flick_s) {
+  int hits = 0;
+  for (int i = 0; i < frames * TICKS_PER_FRAME; i++) {
+    flick_push(f, held);
+    hits += flick_gesture(f, from, to, flick_s);
+  }
+  return hits;
+}
+
+static void test_flick_recogniser(void) {
+  flick_t f;
+  float fs = -1.0f;
+  /* 2 for 3 frames, straight onto 8: one match, the quickest flick. */
+  flick_reset(&f);
+  CHECK(flick_frames(&f, BTN_NUM(2), 3, 2, 8, &fs) == 0);
+  CHECK(flick_frames(&f, BTN_NUM(8), 3, 2, 8, &fs) == 1);
+  CHECK(fs == TICK_DT);
+  CHECK(flick_pop_speed(fs) == POP_SPEED_MAX);
+  /* Through neutral (no key) for 2 frames, and through 5: still a match,
+   * slower, so a lower pop. */
+  flick_reset(&f);
+  flick_frames(&f, BTN_NUM(2), 2, 2, 8, &fs);
+  flick_frames(&f, 0, 1, 2, 8, &fs);
+  flick_frames(&f, BTN_NUM(5), 1, 2, 8, &fs);
+  CHECK(flick_frames(&f, BTN_NUM(8), 1, 2, 8, &fs) == 1);
+  CHECK(fs == 5.0f * TICK_DT);
+  CHECK(flick_pop_speed(fs) < POP_SPEED_MAX &&
+        flick_pop_speed(fs) > POP_SPEED_MIN);
+  /* Too slow: 0.3 s of neutral between 2 and 8 is nothing. */
+  flick_reset(&f);
+  flick_frames(&f, BTN_NUM(2), 3, 2, 8, &fs);
+  flick_frames(&f, 0, 9, 2, 8, &fs);
+  CHECK(flick_frames(&f, BTN_NUM(8), 3, 2, 8, &fs) == 0);
+  /* Just inside the window (5 neutral frames = 11 ticks), just outside (6). */
+  flick_reset(&f);
+  flick_frames(&f, BTN_NUM(2), 1, 2, 8, &fs);
+  flick_frames(&f, 0, 5, 2, 8, &fs);
+  CHECK(flick_frames(&f, BTN_NUM(8), 1, 2, 8, &fs) == 1);
+  CHECK(fs <= FLICK_WINDOW && flick_pop_speed(fs) > POP_SPEED_MIN - 1e-4f);
+  flick_reset(&f);
+  flick_frames(&f, BTN_NUM(2), 1, 2, 8, &fs);
+  flick_frames(&f, 0, 6, 2, 8, &fs);
+  CHECK(flick_frames(&f, BTN_NUM(8), 1, 2, 8, &fs) == 0);
+  /* Another key on the way spoils it: 2, 4, 7 isn't 2->7. */
+  flick_reset(&f);
+  flick_frames(&f, BTN_NUM(2), 2, 2, 7, &fs);
+  flick_frames(&f, BTN_NUM(4), 1, 2, 7, &fs);
+  CHECK(flick_frames(&f, BTN_NUM(7), 2, 2, 7, &fs) == 0);
+  /* Rolling: 8 pressed while 2 is still held reads as arriving at 8, and
+   * an arrow held throughout changes nothing. */
+  flick_reset(&f);
+  flick_frames(&f, BTN_LEFT | BTN_NUM(2), 2, 2, 8, &fs);
+  CHECK(flick_frames(&f, BTN_LEFT | BTN_NUM(2) | BTN_NUM(8), 1, 2, 8, &fs) ==
+        1);
+  CHECK(f.stick == 8);
+  CHECK(flick_frames(&f, BTN_LEFT | BTN_NUM(8), 2, 2, 8, &fs) == 0);
+  /* Wrong order is the other gesture. */
+  flick_reset(&f);
+  flick_frames(&f, BTN_NUM(8), 2, 2, 8, &fs);
+  CHECK(flick_frames(&f, BTN_NUM(2), 2, 2, 8, &fs) == 0);
+  CHECK(flick_mirror(2) == 8 && flick_mirror(7) == 3 && flick_mirror(4) == 6 &&
+        flick_mirror(0) == 0);
+}
+
+/* Skater + tricks, ticked the way game_update() does it. */
+typedef struct {
+  skater_t sk;
+  tricks_t tr;
+  float max_y;
+} trick_sim_t;
+
+static void trick_sim_reset(trick_sim_t *m, float speed, bool fakie) {
+  memset(m, 0, sizeof *m);
+  /* Open ground, nose toward -z; rolling forward, or backward if fakie. */
+  skater_reset(&m->sk, 12.0f, 20.0f, 0.0f);
+  m->sk.vel = v3(0.0f, 0.0f, fakie ? speed : -speed);
+  m->sk.fakie = fakie;
+  tricks_reset(&m->tr, &m->sk);
+}
+
+static void trick_sim_frames(trick_sim_t *m, buttons_t held, int frames) {
+  for (int i = 0; i < frames * TICKS_PER_FRAME; i++) {
+    skater_input_t in = {0};
+    tricks_input(&m->tr, &m->sk, held, &in);
+    skater_step(&m->sk, in);
+    tricks_after_step(&m->tr, &m->sk);
+    if (m->sk.pos.y > m->max_y) m->max_y = m->sk.pos.y;
+  }
+}
+
+/* Plays from -> to (2 frames each), then rolls on until landed (up to
+ * 2 s); returns the first trick of the air, or -1 if nothing popped. */
+static int trick_sim_flick(trick_sim_t *m, int from, int to, int gap) {
+  trick_sim_frames(m, BTN_NUM(from), 2);
+  trick_sim_frames(m, 0, gap);
+  trick_sim_frames(m, BTN_NUM(to), 2);
+  int first = m->tr.combo_n ? m->tr.combo[0] : -1;
+  for (int i = 0; i < 60 && !m->sk.grounded; i++) trick_sim_frames(m, 0, 1);
+  return first;
+}
+
+static void test_tricks_gestures(void) {
+  static const struct {
+    int from, to, trick;
+  } k[] = {{2, 8, TRICK_OLLIE},    {8, 2, TRICK_NOLLIE},
+           {2, 7, TRICK_KICKFLIP}, {2, 9, TRICK_HEELFLIP},
+           {2, 1, TRICK_POP_SHOVE}, {2, 3, TRICK_FS_SHOVE}};
+  trick_sim_t m;
+  for (int fakie = 0; fakie < 2; fakie++) {
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+      /* Regular: as listed. Fakie: the stick turned 180 degrees. */
+      int from = fakie ? flick_mirror(k[i].from) : k[i].from;
+      int to = fakie ? flick_mirror(k[i].to) : k[i].to;
+      trick_sim_reset(&m, 4.0f, fakie);
+      int got = trick_sim_flick(&m, from, to, 0);
+      CHECK(got == k[i].trick);
+      CHECK(m.sk.pops == 1 && m.sk.landings == 1);
+      CHECK(m.sk.land_quality == LAND_CLEAN);
+      CHECK(m.tr.fakie == (fakie != 0));
+      CHECK(m.tr.total == k_tricks[k[i].trick].score);
+      if (got != k[i].trick)
+        fprintf(stderr, "  %s %d->%d gave %d\n", fakie ? "fakie" : "regular",
+                from, to, got);
+    }
+  }
+  /* Fakie, the unmirrored kickflip gesture (2->7) is no trick at all, and
+   * 2->8 is a nollie (it pops the nose, now the trailing end). */
+  trick_sim_reset(&m, 4.0f, true);
+  CHECK(trick_sim_flick(&m, 2, 7, 0) == -1 && m.sk.pops == 0);
+  trick_sim_reset(&m, 4.0f, true);
+  CHECK(trick_sim_flick(&m, 2, 8, 0) == TRICK_NOLLIE);
+  /* Too slow: nothing pops. */
+  trick_sim_reset(&m, 4.0f, false);
+  CHECK(trick_sim_flick(&m, 2, 7, 10) == -1 && m.sk.pops == 0 &&
+        m.sk.grounded);
+  /* Standing still works too. */
+  trick_sim_reset(&m, 0.0f, false);
+  CHECK(trick_sim_flick(&m, 2, 8, 0) == TRICK_OLLIE && m.sk.landings == 1);
+}
+
+/* A quicker flick pops higher. */
+static void test_tricks_pop_height(void) {
+  trick_sim_t fast, slow;
+  trick_sim_reset(&fast, 4.0f, false);
+  trick_sim_flick(&fast, 2, 8, 0);
+  trick_sim_reset(&slow, 4.0f, false);
+  trick_sim_flick(&slow, 2, 8, 4);
+  printf("ollie: quickest flick %.2f m high, slow flick %.2f m\n",
+         fast.max_y, slow.max_y);
+  CHECK(fast.max_y > 0.6f && fast.max_y < 0.7f);
+  CHECK(slow.max_y > 0.28f && slow.max_y < fast.max_y - 0.15f);
+}
+
+/* Landing before the catch is BAD (no score, speed cut, no bail); a slow
+ * flick's kickflip is caught just in time (SKETCHY); combos multiply. */
+static void test_tricks_catch_and_combo(void) {
+  trick_sim_t m;
+  /* Grab held all the way down: the board is still loose on landing. */
+  trick_sim_reset(&m, 4.0f, false);
+  trick_sim_frames(&m, BTN_NUM(2), 2);
+  trick_sim_frames(&m, BTN_NUM(8), 2);
+  for (int i = 0; i < 60 && !m.sk.grounded; i++)
+    trick_sim_frames(&m, BTN_NUM(0), 1);
+  CHECK(m.sk.grounded && m.sk.land_quality == LAND_BAD);
+  CHECK(m.tr.combo_n == 2 && m.tr.combo[1] == TRICK_GRAB);
+  CHECK(m.tr.total == 0 && m.tr.last_award == 0);
+  CHECK(m.sk.bails == 0);
+  CHECK(near_eq(m.sk.land_speed_out, 4.0f * LAND_UNCAUGHT_KEEP, 0.1f));
+
+  /* A kickflip off the slowest flick that still counts. */
+  trick_sim_reset(&m, 4.0f, false);
+  CHECK(trick_sim_flick(&m, 2, 7, 5) == TRICK_KICKFLIP);
+  printf("kickflip, slowest flick: caught %.2f s before landing (%s)\n",
+         m.sk.land_catch_age,
+         m.sk.land_quality == LAND_CLEAN     ? "clean"
+         : m.sk.land_quality == LAND_SKETCHY ? "sketchy"
+                                             : "bad");
+  CHECK(m.sk.land_quality != LAND_CLEAN);
+
+  /* Kickflip, then a grab once it's caught, let go before landing: two
+   * tricks, x2. */
+  trick_sim_reset(&m, 4.0f, false);
+  trick_sim_frames(&m, BTN_NUM(2), 2);
+  trick_sim_frames(&m, BTN_NUM(7), 1);
+  trick_sim_frames(&m, 0, 2);
+  CHECK(m.tr.cur == TRICK_KICKFLIP);
+  /* 0 pressed while the board still flips: no grab until it's caught. */
+  int frames = 0;
+  while (m.tr.cur >= 0 && frames < 30) {
+    trick_sim_frames(&m, BTN_NUM(0), 1);
+    CHECK(!m.tr.grabbing || m.tr.cur < 0);
+    frames++;
+  }
+  trick_sim_frames(&m, BTN_NUM(0), 5);
+  CHECK(m.tr.grabbing && m.tr.combo_n == 2);
+  for (int i = 0; i < 60 && !m.sk.grounded; i++) trick_sim_frames(&m, 0, 1);
+  CHECK(m.sk.grounded && m.sk.land_quality == LAND_CLEAN);
+  float grab = m.tr.combo_score[1];
+  CHECK(grab > GRAB_SCORE && grab < GRAB_SCORE + GRAB_SCORE_PER_S);
+  CHECK(m.tr.total == (uint32_t)((150.0f + grab) * 2.0f + 0.5f));
+  printf("combo: KICKFLIP + GRAB = %u\n", (unsigned)m.tr.total);
+
+  /* An air with no tricks scores nothing and shows no popup. */
+  trick_sim_reset(&m, 4.0f, false);
+  m.sk.grounded = false;
+  m.sk.pos.y = 0.5f;
+  trick_sim_frames(&m, 0, 30);
+  CHECK(m.sk.grounded && m.tr.total == 0 && m.tr.popup_t <= 0.0f);
+}
+
+/* tests/replays/ollie.txt and kickflip.txt land clean and score. */
+static void test_replay_tricks(void) {
+  CHECK(run_replay("tests/replays/ollie.txt") == 90);
+  CHECK(game_skater()->pops == 1 && game_skater()->landings == 1);
+  CHECK(game_skater()->land_quality == LAND_CLEAN);
+  CHECK(game_tricks()->total == 50);
+  CHECK(run_replay("tests/replays/kickflip.txt") == 75);
+  CHECK(game_skater()->pops == 1 && game_skater()->land_quality == LAND_CLEAN);
+  CHECK(game_tricks()->combo_n == 1 &&
+        game_tricks()->combo[0] == TRICK_KICKFLIP);
+  CHECK(game_tricks()->total == 150);
+}
+
 /* Same seed + same inputs must give the same frames. */
 static void test_game_deterministic(void) {
   static color_t a[FB_H][FB_W], b[FB_H][FB_W];
@@ -942,6 +1173,11 @@ int main(void) {
   test_air_spin_keeps_velocity();
   test_replay_fakie180();
   test_replay_slide90();
+  test_flick_recogniser();
+  test_tricks_gestures();
+  test_tricks_pop_height();
+  test_tricks_catch_and_combo();
+  test_replay_tricks();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

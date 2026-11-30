@@ -4,8 +4,8 @@
 seed 1
 1 SHIFT down
 2 SHIFT up
-2 UP down
-32 UP up
+2 OK down
+32 OK up
 32 LEFT down
 118 LEFT up
 150 end

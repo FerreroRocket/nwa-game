@@ -3,7 +3,9 @@
 #define GAME_DEBUG_H
 
 #include "skater.h"
+#include "tricks.h"
 
 const skater_t *game_skater(void);
+const tricks_t *game_tricks(void);
 
 #endif

@@ -98,13 +98,66 @@
   speed (a circle at 4.1 m/s ends at 2.9). `slide` replay adjusted to still
   hit the ledge. Goldens re-recorded and checked by eye.
 
+- 2026-11-30: Milestone 5, flick tricks. **Controls:** LEFT/RIGHT steer
+  (spin in the air), **OK pushes** (was UP), **DOWN brakes**/powerslides
+  (kept: DOWN + LEFT/RIGHT pivots stay on one thumb), number pad 1-9 = trick
+  stick, **0 = grab** (right thumb, just below the stick; hold in the air),
+  UP unused. `buttons_t` is now 32-bit with `BTN_NUM(0..9)` in both
+  backends; replays take keys `0`-`9`; desktop maps keypad, top-row digits
+  and a U I O / J K L / M , . / N letter grid. `flick.c`: per-tick ring of
+  the last 40 ticks (20 frames) of the stick (newest-pressed held key wins,
+  5 = neutral); A->B matches when the stick arrives at B within
+  `FLICK_WINDOW` (0.2 s) of last being at A, only neutral between. Flick
+  time sets the pop, 2.4..3.6 m/s (0.29..0.66 m). Fakie turns the stick
+  180 degrees (8->3 is a fakie kickflip; 2->8 is a fakie nollie). `tricks.c`:
+  table (name, gesture, flip axis + turns, spin, duration, score): ollie,
+  nollie, kickflip, heelflip, pop shove-it, FS shove-it, grab. The board
+  flips/spins in its own frame (rider tucks up), then is caught; further
+  flips can start in the same air once caught. Landing quality (skater.c):
+  BAD if the board is still loose (mid-trick or grabbed; keeps 60% speed,
+  no bail), SKETCHY if caught < 0.12 s before landing or tilted > 20 deg,
+  else CLEAN. Score = sum x number of tricks, x0.5 sketchy, x0 bad. HUD:
+  combo names + "400 X2" in the air, "CLEAN +800" on landing, total score
+  top right (only once nonzero). Readout adds `KEYS ... STK n` (keys held
+  and the stick) to check multi-key reads on the calculator. `+` glyph
+  added. Tests: recogniser (match, through neutral/5, too slow, window
+  edge, wrong intermediate key, rolling with an arrow held), all six
+  gestures regular + fakie, unmirrored-in-fakie = nothing, pop height vs
+  flick speed (0.69 vs 0.40 m), loose-board landing BAD, slow kickflip
+  SKETCHY, kickflip + grab combo; replays `ollie`, `kickflip` (goldens
+  checked by eye). Old replays switched UP -> OK and their goldens stayed
+  byte-identical before the readout line was added; after it, every
+  changed pixel is inside the readout box. Static RAM 28,048 B; binary
+  25.5 KB.
+
 ## Known issues / open questions
+
+- Multi-key on the calculator: EADK's scan returns the whole 64-bit key
+  matrix, so software reads any combination. Whether the keyboard matrix
+  ghosts (no diodes) is unverified. Arrows are matrix row 0, 7-8-9 / 4-5-6 /
+  1-2-3 rows 5-7, columns 0-2; a ghost needs three keys at the corners of a
+  rectangle, e.g. LEFT + 7 + 8 would ghost UP (unused, harmless), and
+  DOWN + LEFT + 1 would ghost 3. **To check:** SHIFT readout, `KEYS` line,
+  while holding an arrow + number keys. Milestone 5 is untested on the
+  calculator.
+- Flicks are sampled once per rendered frame (30 Hz), so flick time comes in
+  steps of 2 ticks (1, 3, 5 ... 11 ticks): 6 pop heights.
+- Shove-its spin the board 180 degrees and then reset to 0: the board mesh
+  is symmetric end to end, so it looks right, but nose and tail don't swap.
+- The grab pose only lifts and rolls the board (no arms or knees), and the
+  board passes through the legs a little. Trick names are standard
+  skateboarding terms.
+- The camera follows the motion from behind, so a kickflip on a straight
+  line is seen end-on; it reads better from an angle (the kickflip replay
+  carves first).
+- With the readout on, a wide combo popup can overlap its box.
 
 - Milestone 4 not yet run on the calculator: ms/frame with the skater and
   the 30 fps pacing / catch-up ticks are unmeasured there.
 - The park has a quarter pipe, not a half-pipe; "ride up the half-pipe" is
-  the quarter pipe. No ollie yet, so the deck, ledge top and rail top are
-  rideable but unreachable. The rail collides as a solid box.
+  the quarter pipe. A quick ollie pops 0.69 m, above the ledge (0.5 m;
+  landing on it not tested yet) but not the rail (0.7 m). The rail collides
+  as a solid box.
 - Airs off the vertical: the rider sticks out toward the camera, so the
   view is foreshortened. The camera's raise/swing fallbacks (behind walls)
   can still move it quickly, though eased.
@@ -134,8 +187,8 @@
   less than the centre. Depth precision: 1/w in 16 bits, near 0.3 m;
   ~0.08 m steps at 40 m. Fine for now; avoid coplanar faces.
 - `R_MAX_VERTS` is 64 per mesh (vertex scratch); larger meshes are skipped.
-- Goldens are ~4 MB (ramp 14, carve 6, slide 7, fakie180 10, slide90 10
-  shots at 1x, one 2x each).
+- Goldens are ~7 MB (ramp 14, carve 6, slide 7, fakie180 10, slide90
+  10, ollie 18, kickflip 25 shots at 1x, one 2x each).
 - After a powerslide stop, the camera swings to the (sideways) board's
   heading: near standstill it follows the board.
 

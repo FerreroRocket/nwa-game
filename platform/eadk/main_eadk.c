@@ -36,7 +36,14 @@ static buttons_t read_buttons(void) {
       {eadk_key_ok, BTN_OK},       {eadk_key_back, BTN_BACK},
       {eadk_key_shift, BTN_SHIFT}, {eadk_key_alpha, BTN_ALPHA},
       {eadk_key_exe, BTN_EXE},
+      {eadk_key_zero, BTN_NUM(0)},  {eadk_key_one, BTN_NUM(1)},
+      {eadk_key_two, BTN_NUM(2)},   {eadk_key_three, BTN_NUM(3)},
+      {eadk_key_four, BTN_NUM(4)},  {eadk_key_five, BTN_NUM(5)},
+      {eadk_key_six, BTN_NUM(6)},   {eadk_key_seven, BTN_NUM(7)},
+      {eadk_key_eight, BTN_NUM(8)}, {eadk_key_nine, BTN_NUM(9)},
   };
+  /* One scan reads the whole key matrix, so any combination held at once
+   * comes back (e.g. an arrow plus number keys). */
   eadk_keyboard_state_t state = eadk_keyboard_scan();
   buttons_t held = 0;
   for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); i++) {

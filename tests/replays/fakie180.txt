@@ -7,8 +7,8 @@
 seed 1
 1 SHIFT down
 2 SHIFT up
-2 UP down
-66 UP up
+2 OK down
+66 OK up
 66 DOWN down
 66 LEFT down
 78 LEFT up

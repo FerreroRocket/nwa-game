@@ -79,6 +79,57 @@
 #define BAIL_KEEP 0.3f
 #define LIP_ASSIST 0.03f
 
+/* Landing quality (also see the tricks below). BAD: the board wasn't caught
+ * yet (a trick still turning it, or still grabbed), or a bail by tilt as
+ * above; an uncaught board keeps LAND_UNCAUGHT_KEEP of the speed (no bail
+ * animation yet). SKETCHY: caught less than LAND_LATE_CATCH before touching
+ * down, or tilted more than LAND_CLEAN_TILT; keeps LAND_SKETCHY_KEEP.
+ * Otherwise CLEAN, keeping all of it. */
+#define LAND_UNCAUGHT_KEEP 0.6f
+#define LAND_LATE_CATCH 0.12f
+#define LAND_CLEAN_TILT DEG2RAD(20.0f)
+#define LAND_SKETCHY_KEEP 0.9f
+
+/* Flick tricks. The number pad is a stick (8 toward the nose, 2 toward the
+ * tail, in the rider's stance; mirrored when riding fakie). A gesture A->B
+ * counts when the stick arrives at B no more than FLICK_WINDOW after it
+ * last was at A, with only neutral (no key, or 5) in between. The stick's
+ * last FLICK_HISTORY ticks are kept (40 ticks = 20 rendered frames).
+ * Flick time is from the last tick at A to the first at B: at FLICK_FAST
+ * or quicker the pop is POP_SPEED_MAX (straight up off the surface), at
+ * FLICK_WINDOW it is POP_SPEED_MIN, linear in between. Heights: v^2 / 2g,
+ * 0.29 m .. 0.66 m. */
+#define FLICK_HISTORY 40
+#define FLICK_WINDOW 0.2f
+#define FLICK_FAST (1.0f / 60.0f)
+#define POP_SPEED_MIN 2.4f
+#define POP_SPEED_MAX 3.6f
+
+/* Grab (0 held in the air, board under the feet): counts as a trick after
+ * GRAB_MIN_TIME, worth GRAB_SCORE plus GRAB_SCORE_PER_S for each second
+ * held after that. The board is free while grabbed: let go before landing. */
+#define GRAB_MIN_TIME 0.15f
+#define GRAB_SCORE 50.0f
+#define GRAB_SCORE_PER_S 100.0f
+
+/* Trick scoring: a landed air scores the sum of its tricks times their
+ * number (one trick x1, two x2, ...), times 1 (CLEAN), LAND_SKETCHY_SCORE
+ * or 0 (BAD). The popup stays POPUP_TIME. */
+#define LAND_SKETCHY_SCORE 0.5f
+#define POPUP_TIME 1.5f
+
+/* Visual only. A pop pitches the board up to POP_PITCH (nose up off the
+ * tail, down off the nose) and back over POP_PITCH_TIME. A flip or spin
+ * lifts the board by up to FLIP_LIFT and the rider by FLIP_TUCK (clear of
+ * the turning board). A grab lifts the board GRAB_LIFT and rolls it
+ * GRAB_ROLL. */
+#define POP_PITCH DEG2RAD(22.0f)
+#define POP_PITCH_TIME 0.3f
+#define FLIP_LIFT 0.1f
+#define FLIP_TUCK 0.26f
+#define GRAB_LIFT 0.12f
+#define GRAB_ROLL DEG2RAD(20.0f)
+
 /* Visual only: the rider leans into carves (LEAN_ANGLE, LEAN_LAG). */
 #define LEAN_ANGLE DEG2RAD(14.0f)
 #define LEAN_LAG 0.12f

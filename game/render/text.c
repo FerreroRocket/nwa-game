@@ -6,6 +6,7 @@ static const struct {
   char c;
   uint16_t bits;
 } k_glyphs[] = {
+    {'+', 0x05D0},
     {'-', 0x01C0},
     {'.', 0x0002},
     {'/', 0x12A4},

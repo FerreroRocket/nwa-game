@@ -5,13 +5,17 @@ in C with EADK, with an SDL2 desktop build of the same code.
 
 Runs on a real N0120 (installed from `build/device/app.nwa`). A skater
 rides a small park (quarter pipe, box ledge, rail) with a chase camera,
-drawn by the software 3D renderer in `game/render/`. Up pushes (hold to
+drawn by the software 3D renderer in `game/render/`. OK pushes (hold to
 keep kicking), Left/Right carve (spin in the air), Down brakes into a
-powerslide. Ride up the quarter pipe fast enough and you leave the coping;
-land aligned and you keep your speed. Shift toggles a readout (ms per
+powerslide. The number pad is a trick stick: flick 2->8 ollie, 8->2
+nollie, 2->7 kickflip, 2->9 heelflip, 2->1 pop shove-it, 2->3 frontside
+shove-it (a quicker flick pops higher; mirrored when riding fakie); hold 0
+in the air to grab. Catch the board before you land. Ride up the quarter
+pipe fast enough and you leave the coping. Shift toggles a readout (ms per
 frame, split into render and display push; speed and grounded/airborne;
-triangles; band height; RAM on the calculator), Alpha cycles the render
-band height (8/15/20 rows). Physics runs at 60 Hz, rendering at 30 fps.
+keys held; triangles; band height; RAM on the calculator), Alpha cycles the
+render band height (8/15/20 rows). Physics runs at 60 Hz, rendering at
+30 fps.
 
 ```sh
 make device    # build/device/app.nwa: upload at https://my.numworks.com/apps
@@ -31,7 +35,8 @@ build/desktop/game --replay tests/replays/ramp.txt --shot-every 30 --out shots/
 ```
 
 Keys: arrows, Enter/Z = OK, Backspace/X = Back, LShift = Shift,
-LCtrl = Alpha, Space = EXE. Replays are plain text, one event per line:
+LCtrl = Alpha, Space = EXE; number keys from the keypad, the top row, or
+the letter grid U I O / J K L / M , . (= 7 8 9 / 4 5 6 / 1 2 3) with N = 0. Replays are plain text, one event per line:
 
 ```
 seed 1

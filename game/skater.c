@@ -3,6 +3,9 @@
 #include "park.h"
 #include "tuning.h"
 
+/* catch_age stops counting here: long enough ago is all that matters. */
+#define CATCH_AGE_MAX 10.0f
+
 static const vec3_t k_gravity = {0.0f, -GRAVITY, 0.0f};
 
 /* Per-tick blend factor for a lag (time constant) in seconds. */
@@ -80,6 +83,7 @@ void skater_reset(skater_t *sk, float x, float z, float yaw) {
   sk->surface = SURF_GROUND;
   sk->slide_dir = 1.0f;
   sk->fakie = false;
+  sk->catch_age = CATCH_AGE_MAX;
 }
 
 float skater_speed(const skater_t *sk) { return v3_length(sk->vel); }
@@ -170,11 +174,18 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   if (along > FAKIE_MIN_SPEED) sk->fakie = false;
   if (along < -FAKIE_MIN_SPEED) sk->fakie = true;
 
+  /* Pop: straight up off the surface, and into the air. */
+  bool pop = in.pop > 0.0f;
+  if (pop) {
+    v = v3_add(v, v3_scale(n, in.pop));
+    sk->pops++;
+  }
+
   /* Move, then walls, then back onto the surface. */
   vec3_t p = v3_add(sk->pos, v3_scale(v, dt));
   if (park_walls(&p, &v, BOARD_RADIUS, WALL_BOUNCE)) sk->wall_hits++;
   park_hit_t h;
-  if (find_ground(p, n, &h)) {
+  if (!pop && find_ground(p, n, &h)) {
     /* Follow the surface: velocity turned into its plane, speed kept. */
     float sp = v3_length(v);
     v = with_speed(tangent(v, h.normal), sp);
@@ -184,8 +195,8 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     sk->fwd = ortho_dir(h.normal, sk->fwd, v, n);
     sk->surface = h.id;
   } else {
-    /* Nothing in reach: airborne, as we are. */
-    park_lip_assist(sk->surface, &p, &v);
+    /* Popped, or nothing in reach: airborne, as we are. */
+    if (!pop) park_lip_assist(sk->surface, &p, &v);
     sk->pos = p;
     sk->vel = v;
     sk->grounded = false;
@@ -195,7 +206,7 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   }
 }
 
-static void air_step(skater_t *sk, float steer) {
+static void air_step(skater_t *sk, skater_input_t in, float steer) {
   const float dt = TICK_DT;
   if (steer != 0.0f)
     sk->fwd = v3_rotate(sk->fwd, sk->up, steer * AIR_SPIN_RATE * dt);
@@ -207,9 +218,22 @@ static void air_step(skater_t *sk, float steer) {
   if (find_landing(p, v, &h)) {
     sk->land_speed_in = v3_length(v);
     vec3_t vt = tangent(v, h.normal);
-    if (v3_dot(sk->up, h.normal) < m_cosf(LAND_MAX_TILT)) {
+    float cos_tilt = v3_dot(sk->up, h.normal);
+    sk->land_tilt = m_atan2f(v3_length(v3_cross(sk->up, h.normal)), cos_tilt);
+    sk->land_catch_age = in.board_free ? 0.0f : sk->catch_age;
+    if (cos_tilt < m_cosf(LAND_MAX_TILT)) {
       vt = v3_scale(vt, BAIL_KEEP);
       sk->bails++;
+      sk->land_quality = LAND_BAD;
+    } else if (in.board_free) {
+      vt = v3_scale(vt, LAND_UNCAUGHT_KEEP);
+      sk->land_quality = LAND_BAD;
+    } else if (sk->catch_age < LAND_LATE_CATCH ||
+               cos_tilt < m_cosf(LAND_CLEAN_TILT)) {
+      vt = v3_scale(vt, LAND_SKETCHY_KEEP);
+      sk->land_quality = LAND_SKETCHY;
+    } else {
+      sk->land_quality = LAND_CLEAN;
     }
     sk->landings++;
     sk->land_speed_out = v3_length(vt);
@@ -230,11 +254,15 @@ static void air_step(skater_t *sk, float steer) {
 void skater_step(skater_t *sk, skater_input_t in) {
   float steer = (in.left ? 1.0f : 0.0f) - (in.right ? 1.0f : 0.0f);
   if (sk->push_cooldown > 0.0f) sk->push_cooldown -= TICK_DT;
+  if (in.board_free)
+    sk->catch_age = 0.0f;
+  else if (sk->catch_age < CATCH_AGE_MAX)
+    sk->catch_age += TICK_DT;
   float lean_target = sk->grounded ? steer : 0.0f;
   sk->lean += (lean_target - sk->lean) * lag_k(LEAN_LAG);
   if (sk->grounded) {
     ground_step(sk, in, steer);
   } else {
-    air_step(sk, steer);
+    air_step(sk, in, steer);
   }
 }

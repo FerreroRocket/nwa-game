@@ -1,0 +1,14 @@
+# Push (OK), then a quick ollie: 2 held for 3 frames, rolled straight onto 8
+# (the fastest flick, so the highest pop), land clean and roll on. Readout
+# on (SHIFT, frame 1): its KEYS line shows the keys and the stick.
+# Golden images: tests/golden/ollie/, a shot every 5 frames.
+seed 1
+1 SHIFT down
+2 SHIFT up
+2 OK down
+40 OK up
+50 2 down
+53 2 up
+53 8 down
+56 8 up
+90 end

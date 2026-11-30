@@ -36,8 +36,9 @@ typedef uint16_t color_t;
 #define RGB565(r, g, b) \
   ((color_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | (((b) & 0xFF) >> 3)))
 
-/* Abstract buttons, named after the calculator keys they map to. */
-typedef uint16_t buttons_t;
+/* Abstract buttons, named after the calculator keys they map to. Any number
+ * can be held at once (the calculator scans its whole key matrix at once). */
+typedef uint32_t buttons_t;
 enum {
   BTN_LEFT = 1u << 0,
   BTN_UP = 1u << 1,
@@ -48,8 +49,12 @@ enum {
   BTN_SHIFT = 1u << 6,
   BTN_ALPHA = 1u << 7,
   BTN_EXE = 1u << 8,
+  /* Number keys 0..9: BTN_NUM(d) is digit d. */
+  BTN_0 = 1u << 9,
 };
-#define BTN_COUNT 9
+#define BTN_NUM(d) ((buttons_t)(BTN_0 << (d)))
+#define BTN_NUM_MASK ((buttons_t)(0x3FFu << 9))
+#define BTN_COUNT 19
 
 /* Free-running microsecond counter, implemented by each backend. For
  * performance readouts ONLY: game state must never depend on it, or replays

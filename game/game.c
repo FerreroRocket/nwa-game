@@ -1,10 +1,15 @@
-/* Milestone 4: a skater in the park, with a chase camera.
+/* A skater in the park, with a chase camera and flick tricks.
  *
- *   UP     push (hold to keep kicking)
+ *   OK     push (hold to keep kicking)
  *   LEFT/RIGHT  carve (in the air: spin)
- *   DOWN   powerslide: alone, the board swings 90 degrees across the
- *          motion and brakes hard; with LEFT/RIGHT it pivots freely
+ *   DOWN   brake / powerslide: alone, the board swings 90 degrees across
+ *          the motion and brakes hard; with LEFT/RIGHT it pivots freely
  *          (e.g. a 180 into fakie)
+ *   1-9    trick stick (flick.h, tricks.c): 2->8 ollie, 8->2 nollie,
+ *          2->7 kickflip, 2->9 heelflip, 2->1 pop shove-it,
+ *          2->3 frontside shove-it; mirrored when riding fakie
+ *   0      grab (hold, in the air)
+ *   UP     unused
  *   SHIFT  toggle the debug readout (ms per frame: render and display push;
  *          speed and grounded/airborne; triangles; band height; RAM)
  *   ALPHA  cycle the band height (8, 15 or 20 rows; the image is the same)
@@ -24,6 +29,7 @@
 #include "render/raster.h"
 #include "render/text.h"
 #include "skater.h"
+#include "tricks.h"
 #include "tuning.h"
 
 #define SKY RGB565(150, 190, 230)
@@ -54,6 +60,7 @@ static struct {
   buttons_t prev;
   skater_t sk;
   chase_cam_t cam;
+  tricks_t tricks;
   int band_h;
   bool frame_open;     /* a tick ran since the last render */
   uint32_t perf_start; /* start of this frame's first game_update */
@@ -69,6 +76,7 @@ void game_init(uint32_t seed) {
   s.prev = 0;
   skater_reset(&s.sk, START_X, START_Z, 0.0f);
   cam_reset(&s.cam, &s.sk);
+  tricks_reset(&s.tricks, &s.sk);
   s.band_h = BAND_H_DEFAULT > R_BAND_H_MAX ? R_BAND_H_MAX : BAND_H_DEFAULT;
   for (int i = 0; i < PERF_FRAMES; i++) s.render_us[i] = s.push_us[i] = 0;
   s.perf_i = 0;
@@ -98,17 +106,20 @@ bool game_update(buttons_t held) {
     }
   }
 
-  skater_input_t in;
-  in.push = (held & BTN_UP) != 0;
+  skater_input_t in = {0};
+  in.push = (held & BTN_OK) != 0;
   in.left = (held & BTN_LEFT) != 0;
   in.right = (held & BTN_RIGHT) != 0;
   in.brake = (held & BTN_DOWN) != 0;
+  tricks_input(&s.tricks, &s.sk, held, &in);
   skater_step(&s.sk, in);
+  tricks_after_step(&s.tricks, &s.sk);
   cam_update(&s.cam, &s.sk);
   return true;
 }
 
 const skater_t *game_skater(void) { return &s.sk; }
+const tricks_t *game_tricks(void) { return &s.tricks; }
 
 static void draw_park(void) {
   const float half = GROUND_BLOCKS * GROUND_BLOCK_M * 0.5f;
@@ -127,15 +138,40 @@ static void draw_park(void) {
   r_draw(&mesh_rail, &rail);
 }
 
-/* Board and rider in the board's frame (x right, y up, z toward the tail);
- * the rider also leans into carves. */
-static void draw_skater(const skater_t *sk) {
+/* Height of the board's turning centre above its contact point. */
+#define BOARD_PIVOT_Y 0.06f
+
+/* Board and rider in the board's riding frame (x right, y up, z toward the
+ * tail); the rider leans into carves and tucks up over a flip, and the
+ * board turns on its own through a trick (tricks_board_pose). */
+static void draw_skater(const skater_t *sk, const tricks_t *tr) {
   vec3_t up = sk->up, back = v3_scale(sk->fwd, -1.0f);
   vec3_t right = v3_cross(up, back);
-  mat4_t board = m4_from_basis(right, up, back, sk->pos);
+  mat4_t frame = m4_from_basis(right, up, back, sk->pos);
+  board_pose_t p = tricks_board_pose(tr);
+  mat4_t board = frame;
+  if (p.flip != 0.0f || p.spin != 0.0f || p.pitch != 0.0f ||
+      p.roll != 0.0f || p.lift != 0.0f) {
+    /* frame * T(pivot + lift) * pitch * spin * (flip + roll) * T(-pivot) */
+    mat4_t m = m4_translate(v3(0.0f, BOARD_PIVOT_Y + p.lift, 0.0f));
+    mat4_t r = m4_rotate_x(p.pitch);
+    m = m4_mul(&m, &r);
+    r = m4_rotate_y(2.0f * M_PI_F * p.spin);
+    m = m4_mul(&m, &r);
+    r = m4_rotate_z(2.0f * M_PI_F * p.flip + p.roll);
+    m = m4_mul(&m, &r);
+    r = m4_translate(v3(0.0f, -BOARD_PIVOT_Y, 0.0f));
+    m = m4_mul(&m, &r);
+    board = m4_mul(&frame, &m);
+  }
   r_draw(&mesh_board, &board);
+  mat4_t rider = frame;
+  if (p.tuck != 0.0f) {
+    mat4_t t = m4_translate(v3(0.0f, p.tuck, 0.0f));
+    rider = m4_mul(&frame, &t);
+  }
   mat4_t lean = m4_rotate_z(sk->lean * LEAN_ANGLE);
-  mat4_t rider = m4_mul(&board, &lean);
+  rider = m4_mul(&rider, &lean);
   r_draw(&mesh_rider, &rider);
 }
 
@@ -152,7 +188,7 @@ static void render_scene(void) {
   cam.sky = SKY;
   r_begin(&cam);
   draw_park();
-  draw_skater(&s.sk);
+  draw_skater(&s.sk, &s.tricks);
 }
 
 /* Writes v as decimal into buf; returns the end. */
@@ -187,11 +223,14 @@ static char *put_ms(char *buf, const uint32_t us[PERF_FRAMES]) {
  *   REN 5.2 PUSH 3.1    the same split: everything but the push / the push
  *   SPD 6.2 M/S AIR     skater speed, GND (grounded) or AIR, FAKIE if
  *                       rolling tail first
+ *   KEYS LK28 STK 8     keys held now: arrows L U D R, OK as K, number
+ *                       keys as digits; the trick stick (0 = neutral). To
+ *                       check the calculator reads several keys at once.
  *   173 TRI BAND 15     triangles drawn, band height in rows
  *   RAM 30/149 KB       static RAM / the app's RAM window (calculator only) */
 static void draw_debug(const surface_t *sf) {
-  enum { LINES = 5 };
-  char text[LINES][24], *p;
+  enum { LINES = 6 };
+  char text[LINES][32], *p;
   uint32_t frame_us[PERF_FRAMES];
   for (int i = 0; i < PERF_FRAMES; i++)
     frame_us[i] = s.render_us[i] + s.push_us[i];
@@ -212,21 +251,34 @@ static void draw_debug(const surface_t *sf) {
   p = put_str(p, s.sk.grounded ? " M/S GND" : " M/S AIR");
   if (s.sk.fakie) p = put_str(p, " FAKIE");
   *p = '\0';
-  p = put_uint(text[3], r_stats()->tris_drawn);
+  p = put_str(text[3], "KEYS ");
+  static const struct {
+    buttons_t b;
+    char c;
+  } k_keys[] = {{BTN_LEFT, 'L'}, {BTN_UP, 'U'}, {BTN_DOWN, 'D'},
+                {BTN_RIGHT, 'R'}, {BTN_OK, 'K'}};
+  for (unsigned i = 0; i < sizeof k_keys / sizeof k_keys[0]; i++)
+    if (s.prev & k_keys[i].b) *p++ = k_keys[i].c;
+  for (int d = 0; d <= 9; d++)
+    if (s.prev & BTN_NUM(d)) *p++ = (char)('0' + d);
+  p = put_str(p, " STK ");
+  p = put_uint(p, s.tricks.flick.stick);
+  *p = '\0';
+  p = put_uint(text[4], r_stats()->tris_drawn);
   p = put_str(p, " TRI BAND ");
   p = put_uint(p, (uint32_t)s.band_h);
   *p = '\0';
   uint32_t ram_static, ram_window;
   platform_ram_info(&ram_static, &ram_window);
-  int lines = 4;
+  int lines = 5;
   if (ram_window) {
-    p = put_str(text[4], "RAM ");
+    p = put_str(text[5], "RAM ");
     p = put_uint(p, (ram_static + 1023) / 1024);
     *p++ = '/';
     p = put_uint(p, ram_window / 1024);
     p = put_str(p, " KB");
     *p = '\0';
-    lines = 5;
+    lines = 6;
   }
 
   int w = 0;
@@ -238,14 +290,83 @@ static void draw_debug(const surface_t *sf) {
   fill_rect(sf, 0, 0, w + 4, lines * pitch + 2, RGB565(16, 20, 28));
   static const color_t colors[LINES] = {
       RGB565(255, 255, 255), RGB565(200, 210, 230), RGB565(120, 220, 255),
-      RGB565(255, 230, 120), RGB565(150, 230, 160)};
+      RGB565(230, 170, 255), RGB565(255, 230, 120), RGB565(150, 230, 160)};
   for (int i = 0; i < lines; i++)
     text_draw(sf, 2, 2 + i * pitch, text[i], colors[i]);
+}
+
+/* Text with a dark drop shadow, readable over the park. */
+static void shadow_text(const surface_t *sf, int x, int y, const char *str,
+                        color_t color) {
+  text_draw(sf, x + 1, y + 1, str, RGB565(16, 20, 28));
+  text_draw(sf, x, y, str, color);
+}
+
+static void centred_text(const surface_t *sf, int y, const char *str,
+                         color_t color) {
+  shadow_text(sf, (FB_W - text_width(str)) / 2, y, str, color);
+}
+
+/* Trick HUD: total score top right (once there is one), and below the
+ * middle of the sky the tricks of the current (or just landed) air:
+ *   KICKFLIP + GRAB          the tricks, in order (FAKIE if taken off fakie)
+ *   400 X2                   in the air: their sum x their number
+ *   CLEAN +800               landed: quality and points (SKETCHY halves,
+ *                            BAD scores nothing) */
+#define HUD_POPUP_Y 30
+static void draw_hud(const surface_t *sf) {
+  const tricks_t *tr = &s.tricks;
+  char buf[64], *p;
+  if (tr->total) {
+    p = put_str(buf, "SCORE ");
+    p = put_uint(p, tr->total);
+    *p = '\0';
+    shadow_text(sf, FB_W - text_width(buf) - 3, 2, buf,
+                RGB565(255, 255, 255));
+  }
+  bool airborne = tr->in_air && tr->combo_n;
+  if (!airborne && tr->popup_t <= 0.0f) return;
+  if (!tr->combo_n) return;
+
+  /* The names, joined; if too wide, only the newest ones that fit. */
+  const int max_w = FB_W - 8;
+  int first = 0;
+  for (;;) {
+    p = buf;
+    if (tr->fakie) p = put_str(p, "FAKIE ");
+    if (first) p = put_str(p, "... ");
+    for (int i = first; i < tr->combo_n; i++) {
+      if (i > first) p = put_str(p, " + ");
+      p = put_str(p, k_tricks[tr->combo[i]].name);
+    }
+    *p = '\0';
+    if (text_width(buf) <= max_w || first == tr->combo_n - 1) break;
+    first++;
+  }
+  centred_text(sf, HUD_POPUP_Y, buf, RGB565(255, 255, 255));
+
+  if (airborne) {
+    p = put_uint(buf, (uint32_t)(tricks_combo_base(tr) + 0.5f));
+    p = put_str(p, " X");
+    p = put_uint(p, (uint32_t)tr->combo_n);
+    *p = '\0';
+    centred_text(sf, HUD_POPUP_Y + 8, buf, RGB565(255, 230, 120));
+    return;
+  }
+  static const char *const k_quality[] = {"CLEAN +", "SKETCHY +",
+                                          "BAD LANDING"};
+  static const color_t k_quality_color[] = {
+      RGB565(120, 240, 140), RGB565(255, 210, 90), RGB565(255, 110, 100)};
+  p = put_str(buf, k_quality[tr->last_quality]);
+  if (tr->last_quality != LAND_BAD) p = put_uint(p, tr->last_award);
+  *p = '\0';
+  centred_text(sf, HUD_POPUP_Y + 8, buf, k_quality_color[tr->last_quality]);
 }
 
 /* Each finished band: overlay, then straight to the display. */
 static void emit_band(const surface_t *band, void *ctx) {
   (void)ctx;
+  draw_hud(band);
   if (s.debug) draw_debug(band);
   uint32_t t0 = platform_perf_micros();
   platform_present_rows(band->y0, band->h, band->px);

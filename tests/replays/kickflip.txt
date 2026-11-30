@@ -1,0 +1,14 @@
+# Push (OK), carve left a little (the camera lags, so the board is seen
+# from the side), then a kickflip: 2, then straight to 7. The board flips under
+# the tucked-up rider, is caught, and lands clean ("CLEAN +150").
+# Golden images: tests/golden/kickflip/, a shot every 3 frames.
+seed 1
+2 OK down
+26 LEFT down
+30 OK up
+34 LEFT up
+34 2 down
+36 2 up
+36 7 down
+39 7 up
+75 end

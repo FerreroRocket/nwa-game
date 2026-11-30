@@ -5,6 +5,6 @@
 seed 1
 1 SHIFT down
 2 SHIFT up
-2 UP down
-92 UP up
+2 OK down
+92 OK up
 195 end

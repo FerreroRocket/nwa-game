@@ -180,6 +180,25 @@ static buttons_t keyboard_buttons(void) {
   if (k[SDL_SCANCODE_LSHIFT]) b |= BTN_SHIFT;
   if (k[SDL_SCANCODE_LCTRL]) b |= BTN_ALPHA;
   if (k[SDL_SCANCODE_SPACE]) b |= BTN_EXE;
+  /* Number keys: the keypad, the top row, or (no keypad) a letter grid for
+   * the right hand laid out like the calculator's:
+   *   U I O = 7 8 9,  J K L = 4 5 6,  M , . = 1 2 3,  N = 0 */
+  static const struct {
+    SDL_Scancode kp, top, grid;
+  } nums[10] = {
+      {SDL_SCANCODE_KP_0, SDL_SCANCODE_0, SDL_SCANCODE_N},
+      {SDL_SCANCODE_KP_1, SDL_SCANCODE_1, SDL_SCANCODE_M},
+      {SDL_SCANCODE_KP_2, SDL_SCANCODE_2, SDL_SCANCODE_COMMA},
+      {SDL_SCANCODE_KP_3, SDL_SCANCODE_3, SDL_SCANCODE_PERIOD},
+      {SDL_SCANCODE_KP_4, SDL_SCANCODE_4, SDL_SCANCODE_J},
+      {SDL_SCANCODE_KP_5, SDL_SCANCODE_5, SDL_SCANCODE_K},
+      {SDL_SCANCODE_KP_6, SDL_SCANCODE_6, SDL_SCANCODE_L},
+      {SDL_SCANCODE_KP_7, SDL_SCANCODE_7, SDL_SCANCODE_U},
+      {SDL_SCANCODE_KP_8, SDL_SCANCODE_8, SDL_SCANCODE_I},
+      {SDL_SCANCODE_KP_9, SDL_SCANCODE_9, SDL_SCANCODE_O},
+  };
+  for (int d = 0; d < 10; d++)
+    if (k[nums[d].kp] || k[nums[d].top] || k[nums[d].grid]) b |= BTN_NUM(d);
   return b;
 }
 

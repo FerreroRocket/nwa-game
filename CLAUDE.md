@@ -31,7 +31,9 @@ game/            all game code; platform-independent C11
   game.c         input, scene drawing, debug readout
   tuning.h       every physics and camera tuning constant
   skater.c       board physics: push, carve, powerslide, friction, riding
-                 the surfaces, air, landing
+                 the surfaces, pop, air, landing quality
+  flick.c        number pad as a trick stick: history ring + gesture match
+  tricks.c       trick table, board flip/spin + catch, grab, combo, score
   park.c         park layout + colliders (exact shapes matching the meshes)
   camera.c       chase camera, kept out of geometry
   render/        software 3D: math3d (vec/mat4), raster (clip, queue,
@@ -94,7 +96,8 @@ build/desktop/game --record captures/new.txt
 
 Then view the PNGs (Read tool). `captures/` and `shots/` are gitignored.
 Replay format (documented in `platform/sdl/replay.h`): one event per line,
-`<frame> <KEY> down|up` (keys `LEFT UP DOWN RIGHT OK BACK SHIFT ALPHA EXE`),
+`<frame> <KEY> down|up` (keys `LEFT UP DOWN RIGHT OK BACK SHIFT ALPHA EXE`
+and `0`-`9`),
 plus optional `seed N` and `<frame> end`. A frame is a rendered frame (2 physics
 ticks, 1/30 s). An event at frame N affects that frame's updates, so it
 first shows in screenshot N+1. A replay always runs identically (default
@@ -109,7 +112,8 @@ zero clock, so the debug readout always shows `0.0` times in shots, and no
 RAM line (desktop reports no RAM figures).
 
 Desktop keys: arrows, Enter/Z = OK, Backspace/X = Back, LShift = Shift,
-LCtrl = Alpha, Space = EXE, Esc = quit.
+LCtrl = Alpha, Space = EXE, Esc = quit; number keys: keypad, top row, or
+U I O / J K L / M , . (7 8 9 / 4 5 6 / 1 2 3) and N (0).
 
 ## Hardware limits (N0120)
 

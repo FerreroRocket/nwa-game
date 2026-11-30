@@ -6,7 +6,8 @@
 
 /* Index i names button bit (1 << i); order matches platform.h. */
 static const char *const k_names[BTN_COUNT] = {
-    "LEFT", "UP", "DOWN", "RIGHT", "OK", "BACK", "SHIFT", "ALPHA", "EXE"};
+    "LEFT", "UP", "DOWN", "RIGHT", "OK", "BACK", "SHIFT", "ALPHA", "EXE",
+    "0",    "1",  "2",    "3",     "4",  "5",    "6",     "7",     "8", "9"};
 
 const char *replay_key_name(buttons_t button) {
   for (int i = 0; i < BTN_COUNT; i++) {

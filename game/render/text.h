@@ -1,5 +1,5 @@
 /* Tiny 3x5 pixel font (original glyphs) for debug readouts, drawn in screen
- * coordinates onto a band of the screen (clipped to its rows). Uppercase letters, digits and . : - / only; other
+ * coordinates onto a band of the screen (clipped to its rows). Uppercase letters, digits and + - . / : only; other
  * characters draw as blanks. */
 #ifndef RENDER_TEXT_H
 #define RENDER_TEXT_H

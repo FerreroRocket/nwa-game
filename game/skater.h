@@ -24,7 +24,13 @@ typedef struct {
   bool left;  /* carve left (air: spin) */
   bool right; /* carve right */
   bool brake; /* brake / powerslide */
+  float pop;  /* grounded: pop off the surface at this speed (m/s); 0 = no */
+  bool board_free; /* the board isn't under the feet (a flip or spin still
+                      turning it, or grabbed): landing now is BAD */
 } skater_input_t;
+
+/* How the last landing went (tuning.h, "Landing quality"). */
+typedef enum { LAND_CLEAN, LAND_SKETCHY, LAND_BAD } land_quality_t;
 
 typedef struct {
   vec3_t pos;   /* contact point: bottom centre of the board */
@@ -41,9 +47,13 @@ typedef struct {
   float slip;          /* sideways speed across the wheels, m/s */
   float lean;          /* -1..1, eased carve input (visual) */
   float air_time;      /* s airborne so far (0 when grounded) */
+  float catch_age;     /* s since the board was last loose; capped */
 
   /* For tests and the readout. */
-  uint32_t landings, bails, wall_hits;
+  uint32_t landings, bails, wall_hits, pops;
+  land_quality_t land_quality; /* of the last landing */
+  float land_tilt;             /* rad between board up and the surface */
+  float land_catch_age;        /* catch_age when it landed */
   float takeoff_speed; /* speed at the last takeoff */
   float land_speed_in, land_speed_out; /* speed just before/after landing */
 } skater_t;

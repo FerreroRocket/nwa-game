@@ -14,7 +14,8 @@
  * runs TICKS_PER_FRAME calls to game_update with the same buttons. An event
  * at frame N applies to that frame's updates, so its effect first shows in
  * screenshot N+1 (screenshot N is the image after N frames). Events must be in frame
- * order. Keys (case-insensitive): LEFT UP DOWN RIGHT OK BACK SHIFT ALPHA EXE.
+ * order. Keys (case-insensitive): LEFT UP DOWN RIGHT OK BACK SHIFT ALPHA EXE,
+ * and the number keys 0 to 9 (`12 2 down`).
  * Without "end", the replay lasts until the frame after the last event.
  */
 #ifndef PLATFORM_REPLAY_H

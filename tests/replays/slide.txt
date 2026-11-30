@@ -6,12 +6,12 @@
 seed 1
 1 SHIFT down
 2 SHIFT up
-2 UP down
-60 UP up
+2 OK down
+60 OK up
 60 DOWN down
 60 LEFT down
 64 LEFT up
 95 DOWN up
-100 UP down
-140 UP up
+100 OK down
+140 OK up
 180 end
