@@ -1,15 +1,20 @@
-/* Recorded input sequences for the desktop build. Desktop only.
+/* Recorded input scripts for the desktop build. Desktop only.
  *
- * Text format, one run per line:
+ * Text format, one event per line:
  *
- *   # comment
- *   seed 12345
- *   30 -        30 frames with nothing held
- *   12 R        12 frames holding Right
- *   4 RO        4 frames holding Right + OK
+ *   # comment (also allowed after an event)
+ *   seed 12345          RNG seed passed to game_init (default 0)
+ *   30 RIGHT down       RIGHT is held from frame 30 ...
+ *   60 RIGHT up         ... until frame 60 (frames 30..59, i.e. 30 updates)
+ *   61 OK down
+ *   62 OK up
+ *   120 end             optional: replay length in frames
  *
- * Button letters: L U D R (arrows) O (OK) B (Back) S (Shift) A (Alpha)
- * E (EXE). "-" means no buttons.
+ * Frame N is the (N+1)th call to game_update (frames count from 0). An event
+ * at frame N applies to that update, so its effect first shows in screenshot
+ * N+1 (screenshot N is the image after N updates). Events must be in frame
+ * order. Keys (case-insensitive): LEFT UP DOWN RIGHT OK BACK SHIFT ALPHA EXE.
+ * Without "end", the replay lasts until the frame after the last event.
  */
 #ifndef PLATFORM_REPLAY_H
 #define PLATFORM_REPLAY_H
@@ -21,15 +26,16 @@
 #include "../platform.h"
 
 typedef struct {
-  uint32_t count;
-  buttons_t buttons;
-} replay_run_t;
+  uint32_t frame;
+  buttons_t button; /* exactly one bit */
+  bool down;
+} replay_event_t;
 
 typedef struct {
   uint32_t seed;
   bool has_seed;
-  replay_run_t *runs;
-  size_t n_runs;
+  replay_event_t *events;
+  size_t n_events;
   uint32_t total_frames;
 } replay_t;
 
@@ -38,21 +44,23 @@ bool replay_parse(const char *text, replay_t *out, char *err, size_t err_len);
 bool replay_load(const char *path, replay_t *out, char *err, size_t err_len);
 void replay_free(replay_t *r);
 
-/* Buttons held on a given frame; frames past the end return 0. */
+/* Buttons held on a given frame. Past the last event, keys stay as they were
+ * left. */
 buttons_t replay_buttons_at(const replay_t *r, uint32_t frame);
 
-/* Format buttons as letters ("-" if none). buf needs BTN_COUNT + 1 bytes. */
-void replay_format_buttons(buttons_t b, char *buf);
+/* Key name for a single button bit ("RIGHT"), or NULL. */
+const char *replay_key_name(buttons_t button);
 
-/* Streaming writer used by --record. */
+/* Streaming writer used by --record: push the held buttons once per frame. */
 typedef struct {
   FILE *f;
-  buttons_t current;
-  uint32_t count;
+  buttons_t held;
+  uint32_t frame;
 } replay_writer_t;
 
 bool replay_writer_open(replay_writer_t *w, const char *path, uint32_t seed);
-void replay_writer_push(replay_writer_t *w, buttons_t b);
+void replay_writer_push(replay_writer_t *w, buttons_t held);
+/* Writes "<frames> end" so the replay is as long as the recording. */
 void replay_writer_close(replay_writer_t *w);
 
 #endif

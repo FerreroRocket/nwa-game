@@ -13,6 +13,14 @@
   carlosperate/arm-none-eabi-gcc-action because apt's gcc-arm-none-eabi hung.
   Fixed a Linux-only clash: desktop objects now go in `build/desktop/obj/`.
   Desktop build tried interactively on Windows: window, keyboard and quit work.
+- 2026-11-30: Milestone 2, replay/screenshot harness (desktop only; device
+  `.nwa`/`.bin` byte-identical before and after). Replays are now event
+  scripts (`30 RIGHT down`; replaced the old run-length `.rpl`). `--replay`
+  runs headless. Each shot saves 1x + 2x PNGs (`--out`, `--shot-every`).
+  `--record` writes the same format. `make test` checks
+  `tests/replays/demo.txt` is deterministic and matches
+  `tests/golden/demo/`; `make golden` re-records it. The demo's dot positions
+  were checked by eye and by decoding the PNGs.
 
 ## Known issues / open questions
 
@@ -24,6 +32,13 @@
   `_heap_end - _data_section_start_ram` on device, then revisit the budgets.
 - The stack headroom left by Epsilon below the 32 KiB userland stack is
   unknown.
+- `--record` with real key presses has only been unit-tested (writer →
+  parser round trip), not played by hand yet.
+- Goldens are uncompressed PNGs (~58 KB at 1x, 230 KB at 2x), so only the
+  1x shots plus the final 2x are committed.
+- On WSL without a Linux npm, `npx` resolves to Windows' and hands back
+  Windows include paths, so `make device` fails. Install Node+npm in WSL, or
+  pass `make NWLINK="node <path>/nwlink/bin/nwlink"`.
 - CI builds the `.nwa` but doesn't upload it as an artifact.
 - CI uses Arm GCC 14.2; local is 15.2. Device binaries differ slightly.
 - Game name is the placeholder `Proto` (`GAME_TITLE` in `game/game.h`).

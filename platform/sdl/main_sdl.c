@@ -1,6 +1,6 @@
 /* Desktop backend (SDL2). Mirrors the calculator: 160x120 framebuffer scaled
  * 2x to 320x240, fixed FRAME_MS step. Adds input replay/recording and PNG
- * frame dumps so rendering can be checked without a calculator. */
+ * screenshots so rendering can be checked without a calculator. */
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <errno.h>
@@ -25,11 +25,11 @@
 typedef struct {
   const char *replay_path;
   const char *record_path;
-  const char *dump_dir;
-  uint32_t dump_every;
-  int png_scale;
+  const char *out_dir;
+  uint32_t shot_every;
   long max_frames; /* -1 = unlimited */
   bool headless;
+  bool window;
   bool fast;
   bool has_seed;
   uint32_t seed;
@@ -42,16 +42,19 @@ static color_t s_screen[SCREEN_W * SCREEN_H];
 static void usage(const char *argv0) {
   fprintf(stderr,
           "usage: %s [options]\n"
-          "  --replay FILE      play inputs from FILE instead of the keyboard;\n"
-          "                     exits when the replay ends\n"
-          "  --record FILE      record keyboard input to FILE\n"
-          "  --seed N           RNG seed (default: replay's seed, else time)\n"
+          "  --replay FILE      play inputs from FILE (format: platform/sdl/\n"
+          "                     replay.h); runs headless unless --window;\n"
+          "                     stops at the replay's end unless --frames\n"
+          "  --record FILE      record keyboard input to FILE (needs a window)\n"
+          "  --seed N           RNG seed (default: replay's seed, else 0 with\n"
+          "                     --replay, else time)\n"
           "  --frames N         stop after N frames\n"
-          "  --dump DIR         save frames as DIR/frame_NNNNNN.png\n"
-          "  --dump-every N     only save every Nth frame (default 1); the\n"
-          "                     final frame is always saved\n"
-          "  --png-scale N      PNG pixel scale (default 1 = 160x120)\n"
+          "  --out DIR          save screenshots as DIR/frame_NNNNNN.png\n"
+          "                     (160x120) and DIR/frame_NNNNNN_2x.png (320x240)\n"
+          "  --shot-every N     screenshot every Nth frame (default 1); frame 0\n"
+          "                     and the final frame are always saved\n"
           "  --headless         no window; needs --replay or --frames\n"
+          "  --window           show a window even with --replay\n"
           "  --fast             don't wait FRAME_MS between frames\n"
           "  --window-scale N   window = 320x240 * N (default 2)\n"
           "keys: arrows, Enter/Z = OK, Backspace/X = Back, LShift = Shift,\n"
@@ -70,8 +73,7 @@ static bool parse_uint(const char *s, unsigned long *out) {
 
 static bool parse_args(int argc, char **argv, options_t *o) {
   memset(o, 0, sizeof *o);
-  o->dump_every = 1;
-  o->png_scale = 1;
+  o->shot_every = 1;
   o->max_frames = -1;
   o->window_scale = 2;
   for (int i = 1; i < argc; i++) {
@@ -93,12 +95,10 @@ static bool parse_args(int argc, char **argv, options_t *o) {
       NEED_VALUE o->replay_path = v;
     } else if (!strcmp(a, "--record")) {
       NEED_VALUE o->record_path = v;
-    } else if (!strcmp(a, "--dump")) {
-      NEED_VALUE o->dump_dir = v;
-    } else if (!strcmp(a, "--dump-every")) {
-      NEED_UINT o->dump_every = n ? (uint32_t)n : 1;
-    } else if (!strcmp(a, "--png-scale")) {
-      NEED_UINT o->png_scale = n ? (int)n : 1;
+    } else if (!strcmp(a, "--out")) {
+      NEED_VALUE o->out_dir = v;
+    } else if (!strcmp(a, "--shot-every")) {
+      NEED_UINT o->shot_every = n ? (uint32_t)n : 1;
     } else if (!strcmp(a, "--frames")) {
       NEED_UINT o->max_frames = (long)n;
     } else if (!strcmp(a, "--seed")) {
@@ -108,6 +108,8 @@ static bool parse_args(int argc, char **argv, options_t *o) {
       NEED_UINT o->window_scale = n ? (int)n : 1;
     } else if (!strcmp(a, "--headless")) {
       o->headless = true;
+    } else if (!strcmp(a, "--window")) {
+      o->window = true;
     } else if (!strcmp(a, "--fast")) {
       o->fast = true;
     } else if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
@@ -119,6 +121,17 @@ static bool parse_args(int argc, char **argv, options_t *o) {
 #undef NEED_VALUE
 #undef NEED_UINT
   }
+  if (o->headless && o->window) {
+    fprintf(stderr, "--headless and --window conflict\n");
+    return false;
+  }
+  if (o->replay_path && o->record_path) {
+    fprintf(stderr, "--record records the keyboard; it can't be used with "
+                    "--replay\n");
+    return false;
+  }
+  /* Replays are for checking output, so they need no window by default. */
+  if (o->replay_path && !o->window) o->headless = true;
   if (o->headless && !o->replay_path && o->max_frames < 0) {
     fprintf(stderr, "--headless needs --replay or --frames\n");
     return false;
@@ -145,15 +158,36 @@ static buttons_t keyboard_buttons(void) {
   return b;
 }
 
-static bool dump_frame(const options_t *o, uint32_t frame) {
-  char path[1024];
-  snprintf(path, sizeof path, "%s/frame_%06lu.png", o->dump_dir,
-           (unsigned long)frame);
-  if (!png_write_rgb565(path, &s_fb[0][0], FB_W, FB_H, o->png_scale)) {
-    fprintf(stderr, "failed to write %s\n", path);
-    return false;
+/* mkdir -p. Errors surface later as a failed PNG write. */
+static void make_dirs(const char *path) {
+  char buf[1024];
+  snprintf(buf, sizeof buf, "%s", path);
+  for (char *p = buf + 1; *p; p++) {
+    if (*p == '/' || *p == '\\') {
+      char c = *p;
+      *p = '\0';
+      make_dir(buf);
+      *p = c;
+    }
   }
-  return true;
+  make_dir(buf);
+}
+
+/* Saves the framebuffer at 1x, and at 2x through the same upscale_frame()
+ * the backends use to fill the panel. */
+static bool save_shot(const options_t *o, uint32_t frame) {
+  char path[1024];
+  snprintf(path, sizeof path, "%s/frame_%06lu.png", o->out_dir,
+           (unsigned long)frame);
+  bool ok = png_write_rgb565(path, &s_fb[0][0], FB_W, FB_H, 1);
+  if (ok) {
+    upscale_frame((const color_t(*)[FB_W])s_fb, s_screen);
+    snprintf(path, sizeof path, "%s/frame_%06lu_2x.png", o->out_dir,
+             (unsigned long)frame);
+    ok = png_write_rgb565(path, s_screen, SCREEN_W, SCREEN_H, 1);
+  }
+  if (!ok) fprintf(stderr, "failed to write %s\n", path);
+  return ok;
 }
 
 int main(int argc, char **argv) {
@@ -171,11 +205,16 @@ int main(int argc, char **argv) {
       return 1;
     }
   }
+  /* A replay without a seed must still run the same way every time. */
   uint32_t seed = o.has_seed          ? o.seed
                   : replay.has_seed   ? replay.seed
+                  : o.replay_path     ? 0
                                       : (uint32_t)time(NULL);
+  long limit = o.max_frames >= 0 ? o.max_frames
+               : o.replay_path   ? (long)replay.total_frames
+                                 : -1;
 
-  if (o.dump_dir) make_dir(o.dump_dir); /* ok if it already exists */
+  if (o.out_dir) make_dirs(o.out_dir);
 
   SDL_Window *window = NULL;
   SDL_Renderer *renderer = NULL;
@@ -212,11 +251,15 @@ int main(int argc, char **argv) {
   game_init(seed);
   int status = 0;
   uint32_t frame = 0;
-  Uint64 next = SDL_GetTicks64();
-  bool running = true;
+  /* Frame 0: the state before any input. */
+  if (o.out_dir) {
+    game_render(s_fb);
+    if (!save_shot(&o, 0)) status = 1;
+  }
+  Uint64 next = o.headless ? 0 : SDL_GetTicks64();
+  bool running = status == 0;
   while (running) {
-    if (o.max_frames >= 0 && frame >= (uint32_t)o.max_frames) break;
-    if (o.replay_path && frame >= replay.total_frames) break;
+    if (limit >= 0 && frame >= (uint32_t)limit) break;
 
     buttons_t held = 0;
     if (!o.headless) {
@@ -237,11 +280,9 @@ int main(int argc, char **argv) {
     game_render(s_fb);
     frame++;
 
-    bool last = !keep ||
-                (o.max_frames >= 0 && frame >= (uint32_t)o.max_frames) ||
-                (o.replay_path && frame >= replay.total_frames);
-    if (o.dump_dir && (frame % o.dump_every == 0 || last)) {
-      if (!dump_frame(&o, frame)) {
+    bool last = !keep || (limit >= 0 && frame >= (uint32_t)limit);
+    if (o.out_dir && (frame % o.shot_every == 0 || last)) {
+      if (!save_shot(&o, frame)) {
         status = 1;
         break;
       }

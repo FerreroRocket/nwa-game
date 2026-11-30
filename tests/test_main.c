@@ -69,54 +69,84 @@ static void test_replay_parse(void) {
   const char *text =
       "# comment\n"
       "seed 42\n"
-      "3 -\n"
-      "2 RO   # trailing comment\n"
+      "3 RIGHT down\n"
+      "3 ok DOWN   # case-insensitive, trailing comment\n"
       "\n"
-      "1 LUDROBSAE\n";
+      "5 RIGHT up\n"
+      "6 OK up\n"
+      "6 EXE down\n"
+      "10 end\n";
   CHECK(replay_parse(text, &r, err, sizeof err));
   CHECK(r.has_seed && r.seed == 42);
-  CHECK(r.n_runs == 3);
-  CHECK(r.total_frames == 6);
+  CHECK(r.n_events == 5);
+  CHECK(r.total_frames == 10);
   CHECK(replay_buttons_at(&r, 0) == 0);
   CHECK(replay_buttons_at(&r, 2) == 0);
   CHECK(replay_buttons_at(&r, 3) == (BTN_RIGHT | BTN_OK));
   CHECK(replay_buttons_at(&r, 4) == (BTN_RIGHT | BTN_OK));
-  CHECK(replay_buttons_at(&r, 5) == 0x1FF);
-  CHECK(replay_buttons_at(&r, 6) == 0);
+  CHECK(replay_buttons_at(&r, 5) == BTN_OK);
+  CHECK(replay_buttons_at(&r, 6) == BTN_EXE);
+  CHECK(replay_buttons_at(&r, 100) == BTN_EXE); /* held past the end */
   replay_free(&r);
 
-  CHECK(!replay_parse("3 Q\n", &r, err, sizeof err));
-  CHECK(strstr(err, "line 1") != NULL);
-  CHECK(!replay_parse("R 3\n", &r, err, sizeof err));
-  CHECK(!replay_parse("0 R\n", &r, err, sizeof err));
-  CHECK(!replay_parse("3\n", &r, err, sizeof err));
+  /* Without "end" the replay runs one frame past its last event. */
+  CHECK(replay_parse("4 UP down\n7 UP up\n", &r, err, sizeof err));
+  CHECK(!r.has_seed && r.total_frames == 8);
+  replay_free(&r);
+
+  static const char *const bad[] = {
+      "3 JUMP down\n",          /* unknown key */
+      "3 UP sideways\n",        /* bad action */
+      "3 UP\n",                 /* missing action */
+      "UP 3 down\n",            /* fields swapped */
+      "-1 UP down\n",           /* negative frame */
+      "5 UP down\n3 UP up\n",   /* out of order */
+      "3 UP up\n",              /* not held */
+      "3 UP down\n4 UP down\n", /* already held */
+      "3 UP down\n3 end\n",     /* end not after last event */
+      "5 end\n6 UP down\n",     /* event after end */
+      "3 UP down extra\n",      /* trailing text */
+      "seed x\n",
+  };
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+    bool ok = replay_parse(bad[i], &r, err, sizeof err);
+    CHECK(!ok);
+    if (ok) fprintf(stderr, "  accepted: %s", bad[i]);
+  }
+  CHECK(!replay_parse("1 UP down\n2 JUMP up\n", &r, err, sizeof err));
+  CHECK(strstr(err, "line 2") != NULL);
 }
 
-static void test_replay_format(void) {
-  char buf[BTN_COUNT + 1];
-  replay_format_buttons(0, buf);
-  CHECK(strcmp(buf, "-") == 0);
-  replay_format_buttons(BTN_LEFT | BTN_EXE, buf);
-  CHECK(strcmp(buf, "LE") == 0);
+static void test_replay_key_name(void) {
+  CHECK(strcmp(replay_key_name(BTN_LEFT), "LEFT") == 0);
+  CHECK(strcmp(replay_key_name(BTN_EXE), "EXE") == 0);
+  CHECK(replay_key_name(0) == NULL);
+  CHECK(replay_key_name(BTN_LEFT | BTN_UP) == NULL);
 }
 
+/* What --record writes must replay to the same held buttons, same length. */
 static void test_replay_roundtrip(void) {
-  const char *path = "build/test/tmp.rpl";
+  const char *path = "build/test/tmp_replay.txt";
   replay_writer_t w;
   CHECK(replay_writer_open(&w, path, 7));
-  buttons_t seq[] = {0, 0, BTN_UP, BTN_UP, BTN_UP, BTN_OK | BTN_SHIFT, 0};
-  for (size_t i = 0; i < sizeof seq / sizeof seq[0]; i++)
-    replay_writer_push(&w, seq[i]);
+  buttons_t seq[] = {0,
+                     0,
+                     BTN_UP,
+                     BTN_UP,
+                     BTN_UP | BTN_RIGHT,
+                     BTN_OK | BTN_SHIFT,
+                     0,
+                     0};
+  size_t n = sizeof seq / sizeof seq[0];
+  for (size_t i = 0; i < n; i++) replay_writer_push(&w, seq[i]);
   replay_writer_close(&w);
   replay_t r;
   char err[128];
   CHECK(replay_load(path, &r, err, sizeof err));
   remove(path);
   CHECK(r.seed == 7);
-  CHECK(r.n_runs == 4);
-  CHECK(r.total_frames == sizeof seq / sizeof seq[0]);
-  for (uint32_t i = 0; i < sizeof seq / sizeof seq[0]; i++)
-    CHECK(replay_buttons_at(&r, i) == seq[i]);
+  CHECK(r.total_frames == n);
+  for (uint32_t i = 0; i < n; i++) CHECK(replay_buttons_at(&r, i) == seq[i]);
   replay_free(&r);
 }
 
@@ -138,7 +168,7 @@ int main(void) {
   test_png_checksums();
   test_png_file();
   test_replay_parse();
-  test_replay_format();
+  test_replay_key_name();
   test_replay_roundtrip();
   test_game_deterministic();
   printf("%d checks, %d failed\n", s_checks, s_failures);

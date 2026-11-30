@@ -14,7 +14,8 @@ SDL2 into `third_party/` (checksum-pinned).
 |----------------|--------|
 | `make device`  | `build/device/app.nwa`; also links `.elf`/`.bin` with nwlink's device linker script and enforces the RAM/flash budgets |
 | `make desktop` | `build/desktop/game(.exe)` |
-| `make test`    | layering checks, unit tests (`tests/`), headless replay smoke test |
+| `make test`    | layering checks, unit tests (`tests/`), replay determinism + golden screenshots |
+| `make golden`  | re-record `tests/golden/` after an intended rendering change |
 | `make all`     | all of the above. **Run before calling any change done.** |
 | `make run`     | install the `.nwa` on a calculator connected over USB |
 
@@ -31,8 +32,8 @@ platform/
                  buttons_t, FRAME_MS
   common/        pure-C helpers shared by both backends (2× upscaler)
   eadk/          calculator backend: main(), keyboard, display push, timing
-  sdl/           desktop backend: window, keyboard, replay, PNG dumps
-tests/           host unit tests + replays/*.rpl
+  sdl/           desktop backend: window, keyboard, replay, record, screenshots
+tests/           host unit tests, replays/*.txt, golden/ screenshots
 tools/           build helper scripts
 assets/          icon.png (55×56) and other original assets
 ```
@@ -54,17 +55,26 @@ assets/          icon.png (55×56) and other original assets
 ## Checking your own rendering
 
 ```sh
-# replay a recorded input sequence headlessly and save frames as PNGs
-build/desktop/game --headless --replay tests/replays/smoke.rpl \
-    --dump captures --dump-every 10 --png-scale 2
-# record a new sequence by playing (window)
-build/desktop/game --record captures/new.rpl
+# replay an input script headlessly (no window, no clock) and save screenshots:
+# DIR/frame_NNNNNN.png (160x120) and DIR/frame_NNNNNN_2x.png (320x240)
+build/desktop/game --replay tests/replays/demo.txt --frames 120 \
+    --shot-every 30 --out captures/demo
+# record a new script by playing (window; Esc stops and saves)
+build/desktop/game --record captures/new.txt
 ```
 
-Then view the PNGs (Read tool). `captures/` is gitignored. Replay format is
-documented in `platform/sdl/replay.h` (`<frames> <buttons>` per line, letters
-`LUDROBSAE`, `-` for none, optional `seed N`). Commit replays that test
+Then view the PNGs (Read tool). `captures/` and `shots/` are gitignored.
+Replay format (documented in `platform/sdl/replay.h`): one event per line,
+`<frame> <KEY> down|up` (keys `LEFT UP DOWN RIGHT OK BACK SHIFT ALPHA EXE`),
+plus optional `seed N` and `<frame> end`. An event at frame N affects update N,
+so it first shows in screenshot N+1. A replay always runs identically (default
+seed 0). `--window` watches a replay instead. Commit replays that test
 something to `tests/replays/`.
+
+`make test` runs `tests/replays/demo.txt` twice (it must give identical frames)
+and byte-compares the shots against `tests/golden/demo/`. After an
+**intended** rendering change, run `make golden`, look at the new PNGs, and
+commit them.
 
 Desktop keys: arrows, Enter/Z = OK, Backspace/X = Back, LShift = Shift,
 LCtrl = Alpha, Space = EXE, Esc = quit.

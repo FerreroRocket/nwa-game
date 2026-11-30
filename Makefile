@@ -1,7 +1,8 @@
 # Two targets from one tree:
 #   make device    build/device/app.nwa for the NumWorks N0120 (EADK)
 #   make desktop   build/desktop/game(.exe), SDL2
-#   make test      unit tests, headless replay smoke test, layering checks
+#   make test      unit tests, replay determinism + golden screenshots, layering
+#   make golden    re-record tests/golden/ after an intended rendering change
 #   make all       all three (do this before calling any change done)
 #   make run       install the .nwa on a calculator connected over USB
 #   make clean
@@ -22,7 +23,7 @@ SDL_SRC := $(wildcard platform/sdl/*.c)
 TEST_SRC := $(wildcard tests/*.c)
 
 .DEFAULT_GOAL := device
-.PHONY: all device desktop test run clean check-layering
+.PHONY: all device desktop test golden run clean check-layering
 
 all: device desktop test
 
@@ -128,19 +129,43 @@ TEST_BIN := $(TEST_DIR)/run_tests$(EXE)
 # Everything except the SDL main(): tests link game/ and the pure-C helpers.
 TEST_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(TEST_SRC) $(GAME_SRC) $(COMMON_SRC) \
   $(filter-out %/main_sdl.c,$(SDL_SRC)))
-SMOKE_REPLAY := tests/replays/smoke.rpl
-SMOKE_LAST_FRAME := $(TEST_DIR)/frames/frame_000085.png
+
+# Golden screenshots: the demo replay must reproduce these byte for byte.
+# Every 1x shot is kept, plus the final 2x one (it checks the upscaler path;
+# 2x PNGs are 230 KB each, so not all of them are committed).
+DEMO_REPLAY := tests/replays/demo.txt
+DEMO_ARGS := --replay $(DEMO_REPLAY) --frames 120 --shot-every 30
+GOLDEN_DIR := tests/golden/demo
+GOLDEN_FILES := $(foreach f,000000 000030 000060 000090 000120,frame_$(f).png) \
+  frame_000120_2x.png
 
 test: check-layering $(TEST_BIN) desktop
 	@echo "TEST    unit"
 	$(Q)$(TEST_BIN)
-	@echo "TEST    headless replay $(SMOKE_REPLAY)"
-	$(Q)rm -rf $(TEST_DIR)/frames
-	$(Q)$(DESKTOP_BIN) --headless --replay $(SMOKE_REPLAY) \
-	  --dump $(TEST_DIR)/frames --dump-every 1000 >/dev/null
-	$(Q)test -f $(SMOKE_LAST_FRAME) || \
-	  { echo "smoke test: $(SMOKE_LAST_FRAME) missing" >&2; exit 1; }
+	@echo "TEST    replay $(DEMO_REPLAY) is deterministic"
+	$(Q)rm -rf $(TEST_DIR)/shots_a $(TEST_DIR)/shots_b
+	$(Q)$(DESKTOP_BIN) $(DEMO_ARGS) --out $(TEST_DIR)/shots_a >/dev/null
+	$(Q)$(DESKTOP_BIN) $(DEMO_ARGS) --out $(TEST_DIR)/shots_b >/dev/null
+	$(Q)diff -r $(TEST_DIR)/shots_a $(TEST_DIR)/shots_b >/dev/null || \
+	  { echo "two runs of $(DEMO_REPLAY) gave different frames" >&2; exit 1; }
+	@echo "TEST    screenshots match $(GOLDEN_DIR)"
+	$(Q)fail=0; for f in $(GOLDEN_FILES); do \
+	  if [ ! -f $(GOLDEN_DIR)/$$f ]; then \
+	    echo "missing golden $(GOLDEN_DIR)/$$f" >&2; fail=1; \
+	  elif ! cmp -s $(GOLDEN_DIR)/$$f $(TEST_DIR)/shots_a/$$f; then \
+	    echo "differs: $(TEST_DIR)/shots_a/$$f vs $(GOLDEN_DIR)/$$f" >&2; fail=1; \
+	  fi; \
+	done; \
+	[ $$fail = 0 ] || { echo "if the change is intended: make golden" >&2; exit 1; }
 	@echo "TEST    ok"
+
+# Re-record the golden screenshots. Look at them before committing.
+golden: desktop
+	@echo "GOLDEN  $(GOLDEN_DIR)"
+	$(Q)rm -rf $(TEST_DIR)/golden && mkdir -p $(GOLDEN_DIR)
+	$(Q)$(DESKTOP_BIN) $(DEMO_ARGS) --out $(TEST_DIR)/golden >/dev/null
+	$(Q)rm -f $(GOLDEN_DIR)/*.png
+	$(Q)for f in $(GOLDEN_FILES); do cp $(TEST_DIR)/golden/$$f $(GOLDEN_DIR)/; done
 
 $(TEST_BIN): $(TEST_OBJ)
 	@mkdir -p $(@D)

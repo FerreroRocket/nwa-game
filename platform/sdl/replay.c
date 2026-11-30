@@ -4,34 +4,52 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char k_letters[BTN_COUNT] = {'L', 'U', 'D', 'R', 'O',
-                                          'B', 'S', 'A', 'E'};
+/* Index i names button bit (1 << i); order matches platform.h. */
+static const char *const k_names[BTN_COUNT] = {
+    "LEFT", "UP", "DOWN", "RIGHT", "OK", "BACK", "SHIFT", "ALPHA", "EXE"};
 
-static int button_index(char c) {
+const char *replay_key_name(buttons_t button) {
   for (int i = 0; i < BTN_COUNT; i++) {
-    if (k_letters[i] == c) return i;
+    if (button == (buttons_t)(1u << i)) return k_names[i];
   }
-  return -1;
+  return NULL;
 }
 
-void replay_format_buttons(buttons_t b, char *buf) {
-  char *p = buf;
-  for (int i = 0; i < BTN_COUNT; i++) {
-    if (b & (1u << i)) *p++ = k_letters[i];
+static bool ieq(const char *a, const char *b) {
+  for (; *a && *b; a++, b++) {
+    if (toupper((unsigned char)*a) != toupper((unsigned char)*b)) return false;
   }
-  if (p == buf) *p++ = '-';
-  *p = '\0';
+  return *a == *b;
+}
+
+static buttons_t key_from_name(const char *s) {
+  for (int i = 0; i < BTN_COUNT; i++) {
+    if (ieq(s, k_names[i])) return (buttons_t)(1u << i);
+  }
+  return 0;
+}
+
+static bool parse_frame(const char *s, uint32_t *out) {
+  if (!isdigit((unsigned char)*s)) return false;
+  char *e;
+  unsigned long v = strtoul(s, &e, 10);
+  if (*e || v > UINT32_MAX - 1) return false;
+  *out = (uint32_t)v;
+  return true;
 }
 
 bool replay_parse(const char *text, replay_t *out, char *err, size_t err_len) {
   memset(out, 0, sizeof *out);
   size_t cap = 0;
   int line_no = 0;
+  bool has_end = false;
+  uint32_t end_frame = 0;
+  buttons_t held = 0;
   const char *line = text;
   while (*line) {
     line_no++;
-    const char *end = strchr(line, '\n');
-    size_t len = end ? (size_t)(end - line) : strlen(line);
+    const char *nl = strchr(line, '\n');
+    size_t len = nl ? (size_t)(nl - line) : strlen(line);
     char buf[256];
     if (len >= sizeof buf) {
       snprintf(err, err_len, "line %d: too long", line_no);
@@ -39,73 +57,100 @@ bool replay_parse(const char *text, replay_t *out, char *err, size_t err_len) {
     }
     memcpy(buf, line, len);
     buf[len] = '\0';
-    line = end ? end + 1 : line + len;
+    line = nl ? nl + 1 : line + len;
 
     char *hash = strchr(buf, '#');
     if (hash) *hash = '\0';
-    char *s = buf;
-    while (isspace((unsigned char)*s)) s++;
-    if (!*s) continue;
+    char *tok[4];
+    int n = 0;
+    for (char *t = strtok(buf, " \t\r"); t; t = strtok(NULL, " \t\r")) {
+      if (n == 4) break;
+      tok[n++] = t;
+    }
+    if (n == 0) continue;
+    if (has_end) {
+      snprintf(err, err_len, "line %d: nothing may follow 'end'", line_no);
+      goto fail;
+    }
 
-    if (strncmp(s, "seed", 4) == 0 && isspace((unsigned char)s[4])) {
-      char *e;
-      unsigned long v = strtoul(s + 4, &e, 10);
-      while (isspace((unsigned char)*e)) e++;
-      if (*e) {
+    if (n == 2 && ieq(tok[0], "seed")) {
+      uint32_t v;
+      if (!parse_frame(tok[1], &v)) {
         snprintf(err, err_len, "line %d: bad seed", line_no);
         goto fail;
       }
-      out->seed = (uint32_t)v;
+      out->seed = v;
       out->has_seed = true;
       continue;
     }
 
-    char *e;
-    long count = strtol(s, &e, 10);
-    if (e == s || count <= 0 || !isspace((unsigned char)*e)) {
-      snprintf(err, err_len, "line %d: expected '<frames> <buttons>'",
+    uint32_t frame;
+    if (!parse_frame(tok[0], &frame)) {
+      snprintf(err, err_len,
+               "line %d: expected '<frame> <KEY> down|up' or '<frame> end'",
                line_no);
       goto fail;
     }
-    while (isspace((unsigned char)*e)) e++;
-    buttons_t b = 0;
-    if (*e == '-') {
-      e++;
-    } else {
-      while (*e && !isspace((unsigned char)*e)) {
-        int idx = button_index(*e);
-        if (idx < 0) {
-          snprintf(err, err_len, "line %d: unknown button '%c'", line_no, *e);
-          goto fail;
-        }
-        b |= (buttons_t)(1u << idx);
-        e++;
-      }
-      if (b == 0) {
-        snprintf(err, err_len, "line %d: missing buttons", line_no);
-        goto fail;
-      }
-    }
-    while (isspace((unsigned char)*e)) e++;
-    if (*e) {
-      snprintf(err, err_len, "line %d: trailing text", line_no);
+    uint32_t last = out->n_events ? out->events[out->n_events - 1].frame : 0;
+    if (frame < last) {
+      snprintf(err, err_len, "line %d: frame %lu is before frame %lu",
+               line_no, (unsigned long)frame, (unsigned long)last);
       goto fail;
     }
 
-    if (out->n_runs == cap) {
-      cap = cap ? cap * 2 : 16;
-      replay_run_t *runs = realloc(out->runs, cap * sizeof *runs);
-      if (!runs) {
+    if (n == 2 && ieq(tok[1], "end")) {
+      if (out->n_events && frame <= last) {
+        snprintf(err, err_len, "line %d: end must be after the last event",
+                 line_no);
+        goto fail;
+      }
+      has_end = true;
+      end_frame = frame;
+      continue;
+    }
+
+    if (n != 3) {
+      snprintf(err, err_len, "line %d: expected '<frame> <KEY> down|up'",
+               line_no);
+      goto fail;
+    }
+    buttons_t key = key_from_name(tok[1]);
+    if (!key) {
+      snprintf(err, err_len, "line %d: unknown key '%s'", line_no, tok[1]);
+      goto fail;
+    }
+    bool down;
+    if (ieq(tok[2], "down")) {
+      down = true;
+    } else if (ieq(tok[2], "up")) {
+      down = false;
+    } else {
+      snprintf(err, err_len, "line %d: expected 'down' or 'up', got '%s'",
+               line_no, tok[2]);
+      goto fail;
+    }
+    if (down == ((held & key) != 0)) {
+      snprintf(err, err_len, "line %d: %s is already %s", line_no, tok[1],
+               down ? "down" : "up");
+      goto fail;
+    }
+    held = down ? (buttons_t)(held | key) : (buttons_t)(held & ~key);
+
+    if (out->n_events == cap) {
+      cap = cap ? cap * 2 : 32;
+      replay_event_t *ev = realloc(out->events, cap * sizeof *ev);
+      if (!ev) {
         snprintf(err, err_len, "out of memory");
         goto fail;
       }
-      out->runs = runs;
+      out->events = ev;
     }
-    out->runs[out->n_runs].count = (uint32_t)count;
-    out->runs[out->n_runs].buttons = b;
-    out->n_runs++;
-    out->total_frames += (uint32_t)count;
+    out->events[out->n_events++] = (replay_event_t){frame, key, down};
   }
+  out->total_frames =
+      has_end ? end_frame
+      : out->n_events ? out->events[out->n_events - 1].frame + 1
+                      : 0;
   return true;
 
 fail:
@@ -122,7 +167,7 @@ bool replay_load(const char *path, replay_t *out, char *err, size_t err_len) {
   fseek(f, 0, SEEK_END);
   long size = ftell(f);
   fseek(f, 0, SEEK_SET);
-  char *text = malloc((size_t)size + 1);
+  char *text = size >= 0 ? malloc((size_t)size + 1) : NULL;
   bool ok = text && fread(text, 1, (size_t)size, f) == (size_t)size;
   fclose(f);
   if (!ok) {
@@ -132,21 +177,29 @@ bool replay_load(const char *path, replay_t *out, char *err, size_t err_len) {
   }
   text[size] = '\0';
   ok = replay_parse(text, out, err, err_len);
+  if (!ok) {
+    /* Prefix the path so the message is useful on its own. */
+    char msg[256];
+    snprintf(msg, sizeof msg, "%s", err);
+    snprintf(err, err_len, "%s: %s", path, msg);
+  }
   free(text);
   return ok;
 }
 
 void replay_free(replay_t *r) {
-  free(r->runs);
+  free(r->events);
   memset(r, 0, sizeof *r);
 }
 
 buttons_t replay_buttons_at(const replay_t *r, uint32_t frame) {
-  for (size_t i = 0; i < r->n_runs; i++) {
-    if (frame < r->runs[i].count) return r->runs[i].buttons;
-    frame -= r->runs[i].count;
+  buttons_t held = 0;
+  for (size_t i = 0; i < r->n_events && r->events[i].frame <= frame; i++) {
+    const replay_event_t *e = &r->events[i];
+    held = e->down ? (buttons_t)(held | e->button)
+                   : (buttons_t)(held & ~e->button);
   }
-  return 0;
+  return held;
 }
 
 bool replay_writer_open(replay_writer_t *w, const char *path, uint32_t seed) {
@@ -157,27 +210,24 @@ bool replay_writer_open(replay_writer_t *w, const char *path, uint32_t seed) {
   return true;
 }
 
-static void writer_flush(replay_writer_t *w) {
-  if (w->count == 0) return;
-  char buf[BTN_COUNT + 1];
-  replay_format_buttons(w->current, buf);
-  fprintf(w->f, "%lu %s\n", (unsigned long)w->count, buf);
-}
-
-void replay_writer_push(replay_writer_t *w, buttons_t b) {
+void replay_writer_push(replay_writer_t *w, buttons_t held) {
   if (!w->f) return;
-  if (w->count && b == w->current) {
-    w->count++;
-    return;
+  buttons_t changed = held ^ w->held;
+  for (int i = 0; i < BTN_COUNT; i++) {
+    buttons_t bit = (buttons_t)(1u << i);
+    if (changed & bit) {
+      fprintf(w->f, "%lu %s %s\n", (unsigned long)w->frame, k_names[i],
+              (held & bit) ? "down" : "up");
+    }
   }
-  writer_flush(w);
-  w->current = b;
-  w->count = 1;
+  w->held = held;
+  w->frame++;
 }
 
 void replay_writer_close(replay_writer_t *w) {
   if (!w->f) return;
-  writer_flush(w);
+  /* An empty recording has no length worth replaying. */
+  if (w->frame) fprintf(w->f, "%lu end\n", (unsigned long)w->frame);
   fclose(w->f);
   w->f = NULL;
 }
