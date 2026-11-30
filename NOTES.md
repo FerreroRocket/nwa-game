@@ -36,9 +36,11 @@
   parser round trip), not played by hand yet.
 - Goldens are uncompressed PNGs (~58 KB at 1x, 230 KB at 2x), so only the
   1x shots plus the final 2x are committed.
-- On WSL without a Linux npm, `npx` resolves to Windows' and hands back
-  Windows include paths, so `make device` fails. Install Node+npm in WSL, or
-  pass `make NWLINK="node <path>/nwlink/bin/nwlink"`.
+- WSL needs its own npm (`sudo apt-get install npm`); otherwise `npx`
+  resolves to the Windows one, which hands back Windows include paths and
+  `make device` fails. Installed on this machine, and plain `make all` passes.
+- The `.nwa` embeds nwlink's install path in its debug info, so its hash
+  depends on where npx cached nwlink. The `.bin` and the stripped code don't.
 - CI builds the `.nwa` but doesn't upload it as an artifact.
 - CI uses Arm GCC 14.2; local is 15.2. Device binaries differ slightly.
 - Game name is the placeholder `Proto` (`GAME_TITLE` in `game/game.h`).
