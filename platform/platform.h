@@ -1,0 +1,44 @@
+/* Contract between game/ and the platform backends (platform/eadk, platform/sdl).
+ *
+ * game/ may include this header and nothing else from platform/. It must never
+ * include eadk.h or SDL.h. The backend owns main(), the framebuffer and the
+ * frame loop, and drives the game through the functions in game/game.h.
+ */
+#ifndef PLATFORM_H
+#define PLATFORM_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* Logical framebuffer. Backends scale it SCREEN_SCALE x to the 320x240 panel. */
+#define FB_W 160
+#define FB_H 120
+#define SCREEN_SCALE 2
+#define SCREEN_W (FB_W * SCREEN_SCALE)
+#define SCREEN_H (FB_H * SCREEN_SCALE)
+
+/* Fixed simulation step. The game advances exactly one step per frame, so a
+ * recorded input sequence replays identically. */
+#define FRAME_MS 33
+
+/* RGB565, the calculator's native pixel format. */
+typedef uint16_t color_t;
+#define RGB565(r, g, b) \
+  ((color_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | (((b) & 0xFF) >> 3)))
+
+/* Abstract buttons, named after the calculator keys they map to. */
+typedef uint16_t buttons_t;
+enum {
+  BTN_LEFT = 1u << 0,
+  BTN_UP = 1u << 1,
+  BTN_DOWN = 1u << 2,
+  BTN_RIGHT = 1u << 3,
+  BTN_OK = 1u << 4,
+  BTN_BACK = 1u << 5,
+  BTN_SHIFT = 1u << 6,
+  BTN_ALPHA = 1u << 7,
+  BTN_EXE = 1u << 8,
+};
+#define BTN_COUNT 9
+
+#endif

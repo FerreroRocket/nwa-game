@@ -1,0 +1,8 @@
+# Smoke replay used by `make test`: moves the cursor around and quits.
+seed 1
+10 -
+20 R
+20 D
+10 RD
+20 L
+5 -

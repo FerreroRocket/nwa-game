@@ -5,11 +5,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-      - name: Install toolchain
-        uses: numworks/setup-arm-toolchain@latest
-      - name: Run make build
-        run: make build
-      - name: Run make check
-        run: make check
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install toolchains
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi libsdl2-dev
+      - name: make all
+        run: make all
