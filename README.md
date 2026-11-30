@@ -8,7 +8,7 @@ game yet. The current build shows two test scenes for the software 3D
 renderer (`game/render/`): a spinning cube, and a small skatepark you walk
 around. OK switches scene, Shift toggles a readout (ms per frame, split into
 render and display push; triangles drawn; band height; RAM on the
-calculator), Alpha cycles the render band height (8/15/20 rows), and in the
+calculator), Alpha cycles the render band height (8/15 rows), and in the
 park the arrows walk (up/down) and turn (left/right).
 
 ```sh

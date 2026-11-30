@@ -48,7 +48,7 @@
 /* Tallest band r_render accepts; sizes the band colour and z buffers
  * (FB_W * 4 B per row). */
 #ifndef R_BAND_H_MAX
-#define R_BAND_H_MAX 20
+#define R_BAND_H_MAX 15
 #endif
 
 typedef struct {

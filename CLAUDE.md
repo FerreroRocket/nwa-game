@@ -117,8 +117,9 @@ template) and Epsilon master `ea4d93b`
   firmware reports at install time (`externalAppsRAMStart/End`). It starts at
   Epsilon's app buffer and pools and runs up to the stack; SRAM is 256 KiB
   minus 4 KiB kernel and 32 KiB stack, less Epsilon's own static data. The exact
-  size can't be derived offline. It is at least the Python heap (64 KiB) plus
-  Poincaré's pools, so ~100–125 KB is plausible but **unverified**.
+  size can't be derived offline. **Measured 2026-11-30 on a real N0120: the
+  window is 149 KiB** (readout `RAM 31/149 KB`, i.e. 149–150 KiB). It
+  depends on the Epsilon version, so re-read it after firmware updates.
   **Working budget: ≤ 100 KiB static (.data + .bss), enforced by
   `make device`** (`RAM_BUDGET_KB`).
   Checked 2026-11-30 against the linker map (`make ram-report`) and Epsilon's
@@ -127,8 +128,9 @@ template) and Epsilon master `ea4d93b`
   puts `.data`, `.bss` and `.heap` in that window and reserves no stack;
   nothing links `malloc`/`_sbrk`, so static data is all the RAM the app
   uses. The check measures `_heap_start - _data_section_start_ram` (padding
-  and unnamed sections included). Static use after banded rendering is
-  ~30 KB, well inside the budget. **To get the real window,** run the app
+  and unnamed sections included). Static use with 15-row bands is ~27 KB,
+  well inside the budget. The 100 KiB budget is deliberately below the
+  measured window, leaving margin for other firmware versions. **To get the real window,** run the app
   on the calculator with the readout on (SHIFT): its `RAM a/b KB` line shows
   static / window. The installer links the `.nwa` with the firmware's real
   bounds, so `_heap_end` is real there. If static RAM exceeded the window,

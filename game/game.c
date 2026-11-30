@@ -3,7 +3,7 @@
  *   OK     switch scene (spinning cube <-> skatepark)
  *   SHIFT  toggle the debug readout (ms per frame: render and display push,
  *          triangles drawn, band height, RAM on the calculator)
- *   ALPHA  cycle the band height (8, 15, 20 rows; the image is the same)
+ *   ALPHA  cycle the band height (8 or 15 rows; the image is the same)
  *   arrows (park) up/down walk forward/back, left/right turn
  *   BACK   quit
  */
@@ -32,11 +32,12 @@ enum { SCENE_CUBE, SCENE_PARK, SCENE_COUNT };
  * with the ticks, the average over many is still right. */
 #define PERF_FRAMES 32
 
-/* Rows rasterised and pushed at a time: 8, 15 or 20 (ALPHA cycles them).
- * Larger bands mean fewer passes over the triangle list but bigger band
- * buffers (FB_W * 4 B per row, sized by R_BAND_H_MAX). */
+/* Rows rasterised and pushed at a time. ALPHA cycles the listed heights
+ * that fit the band buffers (R_BAND_H_MAX, FB_W * 4 B per row). 15 was
+ * chosen on a real N0120 (2026-11-30): as fast as 20, 3.2 KB less RAM;
+ * 8 was slower and less steady. Build with BAND_H=20 to compare again. */
 #ifndef BAND_H_DEFAULT
-#define BAND_H_DEFAULT 20
+#define BAND_H_DEFAULT 15
 #endif
 static const int k_band_heights[] = {8, 15, 20};
 #define N_BAND_HEIGHTS ((int)(sizeof k_band_heights / sizeof k_band_heights[0]))

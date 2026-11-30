@@ -57,15 +57,20 @@
   measures `_heap_start - _data_section_start_ram`.
   Static RAM (linker): band 8 = 23,260 B, 15 = 27,740 B, 20 = 30,940 B
   (was 79,504 B). Biggest users at 20: triangle queue 10.5 KB, band z and
-  colour 6.25 KB each. Host benchmark: 8-row bands rasterise ~9% slower
+  colour 6.25 KB each (at 20). Host benchmark: 8-row bands rasterise ~9% slower
   than 15/20 (which match a whole-screen pass); pushes are the same for all.
 
 ## Known issues / open questions
 
-- Band height default is 20 provisionally. To choose: measure FRAME/REN/PUSH
-  on the N0120 at 8/15/20 (ALPHA), then build with that height
-  (`BAND_H_DEFAULT` and `R_BAND_H_MAX` in game/ or `make BAND_H=`) to keep
-  the RAM saving. Device ms per band height: **not measured yet.**
+- N0120 measurements (2026-11-30, park, readout averages; vary a lot with
+  the view, worst right up against the quarter pipe):
+  band 15: FRAME 12-13 ms, REN 6-7, PUSH 6-7; band 20: FRAME 12-13, REN 6-7,
+  PUSH 6-6.7; band 8: FRAME 12-14, REN 5-10, PUSH 6-10. **Chose 15** (as
+  fast as 20, 3.2 KB less RAM): static RAM now 27,740 B. RAM window 149 KiB
+  (`RAM 31/149 KB` at band 20), the first real figure.
+- The display push takes about half the frame (6-7 ms for 120 two-row
+  `push_rect` calls of 640 px). Fewer, larger pushes are the obvious next
+  thing to try.
 - EADK's clock has 1 ms resolution, so each band's push time reads 0 or 1
   ms; the 32-frame average is right on average but noisy frame to frame.
 - The triangle queue drops triangles past `R_MAX_TRIS` (counted in
@@ -82,9 +87,9 @@
 - `R_MAX_VERTS` is 64 per mesh (vertex scratch); larger meshes are skipped.
 - Goldens are ~1.1 MB (cube 4 + park 7 shots at 1x, one 2x each).
 
-- Real RAM window and free flash on the target calculator are unmeasured (see
-  CLAUDE.md, Hardware limits). The readout's RAM line now shows the window
-  on device; read it, then revisit the budgets.
+- Free flash on the target calculator is unmeasured (see CLAUDE.md,
+  Hardware limits). The RAM window is measured (149 KiB); the 100 KiB RAM
+  budget was kept as margin.
 - The stack headroom left by Epsilon below the 32 KiB userland stack is
   unknown.
 - `--record` with real key presses has only been unit-tested (writer →
