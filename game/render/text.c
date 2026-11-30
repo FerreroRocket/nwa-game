@@ -61,29 +61,30 @@ int text_width(const char *s) {
   return n ? n * TEXT_ADVANCE - 1 : 0;
 }
 
-void text_draw(color_t fb[FB_H][FB_W], int x, int y, const char *s,
+void text_draw(const surface_t *sf, int x, int y, const char *s,
                color_t color) {
   for (; *s; s++, x += TEXT_ADVANCE) {
     uint16_t bits = glyph_bits(*s);
     for (int row = 0; row < TEXT_GLYPH_H; row++) {
       int py = y + row;
-      if (py < 0 || py >= FB_H) continue;
+      if (py < sf->y0 || py >= sf->y0 + sf->h) continue;
+      color_t *line = &sf->px[(py - sf->y0) * FB_W];
       for (int col = 0; col < TEXT_GLYPH_W; col++) {
         int px = x + col;
         if (px < 0 || px >= FB_W) continue;
-        if (bits & (1u << (14 - row * 3 - col))) fb[py][px] = color;
+        if (bits & (1u << (14 - row * 3 - col))) line[px] = color;
       }
     }
   }
 }
 
-void fill_rect(color_t fb[FB_H][FB_W], int x, int y, int w, int h,
+void fill_rect(const surface_t *sf, int x, int y, int w, int h,
                color_t color) {
   int x1 = x + w, y1 = y + h;
   if (x < 0) x = 0;
-  if (y < 0) y = 0;
+  if (y < sf->y0) y = sf->y0;
   if (x1 > FB_W) x1 = FB_W;
-  if (y1 > FB_H) y1 = FB_H;
+  if (y1 > sf->y0 + sf->h) y1 = sf->y0 + sf->h;
   for (int py = y; py < y1; py++)
-    for (int px = x; px < x1; px++) fb[py][px] = color;
+    for (int px = x; px < x1; px++) sf->px[(py - sf->y0) * FB_W + px] = color;
 }

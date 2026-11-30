@@ -1,14 +1,24 @@
-/* Software 3D rasterizer for the FB_W x FB_H RGB565 framebuffer.
+/* Software 3D rasterizer for the FB_W x FB_H RGB565 screen, drawn in bands.
  *
  * Per frame:
- *   r_begin(fb, &camera);      clears to the sky colour, clears the z-buffer
- *   r_draw(&mesh, &model);     any number of times
- *   r_stats()                  triangles drawn this frame
+ *   r_begin(&camera);              starts an empty triangle list
+ *   r_draw(&mesh, &model);         any number of times: transform, cull,
+ *                                  clip and project now, queue the triangles
+ *   r_render(band_h, emit, ctx);   rasterise band by band, top to bottom;
+ *                                  emit() gets each finished band
+ *   r_stats()                      triangles drawn this frame
+ *
+ * There is no full-screen framebuffer or z-buffer: each band of band_h rows
+ * is cleared to the sky colour, filled into a band-sized colour buffer and
+ * z-buffer, and handed to emit() (which overlays and pushes it) before the
+ * next band reuses the buffers. The image does not depend on band_h.
  *
  * Pipeline for each instance: bounding-sphere cull -> per-triangle back-face
  * cull (in model space) -> model -> world -> clip -> clip against the near
  * plane, the far plane (= fog end) and a guard band at the sides -> snap to
- * 1/16 pixel -> fill with the top-left rule into the 16-bit z-buffer.
+ * 1/16 pixel -> queue. Queued triangles are bucketed by the first band they
+ * touch (a stable counting sort) and drawn in submission order within each
+ * band, filled with the top-left rule into the 16-bit z-buffer.
  *
  * Shading is flat: base colour * (ambient + diffuse * max(0, n.L)) with one
  * directional light, then per-pixel depth fog that blends into the sky colour.
@@ -23,9 +33,23 @@
 #include "../../platform/platform.h"
 #include "math3d.h"
 #include "mesh.h"
+#include "surface.h"
 
 /* Largest mesh (vertex count) r_draw accepts; bigger meshes are skipped. */
 #define R_MAX_VERTS 64
+
+/* Screen triangles queued per frame (after clipping and fanning); more are
+ * dropped and counted in r_stats()->tris_dropped. 28 B each + 6 B of sort
+ * and band lists. The park peaks at ~180 (2026-11-30); this is 2x that. */
+#ifndef R_MAX_TRIS
+#define R_MAX_TRIS 384
+#endif
+
+/* Tallest band r_render accepts; sizes the band colour and z buffers
+ * (FB_W * 4 B per row). */
+#ifndef R_BAND_H_MAX
+#define R_BAND_H_MAX 20
+#endif
 
 typedef struct {
   vec3_t eye;
@@ -41,19 +65,25 @@ typedef struct {
 
 typedef struct {
   uint32_t tris_drawn;  /* source triangles that reached the fill stage */
-  uint32_t pixels_covered; /* pixel centres inside, before the depth test */
+  uint32_t tris_queued; /* screen triangles queued (fans of clipped ones) */
+  uint32_t tris_dropped; /* screen triangles lost: queue full */
+  uint32_t pixels_covered; /* pixel centres inside, before the depth test;
+                              complete once r_render returns */
 } r_stats_t;
 
-void r_begin(color_t fb[FB_H][FB_W], const r_camera_t *cam);
+/* Receives each finished band. It may draw over band->px (overlays) and must
+ * be done with it on return: the next band reuses the buffer. */
+typedef void (*r_emit_fn)(const surface_t *band, void *ctx);
+
+void r_begin(const r_camera_t *cam);
 void r_draw(const mesh_t *mesh, const mat4_t *model);
+/* band_h is clamped to 1 .. R_BAND_H_MAX; the last band may be shorter. */
+void r_render(int band_h, r_emit_fn emit, void *ctx);
 const r_stats_t *r_stats(void);
 
-/* RAM taken by the z-buffer (the framebuffer is the backend's: same size). */
-#define R_ZBUFFER_BYTES ((unsigned)(FB_W * FB_H * sizeof(uint16_t)))
-
-/* Test hook: fill one screen-space triangle (pixel coordinates, inverse depth
- * iw > 0, larger = nearer) with a solid colour, no fog. Used by unit tests to
- * check the fill rule. r_begin must have been called. */
+/* Test hook: queue one screen-space triangle (pixel coordinates, inverse
+ * depth iw > 0, larger = nearer) with a solid colour, no fog. Used by unit
+ * tests to check the fill rule. Call between r_begin and r_render. */
 void r_fill_test_triangle(const float xy[3][2], const float iw[3],
                           color_t color);
 

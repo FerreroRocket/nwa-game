@@ -7,6 +7,8 @@
  */
 #include "game.h"
 
+#include <stddef.h>
+
 #include "meshes.h"
 #include "render/raster.h"
 #include "render/text.h"
@@ -24,6 +26,7 @@ enum { SCENE_CUBE, SCENE_PARK, SCENE_COUNT };
 #define GROUND_BLOCK_M 8.0f
 
 #define PERF_FRAMES 16 /* readout averages this many frames */
+#define BAND_H 20      /* rows rasterised and pushed at a time */
 
 static struct {
   int scene;
@@ -102,23 +105,23 @@ static r_camera_t base_camera(void) {
   return c;
 }
 
-static void render_cube(color_t fb[FB_H][FB_W]) {
+static void render_cube(void) {
   r_camera_t cam = base_camera();
   cam.eye = v3(0.0f, 1.2f, 4.0f);
   cam.target = v3(0.0f, 0.0f, 0.0f);
-  r_begin(fb, &cam);
+  r_begin(&cam);
   mat4_t ry = m4_rotate_y(s.cube_ay), rx = m4_rotate_x(s.cube_ax);
   mat4_t model = m4_mul(&ry, &rx);
   r_draw(&mesh_cube, &model);
 }
 
-static void render_park(color_t fb[FB_H][FB_W]) {
+static void render_park(void) {
   r_camera_t cam = base_camera();
   vec3_t fwd = v3(-m_sinf(s.cam_yaw), 0.0f, -m_cosf(s.cam_yaw));
   cam.eye = v3(s.cam_x, EYE_HEIGHT, s.cam_z);
   /* Look slightly down (about 8.5 degrees). */
   cam.target = v3_add(cam.eye, v3(fwd.x, -0.15f, fwd.z));
-  r_begin(fb, &cam);
+  r_begin(&cam);
 
   const float half = GROUND_BLOCKS * GROUND_BLOCK_M * 0.5f;
   for (int i = 0; i < GROUND_BLOCKS; i++) {
@@ -148,7 +151,7 @@ static char *put_uint(char *buf, uint32_t v) {
   return buf;
 }
 
-static void draw_debug(color_t fb[FB_H][FB_W], uint32_t tris) {
+static void draw_debug(const surface_t *sf, uint32_t tris) {
   uint32_t sum = 0;
   for (int i = 0; i < PERF_FRAMES; i++) sum += s.perf_us[i];
   uint32_t tenths = (sum / PERF_FRAMES + 50) / 100; /* 0.1 ms units */
@@ -170,20 +173,27 @@ static void draw_debug(color_t fb[FB_H][FB_W], uint32_t tris) {
 
   int w1 = text_width(line1), w2 = text_width(line2);
   int w = (w1 > w2 ? w1 : w2) + 4;
-  fill_rect(fb, 0, 0, w, 2 * (TEXT_GLYPH_H + 1) + 3, RGB565(16, 20, 28));
-  text_draw(fb, 2, 2, line1, RGB565(255, 255, 255));
-  text_draw(fb, 2, 2 + TEXT_GLYPH_H + 2, line2, RGB565(255, 230, 120));
+  fill_rect(sf, 0, 0, w, 2 * (TEXT_GLYPH_H + 1) + 3, RGB565(16, 20, 28));
+  text_draw(sf, 2, 2, line1, RGB565(255, 255, 255));
+  text_draw(sf, 2, 2 + TEXT_GLYPH_H + 2, line2, RGB565(255, 230, 120));
 }
 
-void game_render(color_t fb[FB_H][FB_W]) {
+/* Each finished band: overlay, then straight to the display. */
+static void emit_band(const surface_t *band, void *ctx) {
+  (void)ctx;
+  if (s.debug) draw_debug(band, r_stats()->tris_drawn);
+  platform_present_rows(band->y0, band->h, band->px);
+}
+
+void game_render(void) {
   if (s.scene == SCENE_CUBE) {
-    render_cube(fb);
+    render_cube();
   } else {
-    render_park(fb);
+    render_park();
   }
-  /* Time for this frame's update + render (not the display push), recorded
-   * before the readout is drawn, so it shows the average of past frames. */
+  r_render(BAND_H, emit_band, NULL);
+  /* Time for this frame's update, render and display push. The readout,
+   * drawn during the push, shows the average of past frames. */
   s.perf_us[s.perf_i] = platform_perf_micros() - s.perf_start;
   s.perf_i = (s.perf_i + 1) % PERF_FRAMES;
-  if (s.debug) draw_debug(fb, r_stats()->tris_drawn);
 }

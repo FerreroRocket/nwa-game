@@ -5,16 +5,38 @@
 
 /* ------------------------------------------------------------------ state */
 
-/* 16-bit z-buffer holding scaled inverse depth (1/w): larger = nearer,
- * cleared to 0 (infinitely far). 1/w is affine in screen space, so it
- * interpolates exactly across a triangle without a per-pixel divide. */
-static uint16_t s_zbuf[FB_H][FB_W];
+/* Band buffers. The z-buffer holds scaled inverse depth (1/w): larger =
+ * nearer, cleared to 0 (infinitely far). 1/w is affine in screen space, so
+ * it interpolates exactly across a triangle without a per-pixel divide. */
+static color_t s_band_px[R_BAND_H_MAX * FB_W];
+static uint16_t s_band_z[R_BAND_H_MAX * FB_W];
+
+/* A queued screen triangle: snapped 28.4 fixed-point corners (they lie in
+ * the guard band, x in [-80, 240] px, y in [-60, 180] px, so int16 holds
+ * them), inverse depth per corner, lit colour, and whether it may need fog.
+ * 28 bytes. */
+typedef struct {
+  float iw[3];
+  int16_t x[3], y[3];
+  color_t color;
+  uint8_t fog;
+} stri_t;
+
+static stri_t s_tris[R_MAX_TRIS];
+static uint8_t s_tri_y0[R_MAX_TRIS], s_tri_y1[R_MAX_TRIS]; /* pixel rows */
+static uint16_t s_n_tris;
+/* Band sweep: triangle indices sorted by first band, and the active list
+ * (triangles touching the current band, in submission order), double
+ * buffered for the merge. */
+static uint16_t s_order[R_MAX_TRIS];
+static uint16_t s_active[2][R_MAX_TRIS];
+static uint16_t s_band_first[FB_H + 1];
 
 /* Vertex scratch for the mesh being drawn. */
 static vec4_t s_clip[R_MAX_VERTS];
 static uint8_t s_outcode[R_MAX_VERTS];
 
-static color_t (*s_fb)[FB_W];
+static bool s_begun;
 static r_camera_t s_cam;
 static mat4_t s_view;
 static mat4_t s_vp; /* projection * view */
@@ -64,9 +86,9 @@ static uint8_t outcode(const vec4_t *v) {
 /* --------------------------------------------------------------- shading */
 
 typedef struct {
-  color_t solid;     /* lit colour without fog */
-  bool fog;          /* false: every pixel is `solid` */
-  color_t pal[FOG_LEVELS]; /* level 0 = solid ... last = sky */
+  color_t solid;      /* lit colour without fog */
+  const color_t *pal; /* fog palette, level 0 = solid ... last = sky; NULL:
+                         no fog, every pixel is `solid` */
 } shade_t;
 
 static void unpack(color_t c, int *r, int *g, int *b) {
@@ -87,9 +109,9 @@ static color_t lit_color(color_t base, float shade) {
   return (color_t)((rr << 11) | (gg << 5) | bb);
 }
 
-static void build_fog_palette(shade_t *sh) {
+static void build_fog_palette(color_t solid, color_t pal[FOG_LEVELS]) {
   int r0, g0, b0, r1, g1, b1;
-  unpack(sh->solid, &r0, &g0, &b0);
+  unpack(solid, &r0, &g0, &b0);
   unpack(s_cam.sky, &r1, &g1, &b1);
   for (int i = 0; i < FOG_LEVELS; i++) {
     /* Rounded integer blend, t = i / (FOG_LEVELS - 1). */
@@ -97,20 +119,71 @@ static void build_fog_palette(shade_t *sh) {
     int r = r0 + ((r1 - r0) * i + (r1 >= r0 ? h : -h)) / d;
     int g = g0 + ((g1 - g0) * i + (g1 >= g0 ? h : -h)) / d;
     int b = b0 + ((b1 - b0) * i + (b1 >= b0 ? h : -h)) / d;
-    sh->pal[i] = (color_t)((r << 11) | (g << 5) | b);
+    pal[i] = (color_t)((r << 11) | (g << 5) | b);
   }
+}
+
+/* Fog palettes depend only on the lit colour (and the frame's sky), and a
+ * scene has few distinct lit colours, so they are cached per frame instead
+ * of rebuilt for every triangle in every band. Direct-mapped. */
+#define PAL_CACHE 16
+static struct {
+  uint32_t frame; /* entry valid when == s_frame */
+  color_t key;
+  color_t pal[FOG_LEVELS];
+} s_pal_cache[PAL_CACHE];
+static uint32_t s_frame;
+
+static const color_t *fog_palette(color_t solid) {
+  unsigned slot = (solid ^ (solid >> 5) ^ (solid >> 11)) % PAL_CACHE;
+  if (s_pal_cache[slot].frame != s_frame || s_pal_cache[slot].key != solid) {
+    s_pal_cache[slot].frame = s_frame;
+    s_pal_cache[slot].key = solid;
+    build_fog_palette(solid, s_pal_cache[slot].pal);
+  }
+  return s_pal_cache[slot].pal;
 }
 
 /* ------------------------------------------------------------------ fill */
 
-/* Fill a triangle given in 28.4 fixed-point pixel coordinates (pixel centres
- * at +8) with per-vertex inverse depth iw. Either winding is accepted.
+/* Pixel range (clamped to the screen) whose centres a triangle in 28.4
+ * coordinates can cover; false if empty. Centre of pixel p = p*16+8. */
+static bool pixel_bounds(const int32_t X[3], const int32_t Y[3], int *px0,
+                         int *px1, int *py0, int *py1) {
+  int32_t minx = X[0] < X[1] ? (X[0] < X[2] ? X[0] : X[2])
+                             : (X[1] < X[2] ? X[1] : X[2]);
+  int32_t maxx = X[0] > X[1] ? (X[0] > X[2] ? X[0] : X[2])
+                             : (X[1] > X[2] ? X[1] : X[2]);
+  int32_t miny = Y[0] < Y[1] ? (Y[0] < Y[2] ? Y[0] : Y[2])
+                             : (Y[1] < Y[2] ? Y[1] : Y[2]);
+  int32_t maxy = Y[0] > Y[1] ? (Y[0] > Y[2] ? Y[0] : Y[2])
+                             : (Y[1] > Y[2] ? Y[1] : Y[2]);
+  *px0 = (int)((minx - 8 + SUBPIX - 1 + 4096 * SUBPIX) / SUBPIX) - 4096;
+  *px1 = (int)((maxx - 8 + 4096 * SUBPIX) / SUBPIX) - 4096;
+  *py0 = (int)((miny - 8 + SUBPIX - 1 + 4096 * SUBPIX) / SUBPIX) - 4096;
+  *py1 = (int)((maxy - 8 + 4096 * SUBPIX) / SUBPIX) - 4096;
+  if (*px0 < 0) *px0 = 0;
+  if (*py0 < 0) *py0 = 0;
+  if (*px1 > FB_W - 1) *px1 = FB_W - 1;
+  if (*py1 > FB_H - 1) *py1 = FB_H - 1;
+  return *px0 <= *px1 && *py0 <= *py1;
+}
+
+/* Fill the part of a triangle that lies in screen rows band_y0 .. band_y1
+ * (inclusive) into the band buffers. The triangle is given in 28.4
+ * fixed-point pixel coordinates (pixel centres at +8) with per-vertex
+ * inverse depth iw. Either winding is accepted.
  *
  * Top-left fill rule: a pixel centre exactly on an edge belongs to the
  * triangle only if that edge is a top or left edge, so triangles sharing an
- * edge cover every pixel along it exactly once. */
+ * edge cover every pixel along it exactly once.
+ *
+ * Every pixel gets bit-for-bit the depth a whole-screen fill would give: the
+ * plane is still set up at the triangle's top row and stepped down to the
+ * band with the same float additions, whatever the band height. */
 static void fill_triangle(const int32_t X[3], const int32_t Y[3],
-                          const float iw[3], const shade_t *sh) {
+                          const float iw[3], const shade_t *sh, int band_y0,
+                          int band_y1) {
   int i0 = 0, i1 = 1, i2 = 2;
   int64_t area0 = (int64_t)(X[1] - X[0]) * (Y[2] - Y[0]) -
                   (int64_t)(Y[1] - Y[0]) * (X[2] - X[0]);
@@ -123,20 +196,11 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
                 y2 = Y[i2];
   const float z0 = iw[i0], z1 = iw[i1], z2 = iw[i2];
 
-  int32_t minx = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
-  int32_t maxx = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
-  int32_t miny = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2);
-  int32_t maxy = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
-  /* Pixel range whose centres can be inside: centre = px*16+8. */
-  int px0 = (int)((minx - 8 + SUBPIX - 1 + 4096 * SUBPIX) / SUBPIX) - 4096;
-  int px1 = (int)((maxx - 8 + 4096 * SUBPIX) / SUBPIX) - 4096;
-  int py0 = (int)((miny - 8 + SUBPIX - 1 + 4096 * SUBPIX) / SUBPIX) - 4096;
-  int py1 = (int)((maxy - 8 + 4096 * SUBPIX) / SUBPIX) - 4096;
-  if (px0 < 0) px0 = 0;
-  if (py0 < 0) py0 = 0;
-  if (px1 > FB_W - 1) px1 = FB_W - 1;
-  if (py1 > FB_H - 1) py1 = FB_H - 1;
-  if (px0 > px1 || py0 > py1) return;
+  int px0, px1, py0, py1;
+  if (!pixel_bounds(X, Y, &px0, &px1, &py0, &py1)) return;
+  const int ry0 = py0 > band_y0 ? py0 : band_y0;
+  const int ry1 = py1 < band_y1 ? py1 : band_y1;
+  if (ry0 > ry1) return;
 
   /* Edge e is opposite vertex e: w_e(p) = A_e * (p.x - a.x) + B_e * (p.y -
    * a.y) for the edge a -> b, positive inside. */
@@ -170,12 +234,20 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
   const float zmax = 1.0f / s_cam.near;
   uint32_t covered = 0;
 
-  for (int py = py0; py <= py1; py++) {
+  /* Step from the triangle's top row to the band's first row. The edge
+   * functions are integers, so multiply; depth must repeat the additions. */
+  const int skip = ry0 - py0;
+  row0 += sB0 * skip;
+  row1 += sB1 * skip;
+  row2 += sB2 * skip;
+  for (int i = 0; i < skip; i++) zrow += dzdy;
+
+  for (int py = ry0; py <= ry1; py++) {
     int32_t w0 = row0 + bias0, w1 = row1 + bias1, w2 = row2 + bias2;
     float z = zrow;
     bool was_inside = false;
-    uint16_t *zline = s_zbuf[py];
-    color_t *line = s_fb[py];
+    uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
+    color_t *line = &s_band_px[(py - band_y0) * FB_W];
     for (int px = px0; px <= px1; px++) {
       if ((w0 | w1 | w2) >= 0) {
         was_inside = true;
@@ -186,7 +258,7 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
         if (d > zline[px]) {
           zline[px] = (uint16_t)d;
           color_t c = sh->solid;
-          if (sh->fog && zc > 0.0f) {
+          if (sh->pal && zc > 0.0f) {
             int lvl = (int)((1.0f / zc - s_cam.fog_start) * s_fog_k);
             if (lvl > 0) c = sh->pal[lvl < FOG_LEVELS ? lvl : FOG_LEVELS - 1];
           }
@@ -209,6 +281,32 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
 }
 
 static int32_t snap(float v) { return (int32_t)floorf(v * SUBPIX + 0.5f); }
+
+/* Queue a screen triangle for r_render. Triangles that would fill nothing
+ * (zero area, off screen) are not queued. */
+static void queue_triangle(const int32_t X[3], const int32_t Y[3],
+                           const float iw[3], color_t color, bool fog) {
+  int64_t area = (int64_t)(X[1] - X[0]) * (Y[2] - Y[0]) -
+                 (int64_t)(Y[1] - Y[0]) * (X[2] - X[0]);
+  int px0, px1, py0, py1;
+  if (area == 0 || !pixel_bounds(X, Y, &px0, &px1, &py0, &py1)) return;
+  if (s_n_tris >= R_MAX_TRIS) {
+    s_stats.tris_dropped++;
+    return;
+  }
+  stri_t *t = &s_tris[s_n_tris];
+  for (int i = 0; i < 3; i++) {
+    t->x[i] = (int16_t)X[i];
+    t->y[i] = (int16_t)Y[i];
+    t->iw[i] = iw[i];
+  }
+  t->color = color;
+  t->fog = fog;
+  s_tri_y0[s_n_tris] = (uint8_t)py0;
+  s_tri_y1[s_n_tris] = (uint8_t)py1;
+  s_n_tris++;
+  s_stats.tris_queued++;
+}
 
 /* -------------------------------------------------------------- clipping */
 
@@ -273,10 +371,7 @@ static bool draw_clipped(const uint16_t idx[3], color_t lit) {
     if (w > wmax) wmax = w;
   }
 
-  shade_t sh;
-  sh.solid = lit;
-  sh.fog = wmax > s_cam.fog_start;
-  if (sh.fog) build_fog_palette(&sh);
+  bool fog = wmax > s_cam.fog_start;
 
   /* Fan out from vertex 0. Front faces are counter-clockwise in the world and
    * stay so here; fill_triangle accepts either winding. */
@@ -284,19 +379,19 @@ static bool draw_clipped(const uint16_t idx[3], color_t lit) {
     int32_t tx[3] = {X[0], X[i], X[i + 1]};
     int32_t ty[3] = {Y[0], Y[i], Y[i + 1]};
     float tz[3] = {IW[0], IW[i], IW[i + 1]};
-    fill_triangle(tx, ty, tz, &sh);
+    queue_triangle(tx, ty, tz, lit, fog);
   }
   return true;
 }
 
 /* ------------------------------------------------------------ public API */
 
-void r_begin(color_t fb[FB_H][FB_W], const r_camera_t *cam) {
-  s_fb = fb;
+void r_begin(const r_camera_t *cam) {
+  s_begun = true;
   s_cam = *cam;
-  for (int y = 0; y < FB_H; y++)
-    for (int x = 0; x < FB_W; x++) fb[y][x] = cam->sky;
-  memset(s_zbuf, 0, sizeof s_zbuf);
+  s_n_tris = 0;
+  s_frame++; /* invalidates cached fog palettes (the sky may change) */
+  if (s_frame == 0) s_frame = 1; /* 0 marks never-used cache entries */
   memset(&s_stats, 0, sizeof s_stats);
 
   const float aspect = (float)FB_W / (float)FB_H;
@@ -327,7 +422,7 @@ static bool sphere_outside(vec3_t center, float r) {
 }
 
 void r_draw(const mesh_t *mesh, const mat4_t *model) {
-  if (!s_fb || mesh->n_verts > R_MAX_VERTS) return;
+  if (!s_begun || mesh->n_verts > R_MAX_VERTS) return;
   vec4_t cw = m4_mul_point(model, mesh->center);
   if (sphere_outside(v3(cw.x, cw.y, cw.z), mesh->radius)) return;
 
@@ -359,6 +454,70 @@ void r_draw(const mesh_t *mesh, const mat4_t *model) {
   }
 }
 
+void r_render(int band_h, r_emit_fn emit, void *ctx) {
+  if (band_h < 1) band_h = 1;
+  if (band_h > R_BAND_H_MAX) band_h = R_BAND_H_MAX;
+  const int n_bands = (FB_H + band_h - 1) / band_h;
+  const int n = s_n_tris;
+
+  /* Stable counting sort by first band: s_order[s_band_first[b] ..
+   * s_band_first[b + 1]) are the triangles starting in band b, in
+   * submission order. */
+  memset(s_band_first, 0, sizeof s_band_first);
+  for (int t = 0; t < n; t++) s_band_first[s_tri_y0[t] / band_h + 1]++;
+  for (int b = 0; b < n_bands; b++) s_band_first[b + 1] += s_band_first[b];
+  for (int t = 0; t < n; t++) {
+    /* s_band_first[b] is the fill cursor here; restored below. */
+    s_order[s_band_first[s_tri_y0[t] / band_h]++] = (uint16_t)t;
+  }
+  for (int b = n_bands; b > 0; b--) s_band_first[b] = s_band_first[b - 1];
+  s_band_first[0] = 0;
+
+  int cur = 0, n_active = 0;
+  for (int b = 0; b < n_bands; b++) {
+    const int y0 = b * band_h;
+    const int y1 = (y0 + band_h < FB_H ? y0 + band_h : FB_H) - 1;
+
+    /* New active list: the old one without triangles that ended above this
+     * band, merged with the ones starting here. Both are in submission
+     * order, so the result is too, and depth ties resolve exactly as they
+     * would drawing the whole screen in one go. */
+    const uint16_t *old = s_active[cur];
+    uint16_t *act = s_active[cur ^ 1];
+    int i = 0, j = s_band_first[b], m = 0;
+    const int jend = s_band_first[b + 1];
+    for (;;) {
+      while (i < n_active && s_tri_y1[old[i]] < y0) i++;
+      if (i < n_active && (j >= jend || old[i] < s_order[j])) {
+        act[m++] = old[i++];
+      } else if (j < jend) {
+        act[m++] = s_order[j++];
+      } else {
+        break;
+      }
+    }
+    n_active = m;
+    cur ^= 1;
+
+    const int rows = y1 - y0 + 1;
+    for (int k = 0; k < rows * FB_W; k++) s_band_px[k] = s_cam.sky;
+    memset(s_band_z, 0, (size_t)rows * FB_W * sizeof s_band_z[0]);
+
+    for (int k = 0; k < n_active; k++) {
+      const stri_t *t = &s_tris[act[k]];
+      const int32_t X[3] = {t->x[0], t->x[1], t->x[2]};
+      const int32_t Y[3] = {t->y[0], t->y[1], t->y[2]};
+      shade_t sh;
+      sh.solid = t->color;
+      sh.pal = t->fog ? fog_palette(t->color) : NULL;
+      fill_triangle(X, Y, t->iw, &sh, y0, y1);
+    }
+
+    surface_t band = {s_band_px, y0, rows};
+    emit(&band, ctx);
+  }
+}
+
 const r_stats_t *r_stats(void) { return &s_stats; }
 
 void r_fill_test_triangle(const float xy[3][2], const float iw[3],
@@ -368,8 +527,5 @@ void r_fill_test_triangle(const float xy[3][2], const float iw[3],
     X[i] = snap(xy[i][0]);
     Y[i] = snap(xy[i][1]);
   }
-  shade_t sh;
-  sh.solid = color;
-  sh.fog = false;
-  fill_triangle(X, Y, iw, &sh);
+  queue_triangle(X, Y, iw, color, false);
 }

@@ -18,6 +18,32 @@ static int s_failures, s_checks;
 /* The game reads a clock only for its debug readout; tests run without one. */
 uint32_t platform_perf_micros(void) { return 0; }
 
+/* Bands the game presents land here, and must cover the screen each frame. */
+static color_t s_presented[FB_H][FB_W];
+static int s_presented_rows, s_present_next_y;
+
+void platform_present_rows(int y, int h, const color_t *rows) {
+  if (y != s_present_next_y || h < 1 || y + h > FB_H) {
+    fprintf(stderr, "bad band: rows %d..%d, expected %d next\n", y,
+            y + h - 1, s_present_next_y);
+    s_present_next_y = -1000; /* fail the frame */
+    return;
+  }
+  memcpy(s_presented[y], rows, (size_t)h * FB_W * sizeof(color_t));
+  s_present_next_y = y + h;
+  s_presented_rows += h;
+}
+
+/* game_render() into fb; false if the bands didn't cover the screen once,
+ * top to bottom. */
+static bool render_game(color_t fb[FB_H][FB_W]) {
+  s_presented_rows = 0;
+  s_present_next_y = 0;
+  game_render();
+  memcpy(fb, s_presented, sizeof s_presented);
+  return s_presented_rows == FB_H && s_present_next_y == FB_H;
+}
+
 #define CHECK(cond)                                              \
   do {                                                           \
     s_checks++;                                                  \
@@ -223,6 +249,22 @@ static r_camera_t test_camera(void) {
   return c;
 }
 
+/* r_render's bands copied into a whole framebuffer. */
+static void copy_band(const surface_t *band, void *ctx) {
+  color_t(*fb)[FB_W] = ctx;
+  memcpy(fb[band->y0], band->px, (size_t)band->h * FB_W * sizeof(color_t));
+}
+
+/* Rasterise the queued triangles into fb. Each call uses the next band
+ * height from a list, so the renderer tests run over many band layouts
+ * (the image must not depend on it). */
+static void flush(color_t fb[FB_H][FB_W]) {
+  static const int heights[] = {R_BAND_H_MAX, 7, 1, 8, 15, 13, 20, 3};
+  static unsigned next;
+  r_render(heights[next++ % (sizeof heights / sizeof heights[0])], copy_band,
+           fb);
+}
+
 static int count_color(color_t fb[FB_H][FB_W], color_t c) {
   int n = 0;
   for (int y = 0; y < FB_H; y++)
@@ -239,17 +281,18 @@ static void test_fill_rule(void) {
   const float iw[3] = {1, 1, 1};
 
   /* Full-screen quad as two triangles, edges exactly on pixel boundaries. */
-  r_begin(fb, &cam);
+  r_begin(&cam);
   const float q1[3][2] = {{0, 0}, {160, 0}, {160, 120}};
   const float q2[3][2] = {{0, 0}, {160, 120}, {0, 120}};
   r_fill_test_triangle(q1, iw, 0x1234);
   r_fill_test_triangle(q2, iw, 0x5678);
+  flush(fb);
   CHECK(r_stats()->pixels_covered == FB_W * FB_H);
   CHECK(count_color(fb, 0x0000) == 0);
 
   /* Jittered grid larger than the screen, both windings, irrational-ish
    * coordinates so edges pass through pixel centres at sub-pixel offsets. */
-  r_begin(fb, &cam);
+  r_begin(&cam);
   enum { GX = 9, GY = 7 };
   float pts[GY][GX][2];
   uint32_t rng = 12345;
@@ -276,11 +319,12 @@ static void test_fill_rule(void) {
       r_fill_test_triangle(b, iw, (color_t)(0x1082 * ((i + j) % 5 + 1)));
     }
   }
+  flush(fb);
   CHECK(r_stats()->pixels_covered == FB_W * FB_H);
   CHECK(count_color(fb, 0x0000) == 0);
 
   /* A fan of thin triangles around an off-centre point: no overlap. */
-  r_begin(fb, &cam);
+  r_begin(&cam);
   const int N = 37;
   float cx = 80.37f, cy = 59.71f, prevx = cx + 50.0f, prevy = cy;
   for (int k = 1; k <= N; k++) {
@@ -295,6 +339,7 @@ static void test_fill_rule(void) {
     prevx = x;
     prevy = y;
   }
+  flush(fb);
   CHECK(r_stats()->pixels_covered == (uint32_t)count_color(fb, 0xFFFF));
   CHECK(fb[60][80] == 0xFFFF);
 }
@@ -305,7 +350,7 @@ static void test_depth_order(void) {
   const float t[3][2] = {{10, 10}, {150, 20}, {60, 110}};
   const float nearz[3] = {1.0f, 1.0f, 1.0f}, farz[3] = {0.5f, 0.5f, 0.5f};
   for (int order = 0; order < 2; order++) {
-    r_begin(fb, &cam);
+    r_begin(&cam);
     if (order == 0) {
       r_fill_test_triangle(t, nearz, 0x1111);
       r_fill_test_triangle(t, farz, 0x2222);
@@ -313,24 +358,28 @@ static void test_depth_order(void) {
       r_fill_test_triangle(t, farz, 0x2222);
       r_fill_test_triangle(t, nearz, 0x1111);
     }
+    flush(fb);
     CHECK(count_color(fb, 0x2222) == 0);
     CHECK(count_color(fb, 0x1111) > 3000);
   }
   /* Through the full pipeline: a cube in front of a cube. */
-  r_begin(fb, &cam);
+  r_begin(&cam);
   mat4_t front = m4_translate(v3(0, 0, 1)), back = m4_translate(v3(0, 0, -3));
   r_draw(&mesh_cube, &front);
+  flush(fb);
   color_t centre_front = fb[60][80];
-  r_begin(fb, &cam);
+  r_begin(&cam);
   r_draw(&mesh_cube, &back);
   r_draw(&mesh_cube, &front);
+  flush(fb);
   CHECK(fb[60][80] == centre_front);
-  r_begin(fb, &cam);
+  r_begin(&cam);
   r_draw(&mesh_cube, &front);
   r_draw(&mesh_cube, &back);
+  flush(fb);
   CHECK(fb[60][80] == centre_front);
   /* Only the 2 front-facing triangles of the +z face are visible head on. */
-  r_begin(fb, &cam);
+  r_begin(&cam);
   r_draw(&mesh_cube, &front);
   CHECK(r_stats()->tris_drawn == 2);
 }
@@ -342,16 +391,18 @@ static void test_cull_and_near_clip(void) {
   r_camera_t cam = test_camera();
   mat4_t id = m4_identity();
   cam.eye = v3(0.1f, 0.2f, 0.3f);
-  r_begin(fb, &cam);
+  r_begin(&cam);
   r_draw(&mesh_cube, &id);
+  flush(fb);
   CHECK(count_color(fb, 0x0000) == FB_W * FB_H);
   /* Eye 0.9 from the centre, near 0.5: the +z face is 0.1 away, so it is
    * clipped away and the faces behind it... are back faces. Look at an edge
    * instead, from outside, close enough that the near plane cuts through. */
   cam.eye = v3(0.95f, 0.95f, 1.0f);
   cam.target = v3(0.0f, 0.0f, 0.0f);
-  r_begin(fb, &cam);
+  r_begin(&cam);
   r_draw(&mesh_cube, &id);
+  flush(fb);
   int covered = FB_W * FB_H - count_color(fb, 0x0000);
   CHECK(covered > FB_W * FB_H / 2);
   CHECK(r_stats()->pixels_covered == (uint32_t)covered);
@@ -374,8 +425,9 @@ static void test_near_clip_ground(void) {
   cam.target = v3(0.0f, 1.0f, -1.0f);
   cam.fog_start = 39.9f;
   mat4_t id = m4_identity();
-  r_begin(fb, &cam);
+  r_begin(&cam);
   r_draw(&k_quad, &id);
+  flush(fb);
   int sky_low = 0, ground_high = 0;
   for (int x = 0; x < FB_W; x++) {
     for (int y = 0; y < FB_H / 2; y++) ground_high += fb[y][x] != 0x0000;
@@ -404,8 +456,9 @@ static void test_near_clip_wall(void) {
   cam.eye = v3(0.0f, 0.0f, 0.0f);
   cam.target = v3(0.0f, 0.0f, -1.0f);
   mat4_t id = m4_identity();
-  r_begin(fb, &cam);
+  r_begin(&cam);
   r_draw(&k_wall, &id);
+  flush(fb);
   int beyond = 0, drawn = 0;
   for (int y = 0; y < FB_H; y++) {
     for (int x = 0; x < FB_W; x++) {
@@ -427,13 +480,39 @@ static void test_park_no_cracks(void) {
   for (int f = 0; f < 120; f++) {
     buttons_t b = f < 40 ? BTN_UP : f < 70 ? BTN_LEFT : BTN_UP | BTN_RIGHT;
     game_update(b);
-    game_render(fb);
+    CHECK(render_game(fb));
     color_t sky = fb[0][0];
     int bad = 0;
     for (int y = FB_H * 2 / 3; y < FB_H; y++)
       for (int x = 0; x < FB_W; x++) bad += fb[y][x] == sky;
     CHECK(bad == 0);
   }
+}
+
+/* Rendering in bands must give the same image whatever the band height,
+ * including heights that don't divide FB_H. Park frames, through the whole
+ * pipeline; the same scene is queued again for each height. Also checks the
+ * triangle queue never overflows while walking the park. */
+static void test_band_heights_identical(void) {
+  static color_t ref[FB_H][FB_W], fb[FB_H][FB_W];
+  game_init(0);
+  game_update(BTN_OK); /* switch to the park */
+  uint32_t max_queued = 0;
+  for (int f = 0; f < 160; f++) {
+    buttons_t b = f < 50 ? BTN_UP : f < 90 ? BTN_LEFT | BTN_UP : BTN_RIGHT;
+    game_update(b);
+    if (f % 8) continue;
+    for (int h = 1; h <= R_BAND_H_MAX; h++) {
+      CHECK(render_game(fb)); /* queues this frame's triangles */
+      r_render(h, copy_band, h == 1 ? ref : fb);
+      if (h > 1) CHECK(memcmp(ref, fb, sizeof fb) == 0);
+    }
+    const r_stats_t *st = r_stats();
+    CHECK(st->tris_dropped == 0);
+    if (st->tris_queued > max_queued) max_queued = st->tris_queued;
+  }
+  printf("park: at most %lu screen triangles queued (R_MAX_TRIS %d)\n",
+         (unsigned long)max_queued, R_MAX_TRIS);
 }
 
 /* Same seed + same inputs must give the same frames. */
@@ -444,7 +523,7 @@ static void test_game_deterministic(void) {
     game_init(1234);
     for (size_t i = 0; i < sizeof inputs / sizeof inputs[0]; i++)
       game_update(inputs[i]);
-    game_render(pass ? b : a);
+    CHECK(render_game(pass ? b : a));
   }
   CHECK(memcmp(a, b, sizeof a) == 0);
 }
@@ -465,6 +544,7 @@ int main(void) {
   test_near_clip_ground();
   test_near_clip_wall();
   test_park_no_cracks();
+  test_band_heights_identical();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

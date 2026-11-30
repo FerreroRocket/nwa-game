@@ -36,8 +36,15 @@ typedef struct {
   int window_scale;
 } options_t;
 
+/* The desktop keeps a whole frame (assembled from the game's bands) for
+ * screenshots and the window. */
 static color_t s_fb[FB_H][FB_W];
 static color_t s_screen[SCREEN_W * SCREEN_H];
+
+void platform_present_rows(int y, int h, const color_t *rows) {
+  if (y < 0 || h < 0 || y + h > FB_H) return;
+  memcpy(s_fb[y], rows, (size_t)h * FB_W * sizeof(color_t));
+}
 
 /* Real clock only with a window; headless runs read 0 so replays (and
  * screenshots of the debug readout) are deterministic. */
@@ -266,7 +273,7 @@ int main(int argc, char **argv) {
   uint32_t frame = 0;
   /* Frame 0: the state before any input. */
   if (o.out_dir) {
-    game_render(s_fb);
+    game_render();
     if (!save_shot(&o, 0)) status = 1;
   }
   Uint64 next = o.headless ? 0 : SDL_GetTicks64();
@@ -290,7 +297,7 @@ int main(int argc, char **argv) {
     replay_writer_push(&rec, held);
 
     bool keep = game_update(held);
-    game_render(s_fb);
+    game_render();
     frame++;
 
     bool last = !keep || (limit >= 0 && frame >= (uint32_t)limit);

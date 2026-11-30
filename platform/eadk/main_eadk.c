@@ -9,10 +9,10 @@ const char eadk_app_name[] __attribute__((section(".rodata.eadk_app_name"))) =
 const uint32_t eadk_api_level
     __attribute__((section(".rodata.eadk_api_level"))) = 0;
 
-/* Static so they land in .bss and count against the RAM budget at link time.
- * Not on the stack: the 32 KiB userland stack is shared with Epsilon. */
-static color_t s_fb[FB_H][FB_W];
-static color_t s_band[SCREEN_W * SCREEN_SCALE];
+/* Static so it lands in .bss and counts against the RAM budget at link time.
+ * Not on the stack: the 32 KiB userland stack is shared with Epsilon. There
+ * is no framebuffer: the game renders in bands and pushes each one. */
+static color_t s_row[SCREEN_W * SCREEN_SCALE];
 
 uint32_t platform_perf_micros(void) {
   return (uint32_t)(eadk_timing_millis() * 1000u);
@@ -37,13 +37,12 @@ static buttons_t read_buttons(void) {
   return held;
 }
 
-static void present(void) {
-  eadk_display_wait_for_vblank();
-  for (int y = 0; y < FB_H; y++) {
-    upscale_row(s_fb[y], s_band);
-    eadk_rect_t rect = {0, (uint16_t)(y * SCREEN_SCALE), SCREEN_W,
+void platform_present_rows(int y, int h, const color_t *rows) {
+  for (int i = 0; i < h; i++) {
+    upscale_row(rows + i * FB_W, s_row);
+    eadk_rect_t rect = {0, (uint16_t)((y + i) * SCREEN_SCALE), SCREEN_W,
                         SCREEN_SCALE};
-    eadk_display_push_rect(rect, s_band);
+    eadk_display_push_rect(rect, s_row);
   }
 }
 
@@ -53,9 +52,11 @@ int main(int argc, char *argv[]) {
   game_init(eadk_random());
   uint64_t next = eadk_timing_millis();
   for (;;) {
+    /* Bands go out while the frame is still rendering, so start at a
+     * vblank. Waiting here keeps the idle wait out of the game's timings. */
+    eadk_display_wait_for_vblank();
     if (!game_update(read_buttons())) break;
-    game_render(s_fb);
-    present();
+    game_render();
     next += FRAME_MS;
     uint64_t now = eadk_timing_millis();
     if (now < next) {

@@ -1,8 +1,9 @@
 /* Contract between game/ and the platform backends (platform/eadk, platform/sdl).
  *
  * game/ may include this header and nothing else from platform/. It must never
- * include eadk.h or SDL.h. The backend owns main(), the framebuffer and the
- * frame loop, and drives the game through the functions in game/game.h.
+ * include eadk.h or SDL.h. The backend owns main() and the frame loop, and
+ * drives the game through the functions in game/game.h. The game draws the
+ * screen in horizontal bands and sends each to platform_present_rows().
  */
 #ifndef PLATFORM_H
 #define PLATFORM_H
@@ -48,5 +49,11 @@ enum {
  * calculator (EADK only has a millisecond clock). Wraps after ~71 minutes;
  * differences of two readings are still correct across the wrap. */
 uint32_t platform_perf_micros(void);
+
+/* Show screen rows y .. y + h - 1: FB_W * h pixels, row-major, at 1x (the
+ * backend scales them SCREEN_SCALE x). game_render() calls this once per
+ * band, top to bottom, and covers all FB_H rows every frame. `rows` is only
+ * valid during the call. */
+void platform_present_rows(int y, int h, const color_t *rows);
 
 #endif

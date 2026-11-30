@@ -16,7 +16,8 @@ void game_init(uint32_t seed);
  * Return false to quit. Must not allocate memory. */
 bool game_update(buttons_t held);
 
-/* Draw the current state into the FB_W x FB_H framebuffer. */
-void game_render(color_t fb[FB_H][FB_W]);
+/* Draw the current state, sending the FB_W x FB_H screen to the display band
+ * by band through platform_present_rows(). */
+void game_render(void);
 
 #endif
