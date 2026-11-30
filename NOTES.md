@@ -44,10 +44,10 @@
 
 ## Known issues / open questions
 
-- ms/frame on the calculator is unmeasured (desktop: ~0.1 ms). EADK's clock
-  is 1 ms, so the readout is a 16-frame average. It excludes the display
-  push. Check on device before adding more geometry; the park draws ~170-230
-  triangles.
+- Measured on a real N0120 (2026-11-30): park 5-7 ms/frame (~170-230
+  triangles), cube ~1 ms. That is update + render only (the readout excludes
+  the display push), so there is plenty of headroom in the 33 ms frame. The
+  display push itself is still unmeasured.
 - Only 21 KB of the 100 KiB RAM budget is left after the two 38.4 KB
   buffers. A 3x2 tile renderer or a smaller z-buffer would be the fix.
 - Thin geometry aliases (no AA): the rail's top face is sub-pixel at a
