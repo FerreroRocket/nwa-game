@@ -1,31 +1,35 @@
-/* Milestone 3: two test scenes for the software rasterizer in game/render/.
+/* Milestone 4: a skater in the park, with a chase camera.
  *
- *   OK     switch scene (spinning cube <-> skatepark)
- *   SHIFT  toggle the debug readout (ms per frame: render and display push,
- *          triangles drawn, band height, RAM on the calculator)
- *   ALPHA  cycle the band height (8 or 15 rows; the image is the same)
- *   arrows (park) up/down walk forward/back, left/right turn
+ *   UP     push (hold to keep kicking)
+ *   LEFT/RIGHT  carve (in the air: spin)
+ *   DOWN   brake / powerslide
+ *   SHIFT  toggle the debug readout (ms per frame: render and display push;
+ *          speed and grounded/airborne; triangles; band height; RAM)
+ *   ALPHA  cycle the band height (8, 15 or 20 rows; the image is the same)
  *   BACK   quit
- */
+ *
+ * game_update() is one physics tick (TICK_HZ); the backend calls it
+ * TICKS_PER_FRAME times per rendered frame. Physics: skater.c on park.c's
+ * colliders; camera: camera.c; tuning: tuning.h. */
 #include "game.h"
 
 #include <stddef.h>
 
+#include "camera.h"
 #include "meshes.h"
+#include "park.h"
 #include "render/raster.h"
 #include "render/text.h"
-
-enum { SCENE_CUBE, SCENE_PARK, SCENE_COUNT };
+#include "skater.h"
+#include "tuning.h"
 
 #define SKY RGB565(150, 190, 230)
-
-/* Park camera */
-#define EYE_HEIGHT 1.4f
-#define WALK_SPEED 0.12f     /* m per frame */
-#define TURN_SPEED 0.0436f   /* rad per frame (2.5 degrees) */
-#define PARK_LIMIT 14.0f     /* camera stays within +-PARK_LIMIT m */
 #define GROUND_BLOCKS 12     /* 12 x 12 blocks of 8 m: the ground is 96 m */
 #define GROUND_BLOCK_M 8.0f
+
+/* Where a new session starts: on the ground, facing the quarter pipe. */
+#define START_X 0.0f
+#define START_Z 10.0f
 
 /* The readout averages this many frames. The calculator's clock ticks in
  * whole ms, so each band's push reads 0 or 1 ms; since pushes don't line up
@@ -43,53 +47,40 @@ static const int k_band_heights[] = {8, 15, 20};
 #define N_BAND_HEIGHTS ((int)(sizeof k_band_heights / sizeof k_band_heights[0]))
 
 static struct {
-  int scene;
   bool debug;
   buttons_t prev;
-  float cube_ay, cube_ax;
-  float cam_x, cam_z, cam_yaw;
+  skater_t sk;
+  chase_cam_t cam;
   int band_h;
-  uint32_t perf_start; /* start of this frame's game_update */
+  bool frame_open;     /* a tick ran since the last render */
+  uint32_t perf_start; /* start of this frame's first game_update */
   uint32_t push_acc;   /* this frame's display push so far */
-  uint32_t render_us[PERF_FRAMES]; /* update + rasterise (excl. push) */
+  uint32_t render_us[PERF_FRAMES]; /* updates + rasterise (excl. push) */
   uint32_t push_us[PERF_FRAMES];
   uint32_t perf_i;
 } s;
 
 void game_init(uint32_t seed) {
   (void)seed; /* nothing random yet */
-  s.scene = SCENE_CUBE;
   s.debug = false;
   s.prev = 0;
-  s.cube_ay = 0.0f;
-  s.cube_ax = 0.0f;
-  /* Start off to the right, looking across the park at the quarter pipe. */
-  s.cam_x = 8.0f;
-  s.cam_z = 6.0f;
-  s.cam_yaw = DEG2RAD(35.0f);
+  skater_reset(&s.sk, START_X, START_Z, 0.0f);
+  cam_reset(&s.cam, &s.sk);
   s.band_h = BAND_H_DEFAULT > R_BAND_H_MAX ? R_BAND_H_MAX : BAND_H_DEFAULT;
   for (int i = 0; i < PERF_FRAMES; i++) s.render_us[i] = s.push_us[i] = 0;
   s.perf_i = 0;
+  s.frame_open = false;
   s.perf_start = platform_perf_micros();
-}
-
-static float wrap_angle(float a) {
-  const float two_pi = 2.0f * M_PI_F;
-  if (a >= two_pi) a -= two_pi;
-  if (a < 0.0f) a += two_pi;
-  return a;
-}
-
-static float clampf(float v, float lo, float hi) {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 bool game_update(buttons_t held) {
-  s.perf_start = platform_perf_micros();
+  if (!s.frame_open) {
+    s.perf_start = platform_perf_micros();
+    s.frame_open = true;
+  }
   buttons_t pressed = held & ~s.prev;
   s.prev = held;
   if (held & BTN_BACK) return false;
-  if (pressed & BTN_OK) s.scene = (s.scene + 1) % SCENE_COUNT;
   if (pressed & BTN_SHIFT) s.debug = !s.debug;
   if (pressed & BTN_ALPHA) {
     /* Next listed height that fits the band buffers, wrapping around. */
@@ -104,55 +95,17 @@ bool game_update(buttons_t held) {
     }
   }
 
-  /* The cube spins in both scenes' time, so switching back is seamless. */
-  s.cube_ay = wrap_angle(s.cube_ay + 0.04f);
-  s.cube_ax = wrap_angle(s.cube_ax + 0.027f);
-
-  if (s.scene == SCENE_PARK) {
-    if (held & BTN_LEFT) s.cam_yaw = wrap_angle(s.cam_yaw + TURN_SPEED);
-    if (held & BTN_RIGHT) s.cam_yaw = wrap_angle(s.cam_yaw - TURN_SPEED);
-    float step = 0.0f;
-    if (held & BTN_UP) step += WALK_SPEED;
-    if (held & BTN_DOWN) step -= WALK_SPEED;
-    /* yaw 0 looks down -z; positive yaw turns left */
-    s.cam_x = clampf(s.cam_x - m_sinf(s.cam_yaw) * step, -PARK_LIMIT,
-                     PARK_LIMIT);
-    s.cam_z = clampf(s.cam_z - m_cosf(s.cam_yaw) * step, -PARK_LIMIT,
-                     PARK_LIMIT);
-  }
+  skater_input_t in;
+  in.push = (held & BTN_UP) != 0;
+  in.left = (held & BTN_LEFT) != 0;
+  in.right = (held & BTN_RIGHT) != 0;
+  in.brake = (held & BTN_DOWN) != 0;
+  skater_step(&s.sk, in);
+  cam_update(&s.cam, &s.sk);
   return true;
 }
 
-static r_camera_t base_camera(void) {
-  r_camera_t c;
-  c.fovy_deg = 60.0f;
-  c.near = 0.3f;
-  c.fog_start = 10.0f;
-  c.fog_end = 32.0f;
-  c.light_dir = v3(0.4f, -1.0f, -0.25f); /* high sun, from front-left */
-  c.ambient = 0.4f;
-  c.sky = SKY;
-  return c;
-}
-
-static void render_cube(void) {
-  r_camera_t cam = base_camera();
-  cam.eye = v3(0.0f, 1.2f, 4.0f);
-  cam.target = v3(0.0f, 0.0f, 0.0f);
-  r_begin(&cam);
-  mat4_t ry = m4_rotate_y(s.cube_ay), rx = m4_rotate_x(s.cube_ax);
-  mat4_t model = m4_mul(&ry, &rx);
-  r_draw(&mesh_cube, &model);
-}
-
-static void render_park(void) {
-  r_camera_t cam = base_camera();
-  vec3_t fwd = v3(-m_sinf(s.cam_yaw), 0.0f, -m_cosf(s.cam_yaw));
-  cam.eye = v3(s.cam_x, EYE_HEIGHT, s.cam_z);
-  /* Look slightly down (about 8.5 degrees). */
-  cam.target = v3_add(cam.eye, v3(fwd.x, -0.15f, fwd.z));
-  r_begin(&cam);
-
+static void draw_park(void) {
   const float half = GROUND_BLOCKS * GROUND_BLOCK_M * 0.5f;
   for (int i = 0; i < GROUND_BLOCKS; i++) {
     for (int j = 0; j < GROUND_BLOCKS; j++) {
@@ -161,12 +114,42 @@ static void render_park(void) {
       r_draw(&mesh_ground_block, &m);
     }
   }
-  mat4_t qp = m4_translate(v3(0.0f, 0.0f, -6.0f));
+  mat4_t qp = m4_translate(v3(0.0f, 0.0f, PARK_QP_Z));
   r_draw(&mesh_quarter_pipe, &qp);
-  mat4_t ledge = m4_translate(v3(-4.5f, 0.0f, 1.0f));
+  mat4_t ledge = m4_translate(v3(PARK_LEDGE_X, 0.0f, PARK_LEDGE_Z));
   r_draw(&mesh_ledge, &ledge);
-  mat4_t rail = m4_translate(v3(4.5f, 0.0f, 1.0f));
+  mat4_t rail = m4_translate(v3(PARK_RAIL_X, 0.0f, PARK_RAIL_Z));
   r_draw(&mesh_rail, &rail);
+}
+
+/* Board and rider in the board's frame (x right, y up, z toward the tail),
+ * swung sideways by the powerslide; the rider also leans into carves. */
+static void draw_skater(const skater_t *sk) {
+  vec3_t up = sk->up, back = v3_scale(sk->fwd, -1.0f);
+  vec3_t right = v3_cross(up, back);
+  mat4_t frame = m4_from_basis(right, up, back, sk->pos);
+  mat4_t slide = m4_rotate_y(sk->slide * sk->slide_dir * SLIDE_ANGLE);
+  mat4_t board = m4_mul(&frame, &slide);
+  r_draw(&mesh_board, &board);
+  mat4_t lean = m4_rotate_z(sk->lean * LEAN_ANGLE);
+  mat4_t rider = m4_mul(&board, &lean);
+  r_draw(&mesh_rider, &rider);
+}
+
+static void render_scene(void) {
+  r_camera_t cam;
+  cam.eye = s.cam.eye;
+  cam.target = s.cam.focus;
+  cam.fovy_deg = CAM_FOVY_DEG;
+  cam.near = CAM_NEAR;
+  cam.fog_start = 10.0f;
+  cam.fog_end = 32.0f;
+  cam.light_dir = v3(0.4f, -1.0f, -0.25f); /* high sun, from front-left */
+  cam.ambient = 0.4f;
+  cam.sky = SKY;
+  r_begin(&cam);
+  draw_park();
+  draw_skater(&s.sk);
 }
 
 /* Writes v as decimal into buf; returns the end. */
@@ -197,12 +180,13 @@ static char *put_ms(char *buf, const uint32_t us[PERF_FRAMES]) {
 }
 
 /* Debug readout, top left:
- *   FRAME 8.3 MS        update + render + display push (average)
+ *   FRAME 8.3 MS        updates + render + display push (average)
  *   REN 5.2 PUSH 3.1    the same split: everything but the push / the push
- *   173 TRI BAND 20     triangles drawn, band height in rows
- *   RAM 30/123 KB       static RAM / the app's RAM window (calculator only) */
+ *   SPD 6.2 M/S AIR     skater speed, GND (grounded) or AIR
+ *   173 TRI BAND 15     triangles drawn, band height in rows
+ *   RAM 30/149 KB       static RAM / the app's RAM window (calculator only) */
 static void draw_debug(const surface_t *sf) {
-  enum { LINES = 4 };
+  enum { LINES = 5 };
   char text[LINES][24], *p;
   uint32_t frame_us[PERF_FRAMES];
   for (int i = 0; i < PERF_FRAMES; i++)
@@ -216,21 +200,28 @@ static void draw_debug(const surface_t *sf) {
   p = put_str(p, " PUSH ");
   p = put_ms(p, s.push_us);
   *p = '\0';
-  p = put_uint(text[2], r_stats()->tris_drawn);
+  uint32_t tenths = (uint32_t)(skater_speed(&s.sk) * 10.0f + 0.5f);
+  p = put_str(text[2], "SPD ");
+  p = put_uint(p, tenths / 10);
+  *p++ = '.';
+  p = put_uint(p, tenths % 10);
+  p = put_str(p, s.sk.grounded ? " M/S GND" : " M/S AIR");
+  *p = '\0';
+  p = put_uint(text[3], r_stats()->tris_drawn);
   p = put_str(p, " TRI BAND ");
   p = put_uint(p, (uint32_t)s.band_h);
   *p = '\0';
   uint32_t ram_static, ram_window;
   platform_ram_info(&ram_static, &ram_window);
-  int lines = 3;
+  int lines = 4;
   if (ram_window) {
-    p = put_str(text[3], "RAM ");
+    p = put_str(text[4], "RAM ");
     p = put_uint(p, (ram_static + 1023) / 1024);
     *p++ = '/';
     p = put_uint(p, ram_window / 1024);
     p = put_str(p, " KB");
     *p = '\0';
-    lines = 4;
+    lines = 5;
   }
 
   int w = 0;
@@ -241,8 +232,8 @@ static void draw_debug(const surface_t *sf) {
   const int pitch = TEXT_GLYPH_H + 2;
   fill_rect(sf, 0, 0, w + 4, lines * pitch + 2, RGB565(16, 20, 28));
   static const color_t colors[LINES] = {
-      RGB565(255, 255, 255), RGB565(200, 210, 230), RGB565(255, 230, 120),
-      RGB565(150, 230, 160)};
+      RGB565(255, 255, 255), RGB565(200, 210, 230), RGB565(120, 220, 255),
+      RGB565(255, 230, 120), RGB565(150, 230, 160)};
   for (int i = 0; i < lines; i++)
     text_draw(sf, 2, 2 + i * pitch, text[i], colors[i]);
 }
@@ -257,17 +248,14 @@ static void emit_band(const surface_t *band, void *ctx) {
 }
 
 void game_render(void) {
-  if (s.scene == SCENE_CUBE) {
-    render_cube();
-  } else {
-    render_park();
-  }
+  render_scene();
   s.push_acc = 0;
   r_render(s.band_h, emit_band, NULL);
-  /* This frame's update + render + push, split into the push and the rest.
+  /* This frame's updates + render + push, split into the push and the rest.
    * The readout, drawn during the push, shows the average of past frames. */
   uint32_t total = platform_perf_micros() - s.perf_start;
   s.push_us[s.perf_i] = s.push_acc;
   s.render_us[s.perf_i] = total - s.push_acc;
   s.perf_i = (s.perf_i + 1) % PERF_FRAMES;
+  s.frame_open = false;
 }

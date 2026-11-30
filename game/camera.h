@@ -1,0 +1,23 @@
+/* Chase camera: behind and above the skater, lagging smoothly on turns,
+ * raising its view in the air, and kept out of the park's geometry.
+ * Updated once per physics tick; tuning constants in tuning.h. */
+#ifndef GAME_CAMERA_H
+#define GAME_CAMERA_H
+
+#include "render/math3d.h"
+#include "skater.h"
+
+typedef struct {
+  float yaw;      /* heading the camera looks along (0 = -z, + = left) */
+  float ride_y;   /* rider height, lagged */
+  float air;      /* 0 grounded .. 1 airborne, eased */
+  vec3_t focus;   /* point looked at, lagged */
+  vec3_t ideal;   /* lagged position, before collision */
+  vec3_t eye;     /* final position: ideal, moved out of geometry */
+} chase_cam_t;
+
+/* Snaps straight to the resting position behind the skater. */
+void cam_reset(chase_cam_t *c, const skater_t *sk);
+void cam_update(chase_cam_t *c, const skater_t *sk);
+
+#endif

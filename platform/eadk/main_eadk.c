@@ -54,24 +54,40 @@ void platform_present_rows(int y, int h, const color_t *rows) {
   }
 }
 
+/* Rendering is capped at RENDER_HZ: frame k is due at k * 1000 / RENDER_HZ
+ * ms after start. Physics runs TICKS_PER_FRAME ticks per frame while on
+ * schedule. When a frame runs late, the schedule skips ahead to the current
+ * frame slot and the next frame runs the ticks owed (at most
+ * MAX_TICKS_PER_FRAME), so the game keeps real time. */
 int main(int argc, char *argv[]) {
   (void)argc;
   (void)argv;
   game_init(eadk_random());
-  uint64_t next = eadk_timing_millis();
+  const uint64_t start = eadk_timing_millis();
+  uint32_t frame = 0; /* frame slot being drawn */
+  uint32_t ticks = 0; /* ticks scheduled so far (simulated or dropped) */
   for (;;) {
+    uint64_t due = start + (uint64_t)frame * 1000u / RENDER_HZ;
+    uint64_t now = eadk_timing_millis();
+    if (now < due) {
+      eadk_timing_msleep((uint32_t)(due - now));
+    } else {
+      uint32_t slot = (uint32_t)((now - start) * RENDER_HZ / 1000u);
+      if (slot > frame) frame = slot; /* late: skip the missed slots */
+    }
     /* Bands go out while the frame is still rendering, so start at a
      * vblank. Waiting here keeps the idle wait out of the game's timings. */
     eadk_display_wait_for_vblank();
-    if (!game_update(read_buttons())) break;
+    buttons_t held = read_buttons();
+    uint32_t target = (frame + 1u) * TICKS_PER_FRAME;
+    uint32_t n = target - ticks;
+    if (n > MAX_TICKS_PER_FRAME) n = MAX_TICKS_PER_FRAME;
+    ticks = target;
+    bool keep = true;
+    for (uint32_t i = 0; i < n && keep; i++) keep = game_update(held);
+    if (!keep) break;
     game_render();
-    next += FRAME_MS;
-    uint64_t now = eadk_timing_millis();
-    if (now < next) {
-      eadk_timing_msleep((uint32_t)(next - now));
-    } else {
-      next = now; /* running slow: don't try to catch up */
-    }
+    frame++;
   }
   return 0;
 }

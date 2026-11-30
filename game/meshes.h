@@ -5,10 +5,15 @@
 
 #include "render/mesh.h"
 
-extern const mesh_t mesh_cube;         /* 1.6 m cube centred on the origin */
+extern const mesh_t mesh_cube;         /* 1.6 m cube centred on the origin
+                                          (renderer tests) */
 extern const mesh_t mesh_ground_block; /* 8x8 m, 2x2 checker tiles, x,z >= 0 */
 extern const mesh_t mesh_ledge;        /* box ledge, 1.2 x 0.5 x 5 m along z */
 extern const mesh_t mesh_quarter_pipe; /* 6 m wide, R 2 m, faces +z, foot z=0 */
 extern const mesh_t mesh_rail;         /* flat bar on two posts, along z */
+/* The skater, in the board's frame: +y up, nose toward -z, contact point at
+ * the origin. */
+extern const mesh_t mesh_board;
+extern const mesh_t mesh_rider;
 
 #endif

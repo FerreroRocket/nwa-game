@@ -18,9 +18,18 @@
 #define SCREEN_W (FB_W * SCREEN_SCALE)
 #define SCREEN_H (FB_H * SCREEN_SCALE)
 
-/* Fixed simulation step. The game advances exactly one step per frame, so a
- * recorded input sequence replays identically. */
-#define FRAME_MS 33
+/* Timing. game_update() is one fixed physics tick of 1/TICK_HZ s; the screen
+ * is drawn (game_render) at most RENDER_HZ times a second. Each rendered
+ * frame the backend reads the buttons once, then calls game_update() with
+ * them TICKS_PER_FRAME times (desktop and replays: always exactly that, so
+ * a recorded input sequence replays identically). The calculator keeps
+ * physics in real time if a frame runs late: it runs up to
+ * MAX_TICKS_PER_FRAME ticks before the next render, and drops any backlog
+ * beyond that. */
+#define TICK_HZ 60
+#define RENDER_HZ 30
+#define TICKS_PER_FRAME (TICK_HZ / RENDER_HZ)
+#define MAX_TICKS_PER_FRAME 4
 
 /* RGB565, the calculator's native pixel format. */
 typedef uint16_t color_t;

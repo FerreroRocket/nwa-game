@@ -5,14 +5,15 @@
  *   # comment (also allowed after an event)
  *   seed 12345          RNG seed passed to game_init (default 0)
  *   30 RIGHT down       RIGHT is held from frame 30 ...
- *   60 RIGHT up         ... until frame 60 (frames 30..59, i.e. 30 updates)
+ *   60 RIGHT up         ... until frame 60 (frames 30..59)
  *   61 OK down
  *   62 OK up
  *   120 end             optional: replay length in frames
  *
- * Frame N is the (N+1)th call to game_update (frames count from 0). An event
- * at frame N applies to that update, so its effect first shows in screenshot
- * N+1 (screenshot N is the image after N updates). Events must be in frame
+ * Frame N is the (N+1)th rendered frame (frames count from 0); each frame
+ * runs TICKS_PER_FRAME calls to game_update with the same buttons. An event
+ * at frame N applies to that frame's updates, so its effect first shows in
+ * screenshot N+1 (screenshot N is the image after N frames). Events must be in frame
  * order. Keys (case-insensitive): LEFT UP DOWN RIGHT OK BACK SHIFT ALPHA EXE.
  * Without "end", the replay lasts until the frame after the last event.
  */

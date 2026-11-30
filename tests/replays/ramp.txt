@@ -1,0 +1,10 @@
+# Push, ride up the quarter pipe, go airborne off the coping, land back in
+# the transition and roll out fakie. Golden images: tests/golden/ramp/, a
+# shot every 15 frames (REPLAYS in the Makefile; `make golden`).
+# 30 frames = 1 s (2 physics ticks per frame). Readout on (SHIFT, frame 1).
+seed 1
+1 SHIFT down
+2 SHIFT up
+2 UP down
+92 UP up
+195 end

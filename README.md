@@ -3,13 +3,15 @@
 A game for the NumWorks N0120 calculator, built as an external app (`.nwa`)
 in C with EADK, with an SDL2 desktop build of the same code.
 
-Runs on a real N0120 (installed from `build/device/app.nwa`). There is no
-game yet. The current build shows two test scenes for the software 3D
-renderer (`game/render/`): a spinning cube, and a small skatepark you walk
-around. OK switches scene, Shift toggles a readout (ms per frame, split into
-render and display push; triangles drawn; band height; RAM on the
-calculator), Alpha cycles the render band height (8/15 rows), and in the
-park the arrows walk (up/down) and turn (left/right).
+Runs on a real N0120 (installed from `build/device/app.nwa`). A skater
+rides a small park (quarter pipe, box ledge, rail) with a chase camera,
+drawn by the software 3D renderer in `game/render/`. Up pushes (hold to
+keep kicking), Left/Right carve (spin in the air), Down brakes into a
+powerslide. Ride up the quarter pipe fast enough and you leave the coping;
+land aligned and you keep your speed. Shift toggles a readout (ms per
+frame, split into render and display push; speed and grounded/airborne;
+triangles; band height; RAM on the calculator), Alpha cycles the render
+band height (8/15/20 rows). Physics runs at 60 Hz, rendering at 30 fps.
 
 ```sh
 make device    # build/device/app.nwa: upload at https://my.numworks.com/apps
@@ -25,7 +27,7 @@ make all       # everything; run before committing
 build/desktop/game                           # play in a window (Esc quits)
 build/desktop/game --record captures/me.txt  # play and save your inputs
 # replay headlessly and save 160x120 + 320x240 PNGs every 30 frames
-build/desktop/game --replay tests/replays/park.txt --shot-every 30 --out shots/
+build/desktop/game --replay tests/replays/ramp.txt --shot-every 30 --out shots/
 ```
 
 Keys: arrows, Enter/Z = OK, Backspace/X = Back, LShift = Shift,
@@ -38,7 +40,7 @@ seed 1
 120 end
 ```
 
-The same replay always gives the same frames. `make test` compares the
+A frame is 1/30 s. The same replay always gives the same frames. `make test` compares the
 screenshots of each replay in `tests/replays/` listed in the Makefile's
 `REPLAYS` with `tests/golden/<name>/`. After an intended visual change, run
 `make golden` and commit the new images. Meshes are generated: edit

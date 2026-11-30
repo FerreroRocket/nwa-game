@@ -30,6 +30,37 @@ float m_cosf(float a) { return m_sinf(a + M_PI_F * 0.5f); }
 
 float m_sqrtf(float a) { return sqrtf(a); }
 
+/* atan on [0, 1]: minimax-style odd polynomial, error < 1e-5 rad. */
+static float atan_core(float t) {
+  float t2 = t * t;
+  return t * (0.99997726f +
+              t2 * (-0.33262347f +
+                    t2 * (0.19354346f +
+                          t2 * (-0.11643287f +
+                                t2 * (0.05265332f + t2 * -0.01172120f)))));
+}
+
+float m_atan2f(float y, float x) {
+  float ax = x < 0.0f ? -x : x, ay = y < 0.0f ? -y : y;
+  if (ax == 0.0f && ay == 0.0f) return 0.0f;
+  float a = ay <= ax ? atan_core(ay / ax) : M_PI_F * 0.5f - atan_core(ax / ay);
+  if (x < 0.0f) a = M_PI_F - a;
+  return y < 0.0f ? -a : a;
+}
+
+float m_wrap_pi(float a) {
+  const float two_pi = 2.0f * M_PI_F;
+  if (a >= M_PI_F) a -= two_pi;
+  if (a < -M_PI_F) a += two_pi;
+  return a;
+}
+
+vec3_t v3_rotate(vec3_t a, vec3_t k, float rad) {
+  float c = m_cosf(rad), s = m_sinf(rad);
+  vec3_t r = v3_add(v3_scale(a, c), v3_scale(v3_cross(k, a), s));
+  return v3_add(r, v3_scale(k, v3_dot(k, a) * (1.0f - c)));
+}
+
 vec3_t v3_normalize(vec3_t a) {
   float len2 = v3_dot(a, a);
   if (len2 <= 0.0f) return a;
@@ -87,6 +118,14 @@ mat4_t m4_rotate_z(float rad) {
   r.m[0][1] = -s;
   r.m[1][0] = s;
   r.m[1][1] = c;
+  return r;
+}
+
+mat4_t m4_from_basis(vec3_t x, vec3_t y, vec3_t z, vec3_t t) {
+  mat4_t r = {{{x.x, y.x, z.x, t.x},
+               {x.y, y.y, z.y, t.y},
+               {x.z, y.z, z.z, t.z},
+               {0.0f, 0.0f, 0.0f, 1.0f}}};
   return r;
 }
 

@@ -1,5 +1,5 @@
 /* Desktop backend (SDL2). Mirrors the calculator: 160x120 framebuffer scaled
- * 2x to 320x240, fixed FRAME_MS step. Adds input replay/recording and PNG
+ * 2x to 320x240, RENDER_HZ frames of TICKS_PER_FRAME physics ticks. Adds input replay/recording and PNG
  * screenshots so rendering can be checked without a calculator. */
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
@@ -80,7 +80,7 @@ static void usage(const char *argv0) {
           "                     and the final frame are always saved\n"
           "  --headless         no window; needs --replay or --frames\n"
           "  --window           show a window even with --replay\n"
-          "  --fast             don't wait FRAME_MS between frames\n"
+          "  --fast             don't wait 1/RENDER_HZ s between frames\n"
           "  --window-scale N   window = 320x240 * N (default 2)\n"
           "keys: arrows, Enter/Z = OK, Backspace/X = Back, LShift = Shift,\n"
           "      LCtrl = Alpha, Space = EXE, Esc = quit\n",
@@ -282,7 +282,7 @@ int main(int argc, char **argv) {
     game_render();
     if (!save_shot(&o, 0)) status = 1;
   }
-  Uint64 next = o.headless ? 0 : SDL_GetTicks64();
+  Uint64 start = o.headless ? 0 : SDL_GetTicks64();
   bool running = status == 0;
   while (running) {
     if (limit >= 0 && frame >= (uint32_t)limit) break;
@@ -302,7 +302,9 @@ int main(int argc, char **argv) {
     if (o.replay_path) held = replay_buttons_at(&replay, frame);
     replay_writer_push(&rec, held);
 
-    bool keep = game_update(held);
+    /* Always TICKS_PER_FRAME ticks: replays must not depend on timing. */
+    bool keep = true;
+    for (int t = 0; t < TICKS_PER_FRAME && keep; t++) keep = game_update(held);
     game_render();
     frame++;
 
@@ -324,12 +326,17 @@ int main(int argc, char **argv) {
     if (!keep) break;
 
     if (!o.fast && !o.headless) {
-      next += FRAME_MS;
+      /* Frame k is due k / RENDER_HZ s after start; if running slow,
+       * restart the schedule rather than catch up. */
+      static uint32_t paced;
+      paced++;
+      Uint64 next = start + (Uint64)paced * 1000u / RENDER_HZ;
       Uint64 now = SDL_GetTicks64();
       if (now < next) {
         SDL_Delay((Uint32)(next - now));
       } else {
-        next = now;
+        start = now;
+        paced = 0;
       }
     }
   }

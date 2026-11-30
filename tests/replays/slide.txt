@@ -1,0 +1,18 @@
+# Push, powerslide to a stop (DOWN, swinging left), then push again and
+# carve left into the side of the ledge: it blocks, and the camera stays
+# out of it. Golden images: tests/golden/slide/, a shot every 30 frames.
+# 30 frames = 1 s. Readout on (SHIFT, frame 1).
+seed 1
+1 SHIFT down
+2 SHIFT up
+2 UP down
+60 UP up
+60 DOWN down
+60 LEFT down
+64 LEFT up
+95 DOWN up
+100 UP down
+100 LEFT down
+112 LEFT up
+140 UP up
+180 end

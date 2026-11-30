@@ -12,7 +12,8 @@
  * replays are deterministic. */
 void game_init(uint32_t seed);
 
-/* Advance one fixed step (FRAME_MS) with the buttons currently held.
+/* Advance one physics tick (1/TICK_HZ s) with the buttons currently held.
+ * Called TICKS_PER_FRAME times per rendered frame (see platform.h).
  * Return false to quit. Must not allocate memory. */
 bool game_update(buttons_t held);
 

@@ -5,8 +5,12 @@
 
 #include <math.h>
 
+#include "../game/camera.h"
 #include "../game/game.h"
 #include "../game/meshes.h"
+#include "../game/park.h"
+#include "../game/skater.h"
+#include "../game/tuning.h"
 #include "../game/render/math3d.h"
 #include "../game/render/raster.h"
 #include "../platform/common/upscale.h"
@@ -201,6 +205,18 @@ static void test_trig(void) {
     if (e2 > worst) worst = e2;
   }
   CHECK(worst < 2e-6f);
+  worst = 0.0f;
+  for (int i = -1000; i <= 1000; i++) {
+    for (int j = -3; j <= 3; j++) {
+      float y = (float)i * 0.013f, x = (float)j * 0.7f;
+      float e = fabsf(m_atan2f(y, x) - (float)atan2(y, x));
+      if (e > worst) worst = e;
+    }
+  }
+  CHECK(worst < 1e-5f);
+  CHECK(m_atan2f(0.0f, 0.0f) == 0.0f);
+  CHECK(near_eq(m_wrap_pi(3.5f), 3.5f - 2.0f * M_PI_F, 1e-6f));
+  CHECK(near_eq(m_wrap_pi(-3.5f), 2.0f * M_PI_F - 3.5f, 1e-6f));
 }
 
 static void test_projection(void) {
@@ -476,15 +492,19 @@ static void test_near_clip_wall(void) {
   CHECK(fb[60][121] != 0x0000);
 }
 
+/* One rendered frame's worth of game updates, as the backends run them. */
+static void game_frame(buttons_t held) {
+  for (int t = 0; t < TICKS_PER_FRAME; t++) game_update(held);
+}
+
 /* The park ground must have no cracks: below the horizon, no pixel may be
  * the sky colour (top-left pixel, debug readout off). */
 static void test_park_no_cracks(void) {
   static color_t fb[FB_H][FB_W];
   game_init(0);
-  game_update(BTN_OK); /* switch to the park */
   for (int f = 0; f < 120; f++) {
     buttons_t b = f < 40 ? BTN_UP : f < 70 ? BTN_LEFT : BTN_UP | BTN_RIGHT;
-    game_update(b);
+    game_frame(b);
     CHECK(render_game(fb));
     color_t sky = fb[0][0];
     int bad = 0;
@@ -501,11 +521,10 @@ static void test_park_no_cracks(void) {
 static void test_band_heights_identical(void) {
   static color_t ref[FB_H][FB_W], fb[FB_H][FB_W];
   game_init(0);
-  game_update(BTN_OK); /* switch to the park */
   uint32_t max_queued = 0;
   for (int f = 0; f < 160; f++) {
     buttons_t b = f < 50 ? BTN_UP : f < 90 ? BTN_LEFT | BTN_UP : BTN_RIGHT;
-    game_update(b);
+    game_frame(b);
     if (f % 8) continue;
     for (int h = 1; h <= R_BAND_H_MAX; h++) {
       CHECK(render_game(fb)); /* queues this frame's triangles */
@@ -518,6 +537,265 @@ static void test_band_heights_identical(void) {
   }
   printf("park: at most %lu screen triangles queued (R_MAX_TRIS %d)\n",
          (unsigned long)max_queued, R_MAX_TRIS);
+}
+
+/* ---------------------------------------------------------- physics ---- */
+
+/* A skater and chase camera stepped together, checking every tick that the
+ * camera keeps clear of the geometry and the board stays above ground. */
+typedef struct {
+  skater_t sk;
+  chase_cam_t cam;
+  float max_air_y;
+  int cam_bad, below_ground;
+} sim_t;
+
+static void sim_reset(sim_t *m, float x, float z, float yaw) {
+  memset(m, 0, sizeof *m);
+  skater_reset(&m->sk, x, z, yaw);
+  cam_reset(&m->cam, &m->sk);
+}
+
+static skater_input_t inp(bool push, bool left, bool right, bool brake) {
+  skater_input_t in = {push, left, right, brake};
+  return in;
+}
+
+static void sim_run(sim_t *m, float seconds, skater_input_t in) {
+  int ticks = (int)(seconds * TICK_HZ + 0.5f);
+  for (int i = 0; i < ticks; i++) {
+    skater_step(&m->sk, in);
+    cam_update(&m->cam, &m->sk);
+    bool bad_eye = park_solid(m->cam.eye, CAM_MARGIN - 0.01f);
+    bool bad_near = v3_length(v3_sub(m->cam.eye, m->cam.focus)) < 0.5f;
+    bool bad_y = m->sk.pos.y < -0.01f;
+    /* SIM_TRACE=1 build/test/run_tests prints each failing tick. */
+    if ((bad_eye || bad_near || bad_y) && getenv("SIM_TRACE"))
+      printf("bad eye %d near %d y %d: pos %.3f %.3f %.3f vel %.2f %.2f %.2f "
+             "grounded %d surface %d eye %.2f %.2f %.2f focus %.2f %.2f "
+             "%.2f\n",
+             bad_eye, bad_near, bad_y, m->sk.pos.x, m->sk.pos.y, m->sk.pos.z,
+             m->sk.vel.x, m->sk.vel.y, m->sk.vel.z, m->sk.grounded,
+             m->sk.surface, m->cam.eye.x, m->cam.eye.y, m->cam.eye.z,
+             m->cam.focus.x, m->cam.focus.y, m->cam.focus.z);
+    m->cam_bad += bad_eye + bad_near;
+    m->below_ground += bad_y;
+    if (!m->sk.grounded && m->sk.pos.y > m->max_air_y)
+      m->max_air_y = m->sk.pos.y;
+  }
+}
+
+static float heading(const skater_t *sk) {
+  return m_atan2f(-sk->fwd.x, -sk->fwd.z);
+}
+
+/* Pushing builds speed up to the cap, friction slows a coasting board, and
+ * braking stops it. Open ground, heading +z. */
+static void test_skater_push_coast_brake(void) {
+  sim_t m;
+  sim_reset(&m, 12.0f, -8.0f, M_PI_F);
+  sim_run(&m, 4.0f, inp(true, false, false, false));
+  float v_push = skater_speed(&m.sk);
+  CHECK(v_push > PUSH_MAX_SPEED - 0.5f && v_push <= PUSH_MAX_SPEED + 0.01f);
+  CHECK(m.sk.grounded && m.sk.surface == SURF_GROUND);
+  CHECK(m.sk.vel.z > 0.0f);
+  sim_run(&m, 2.0f, inp(false, false, false, false));
+  float v_coast = skater_speed(&m.sk);
+  CHECK(v_coast < v_push - 0.3f && v_coast > v_push - 1.5f);
+  sim_run(&m, 2.0f, inp(false, false, false, true));
+  CHECK(skater_speed(&m.sk) == 0.0f);
+  CHECK(m.sk.slide > 0.9f); /* the board swung sideways */
+  CHECK(m.cam_bad == 0 && m.below_ground == 0);
+}
+
+/* Hold LEFT at ~3 m/s on flat ground: the board turns a full circle and
+ * comes back close to where the carve started, keeping most of its speed. */
+static void test_skater_carve_circle(void) {
+  sim_t m;
+  sim_reset(&m, 14.0f, 14.0f, 0.0f);
+  sim_run(&m, 1.0f, inp(true, false, false, false));
+  sim_run(&m, 0.3f, inp(false, false, false, false));
+  vec3_t start = m.sk.pos;
+  float v0 = skater_speed(&m.sk), turned = 0.0f, prev = heading(&m.sk);
+  float far = 0.0f;
+  int ticks = 0;
+  while (turned < 2.0f * M_PI_F && ticks < 10 * TICK_HZ) {
+    sim_run(&m, TICK_DT, inp(false, true, false, false));
+    float h = heading(&m.sk);
+    turned += m_wrap_pi(h - prev);
+    prev = h;
+    float d = v3_length(v3_sub(m.sk.pos, start));
+    if (d > far) far = d;
+    ticks++;
+  }
+  printf("carve: %.1f m/s, full circle in %.2f s, %.2f m across, ends "
+         "%.2f m from the start at %.1f m/s\n",
+         v0, (float)ticks / TICK_HZ, far,
+         v3_length(v3_sub(m.sk.pos, start)), skater_speed(&m.sk));
+  CHECK(v0 > 3.0f && v0 < 5.0f);
+  CHECK(turned >= 2.0f * M_PI_F);
+  CHECK(ticks < 4 * TICK_HZ);
+  CHECK(far > 1.5f && far < 4.0f);                         /* a real circle */
+  CHECK(v3_length(v3_sub(m.sk.pos, start)) < 0.6f);        /* ... closed */
+  CHECK(skater_speed(&m.sk) > 0.7f * v0);
+  CHECK(m.sk.grounded && m.sk.wall_hits == 0);
+  CHECK(m.cam_bad == 0 && m.below_ground == 0);
+}
+
+/* Push straight at the quarter pipe: ride up the transition, leave the
+ * coping going up, come back down into the transition (a clean landing that
+ * keeps the speed) and roll back out across the flat. */
+static void test_skater_ramp_air(void) {
+  sim_t m;
+  sim_reset(&m, 0.0f, 10.0f, 0.0f);
+  sim_run(&m, 3.0f, inp(true, false, false, false));
+  bool rode_ramp = false, took_off = false;
+  for (int i = 0; i < 3 * TICK_HZ && !took_off; i++) {
+    sim_run(&m, TICK_DT, inp(false, false, false, false));
+    rode_ramp |= m.sk.grounded && m.sk.surface == SURF_RAMP;
+    took_off = !m.sk.grounded;
+  }
+  CHECK(rode_ramp && took_off);
+  CHECK(m.sk.surface == SURF_RAMP); /* left from the ramp ... */
+  CHECK(m.sk.pos.y > PARK_QP_R - 0.1f); /* ... at the coping */
+  CHECK(m.sk.vel.y > 2.0f);
+  for (int i = 0; i < 3 * TICK_HZ && !m.sk.grounded; i++)
+    sim_run(&m, TICK_DT, inp(false, false, false, false));
+  printf("ramp: took off at %.1f m/s, %.2f m above the coping; landed at "
+         "%.1f m/s, kept %.1f m/s\n",
+         m.sk.takeoff_speed, m.max_air_y - PARK_QP_R, m.sk.land_speed_in,
+         m.sk.land_speed_out);
+  CHECK(m.max_air_y > PARK_QP_R + 0.4f);
+  CHECK(m.sk.grounded && m.sk.surface == SURF_RAMP);
+  CHECK(m.sk.landings == 1 && m.sk.bails == 0);
+  CHECK(m.sk.land_speed_out > 0.97f * m.sk.land_speed_in);
+  sim_run(&m, 1.5f, inp(false, false, false, false));
+  CHECK(m.sk.grounded && m.sk.surface == SURF_GROUND);
+  CHECK(m.sk.vel.z > 5.0f); /* rolling back out, fakie */
+  CHECK(v3_dot(m.sk.vel, m.sk.fwd) < 0.0f);
+  CHECK(m.cam_bad == 0 && m.below_ground == 0);
+}
+
+/* Riding into the side of the ledge and of the quarter pipe: blocked. */
+static void test_skater_walls(void) {
+  sim_t m;
+  /* Ledge spans x -5.1 .. -3.9; ride at it along +x. */
+  sim_reset(&m, -12.0f, 1.0f, -0.5f * M_PI_F);
+  int inside = 0;
+  for (int i = 0; i < 4 * TICK_HZ; i++) {
+    sim_run(&m, TICK_DT, inp(true, false, false, false));
+    inside += m.sk.pos.x > PARK_LEDGE_X - 0.6f - BOARD_RADIUS + 0.01f;
+  }
+  CHECK(inside == 0 && m.sk.wall_hits > 0);
+  CHECK(m.sk.grounded && m.sk.surface == SURF_GROUND);
+  /* Quarter pipe side wall at x = 3, beside the transition at z = -7.5. */
+  sim_reset(&m, 12.0f, -7.5f, 0.5f * M_PI_F);
+  inside = 0;
+  for (int i = 0; i < 4 * TICK_HZ; i++) {
+    sim_run(&m, TICK_DT, inp(true, false, false, false));
+    inside += m.sk.pos.x < PARK_QP_HALF_W + BOARD_RADIUS - 0.01f;
+  }
+  CHECK(inside == 0 && m.sk.wall_hits > 0);
+  CHECK(m.cam_bad == 0 && m.below_ground == 0);
+}
+
+/* Random inputs: the camera never enters geometry and the board never
+ * sinks below the ground. 40 runs of 6 s, each starting somewhere in front
+ * of the quarter pipe, roughly facing it, so they hit the transition, its
+ * sides, the air and the ledge. Deterministic (fixed LCG seed). */
+static uint32_t s_lcg = 12345u;
+static uint32_t lcg(void) { return (s_lcg = s_lcg * 1664525u + 1013904223u) >> 8; }
+static float lcg_unit(void) { return (float)(lcg() & 0xFFFF) / 65535.0f; }
+
+static void test_skater_fuzz(void) {
+  sim_t m;
+  uint32_t landings = 0, bails = 0, walls = 0, ramp_ticks = 0;
+  int cam_bad = 0, below = 0;
+  for (int run = 0; run < 40; run++) {
+    sim_reset(&m, -3.0f + 6.0f * lcg_unit(), 1.0f + 10.0f * lcg_unit(),
+              -0.7f + 1.4f * lcg_unit());
+    for (int i = 0; i < 24; i++) {
+      uint32_t b = lcg();
+      /* Push hard for 2.5 s to get up to speed, then mostly pushing, with
+       * steering and braking now and then. */
+      bool run_up = i < 10;
+      skater_input_t in = inp(run_up || (b & 3u) != 0,
+                              !run_up && (b & 12u) == 4u,
+                              !run_up && (b & 12u) == 8u,
+                              !run_up && (b & 112u) == 112u);
+      for (int t = 0; t < TICK_HZ / 4; t++) {
+        sim_run(&m, TICK_DT, in);
+        ramp_ticks += m.sk.grounded && m.sk.surface == SURF_RAMP;
+      }
+      CHECK(v3_length(m.sk.vel) < 15.0f);
+    }
+    landings += m.sk.landings;
+    bails += m.sk.bails;
+    walls += m.sk.wall_hits;
+    cam_bad += m.cam_bad;
+    below += m.below_ground;
+  }
+  printf("fuzz: %u landings (%u bails), %u wall-hit ticks, %u ticks on the "
+         "ramp\n",
+         (unsigned)landings, (unsigned)bails, (unsigned)walls,
+         (unsigned)ramp_ticks);
+  CHECK(landings > 10 && ramp_ticks > 500);
+  CHECK(cam_bad == 0 && below == 0);
+}
+
+/* The colliders in park.c must match the meshes where game.c draws them. */
+static void test_park_matches_meshes(void) {
+  const color_t ramp_face = RGB565(96, 136, 176);
+  int on_arc = 0, bad = 0;
+  const mesh_t *qp = &mesh_quarter_pipe;
+  for (int t = 0; t < qp->n_tris; t++) {
+    if (qp->tris[t].color != ramp_face) continue;
+    for (int k = 0; k < 3; k++) {
+      vec3_t v = qp->verts[qp->tris[t].v[k]];
+      v.z += PARK_QP_Z;
+      park_hit_t h;
+      /* Arc vertices lie on the collider's circle (dist 0). */
+      if (!park_surface(SURF_RAMP, v3(v.x * 0.999f, v.y, v.z), &h) ||
+          fabsf(h.dist) > 1e-4f)
+        bad++;
+      on_arc++;
+    }
+  }
+  CHECK(on_arc > 0 && bad == 0);
+  float top = 0.0f;
+  for (int i = 0; i < qp->n_verts; i++)
+    if (qp->verts[i].y > top) top = qp->verts[i].y;
+  CHECK(top == PARK_QP_R);
+  struct {
+    const mesh_t *mesh;
+    int id;
+    float x, z;
+  } boxes[] = {{&mesh_ledge, SURF_LEDGE, PARK_LEDGE_X, PARK_LEDGE_Z},
+               {&mesh_rail, SURF_RAIL, PARK_RAIL_X, PARK_RAIL_Z}};
+  for (int b = 0; b < 2; b++) {
+    const mesh_t *me = boxes[b].mesh;
+    float ytop = 0.0f;
+    bad = 0;
+    for (int i = 0; i < me->n_verts; i++) {
+      vec3_t v = me->verts[i];
+      if (v.y > ytop) ytop = v.y;
+      park_hit_t h;
+      /* Every vertex is within the collider's footprint ... */
+      if (!park_surface(boxes[b].id, v3(v.x + boxes[b].x, v.y,
+                                        v.z + boxes[b].z), &h))
+        bad++;
+    }
+    park_hit_t h;
+    CHECK(bad == 0);
+    /* ... and the top is the collider's top. */
+    CHECK(park_surface(boxes[b].id, v3(boxes[b].x, ytop, boxes[b].z), &h) &&
+          h.dist == 0.0f);
+  }
+  /* The skater's board rests on its contact point. */
+  float lowest = 1.0f;
+  for (int i = 0; i < mesh_board.n_verts; i++)
+    if (mesh_board.verts[i].y < lowest) lowest = mesh_board.verts[i].y;
+  CHECK(lowest == 0.0f);
 }
 
 /* Same seed + same inputs must give the same frames. */
@@ -550,6 +828,12 @@ int main(void) {
   test_near_clip_wall();
   test_park_no_cracks();
   test_band_heights_identical();
+  test_park_matches_meshes();
+  test_skater_push_coast_brake();
+  test_skater_carve_circle();
+  test_skater_ramp_air();
+  test_skater_walls();
+  test_skater_fuzz();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

@@ -60,7 +60,38 @@
   colour 6.25 KB each (at 20). Host benchmark: 8-row bands rasterise ~9% slower
   than 15/20 (which match a whole-screen pass); pushes are the same for all.
 
+- 2026-11-30: Milestone 4, skater physics + chase camera (replaces the
+  free-walk camera and the cube scene). `game_update` is now one 60 Hz
+  physics tick; rendering is 30 fps (desktop/replays: always 2 ticks per
+  frame; device: frames scheduled every 33.3 ms, up to 4 catch-up ticks
+  when late). `FRAME_MS` is gone (`TICK_HZ`, `RENDER_HZ` in platform.h).
+  New: `game/tuning.h` (all constants), `skater.c` (push with kick cooldown,
+  carve, brake/powerslide, rolling friction + drag, snap to the topmost
+  surface with speed-preserving re-alignment, air off the coping with a lip
+  assist, landing keeps the tangential speed if the board is within 45° of
+  the surface, else a bail keeping 30%), `park.c` (exact colliders: ground,
+  quarter-pipe arc/deck/walls, ledge, rail; `park_solid` for the camera),
+  `camera.c` (velocity-following yaw with lag, lagged height, raised view
+  in the air, line-of-sight march vs `park_solid`, raise/swing fallbacks,
+  eased). Original low-poly board + rider meshes. Readout adds
+  `SPD x.x M/S GND|AIR`. Tests: push/coast/brake, a closed carve circle,
+  ramp air + clean transition landing, walls, a 40-run input fuzz (camera
+  never within 0.4 m of geometry, board never below ground), colliders vs
+  meshes. Replays `ramp`, `carve`, `slide` (goldens checked by eye) replace
+  `cube`/`park`. Static RAM 27,872 B; binary 21.4 KB.
+
 ## Known issues / open questions
+
+- Milestone 4 not yet run on the calculator: ms/frame with the skater and
+  the 30 fps pacing / catch-up ticks are unmeasured there.
+- The park has a quarter pipe, not a half-pipe; "ride up the half-pipe" is
+  the quarter pipe. No ollie yet, so the deck, ledge top and rail top are
+  rideable but unreachable. The rail collides as a solid box.
+- Airs off the vertical: the rider sticks out toward the camera, so the
+  view is foreshortened. The camera's raise/swing fallbacks (behind walls)
+  can still move it quickly, though eased.
+- The ramp collider is a true arc; the mesh has 6 flat segments (≤ 2 cm
+  off), so the board can float or sink that much.
 
 - N0120 measurements (2026-11-30, park, readout averages; vary a lot with
   the view, worst right up against the quarter pipe):
@@ -85,7 +116,8 @@
   less than the centre. Depth precision: 1/w in 16 bits, near 0.3 m;
   ~0.08 m steps at 40 m. Fine for now; avoid coplanar faces.
 - `R_MAX_VERTS` is 64 per mesh (vertex scratch); larger meshes are skipped.
-- Goldens are ~1.1 MB (cube 4 + park 7 shots at 1x, one 2x each).
+- Goldens are ~2.3 MB (ramp 14 + carve 6 + slide 7 shots at 1x, one 2x
+  each).
 
 - Free flash on the target calculator is unmeasured (see CLAUDE.md,
   Hardware limits). The RAM window is measured (149 KiB); the 100 KiB RAM
