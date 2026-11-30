@@ -21,12 +21,12 @@
   `tests/replays/demo.txt` is deterministic and matches
   `tests/golden/demo/`; `make golden` re-records it. The demo's dot positions
   were checked by eye and by decoding the PNGs.
+- 2026-11-30: First run on a real N0120: the `.nwa` (uploaded from
+  `build/device/app.nwa`) starts and the arrow keys move the dot. Desktop
+  build also played under WSLg.
 
 ## Known issues / open questions
 
-- **Not yet run on a real calculator.** The `.nwa` (`build/device/app.nwa`)
-  links fully against nwlink's device script, but installing it on an N0120
-  (`make run` or my.numworks.com/apps) is untested.
 - Real RAM window and free flash on the target calculator are unmeasured (see
   CLAUDE.md, Hardware limits). To do: a debug readout of
   `_heap_end - _data_section_start_ram` on device, then revisit the budgets.
