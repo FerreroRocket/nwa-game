@@ -79,6 +79,7 @@ void skater_reset(skater_t *sk, float x, float z, float yaw) {
   sk->grounded = true;
   sk->surface = SURF_GROUND;
   sk->slide_dir = 1.0f;
+  sk->fakie = false;
 }
 
 float skater_speed(const skater_t *sk) { return v3_length(sk->vel); }
@@ -89,65 +90,85 @@ static vec3_t with_speed(vec3_t v, float speed) {
   return len > 1e-6f ? v3_scale(v, speed / len) : v;
 }
 
+/* Signed angle (rad) from unit a to unit b about the unit axis n. */
+static float angle_about(vec3_t a, vec3_t b, vec3_t n) {
+  return m_atan2f(v3_dot(v3_cross(a, b), n), v3_dot(a, b));
+}
+
 static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   const float dt = TICK_DT;
   vec3_t n = sk->up, v = sk->vel;
   float speed = v3_length(v);
 
-  /* Powerslide eases in while braking; it swings the way you last steered. */
-  if (steer != 0.0f && sk->slide < 0.1f) sk->slide_dir = steer;
-  sk->slide += ((in.brake ? 1.0f : 0.0f) - sk->slide) * lag_k(SLIDE_LAG);
-
-  /* Carve: yaw the board about the surface normal. */
-  if (steer != 0.0f) {
+  /* Turn the board. The velocity is left alone: the wheels deal with it
+   * below. */
+  if (steer != 0.0f) sk->slide_dir = steer;
+  if (in.brake && steer != 0.0f) {
+    sk->fwd = v3_rotate(sk->fwd, n, steer * SLIDE_PIVOT_RATE * dt);
+  } else if (in.brake && speed > FAKIE_MIN_SPEED) {
+    /* Pivot toward 90 degrees across the motion, on whichever side the
+     * board is already turned (slide_dir if it's still in line). */
+    vec3_t dir = v3_scale(v, 1.0f / speed);
+    vec3_t side = v3_cross(n, dir); /* left of the motion */
+    float s = v3_dot(sk->fwd, side);
+    float end = v3_dot(sk->fwd, dir) < 0.0f ? -1.0f : 1.0f; /* tail first */
+    float want = (s > 0.17f || s < -0.17f) ? (s > 0.0f ? 1.0f : -1.0f)
+                                           : sk->slide_dir * end;
+    vec3_t target = v3_scale(side, want);
+    float a = angle_about(sk->fwd, target, n);
+    float step = SLIDE_PIVOT_RATE * dt;
+    sk->fwd = v3_rotate(sk->fwd, n, clampf(a, -step, step));
+  } else if (steer != 0.0f) {
     float t = clampf(speed / CARVE_FAST_SPEED, 0.0f, 1.0f);
-    float rate = in.brake ? SLIDE_CARVE_RATE
-                          : CARVE_RATE + (CARVE_RATE_FAST - CARVE_RATE) * t;
+    float rate = CARVE_RATE + (CARVE_RATE_FAST - CARVE_RATE) * t;
     sk->fwd = v3_rotate(sk->fwd, n, steer * rate * dt);
   }
+  sk->fwd = ortho_dir(n, sk->fwd, v, sk->fwd);
 
   /* Gravity along the surface (the normal force cancels the rest). */
   v = v3_add(v, v3_scale(tangent(k_gravity, n), dt));
 
   /* Kick: starts when allowed, then accelerates for PUSH_TIME along the
-   * direction of travel (nose or tail first). */
+   * board, the way it's rolling (nose first, or tail first if fakie). */
   if (in.push && !in.brake && sk->push_left <= 0.0f &&
       sk->push_cooldown <= 0.0f && n.y >= PUSH_MIN_UP) {
     sk->push_left = PUSH_TIME;
     sk->push_cooldown = PUSH_TIME + PUSH_COOLDOWN;
   }
+  if (in.brake) sk->push_left = 0.0f; /* sliding cancels a kick */
+  vec3_t roll_dir = sk->fakie ? v3_scale(sk->fwd, -1.0f) : sk->fwd;
   if (sk->push_left > 0.0f) {
     sk->push_left -= dt;
-    vec3_t dir = v3_dot(v, sk->fwd) < -0.1f ? v3_scale(sk->fwd, -1.0f)
-                                            : sk->fwd;
-    float along = v3_dot(v, dir);
+    float along = v3_dot(v, roll_dir);
     if (along < PUSH_MAX_SPEED) {
       float dv = PUSH_ACCEL * dt;
       if (dv > PUSH_MAX_SPEED - along) dv = PUSH_MAX_SPEED - along;
-      v = v3_add(v, v3_scale(dir, dv));
+      v = v3_add(v, v3_scale(roll_dir, dv));
     }
   }
 
-  /* Wheels: turn the velocity toward the board's line, keeping its
-   * magnitude. Sliding, they barely grip. */
+  /* Wheels: split the velocity into rolling (along the board) and slipping
+   * (across it). Rolling keeps going either way, less rolling resistance
+   * and drag; slip is scrubbed off by grip at a limited rate. */
+  float along = v3_dot(v, sk->fwd);
+  vec3_t slip = v3_sub(v, v3_scale(sk->fwd, along));
+  float slip_speed = v3_length(slip);
+  float grip = (in.brake ? SLIDE_GRIP : GRIP) * dt;
+  slip = slip_speed > grip ? v3_scale(slip, (slip_speed - grip) / slip_speed)
+                           : v3(0.0f, 0.0f, 0.0f);
   speed = v3_length(v);
-  if (speed > 1e-4f) {
-    vec3_t dir = v3_scale(v, 1.0f / speed);
-    vec3_t line = v3_dot(dir, sk->fwd) >= 0.0f ? sk->fwd
-                                               : v3_scale(sk->fwd, -1.0f);
-    float grip = GRIP + (SLIDE_GRIP - GRIP) * sk->slide;
-    float k = grip * dt / (1.0f + grip * dt);
-    v = v3_scale(v3_normalize(v3_lerp(dir, line, k)), speed);
-  }
-
-  /* Friction: rolling resistance, drag and the brake. */
-  float decel = ROLL_DECEL + AIR_DRAG * speed * speed;
-  if (in.brake) decel += BRAKE_DECEL * sk->slide;
-  float new_speed = speed - decel * dt;
-  if (new_speed < 0.0f) new_speed = 0.0f;
-  if (new_speed < STOP_SPEED && sk->push_left <= 0.0f && n.y > 0.99f)
-    new_speed = 0.0f;
-  v = speed > 0.0f ? v3_scale(v, new_speed / speed) : v;
+  float roll = ROLL_DECEL * dt;
+  float abs_along = along < 0.0f ? -along : along;
+  abs_along = abs_along > roll ? abs_along - roll : 0.0f;
+  along = along < 0.0f ? -abs_along : abs_along;
+  v = v3_add(v3_scale(sk->fwd, along), slip);
+  float drag = 1.0f - AIR_DRAG * speed * dt;
+  v = v3_scale(v, drag > 0.0f ? drag : 0.0f);
+  if (v3_length(v) < STOP_SPEED && sk->push_left <= 0.0f && n.y > 0.99f)
+    v = v3(0.0f, 0.0f, 0.0f);
+  sk->slip = v3_length(slip);
+  if (along > FAKIE_MIN_SPEED) sk->fakie = false;
+  if (along < -FAKIE_MIN_SPEED) sk->fakie = true;
 
   /* Move, then walls, then back onto the surface. */
   vec3_t p = v3_add(sk->pos, v3_scale(v, dt));
@@ -176,7 +197,6 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
 
 static void air_step(skater_t *sk, float steer) {
   const float dt = TICK_DT;
-  sk->slide += (0.0f - sk->slide) * lag_k(SLIDE_LAG);
   if (steer != 0.0f)
     sk->fwd = v3_rotate(sk->fwd, sk->up, steer * AIR_SPIN_RATE * dt);
   vec3_t v = v3_add(sk->vel, v3_scale(k_gravity, dt));

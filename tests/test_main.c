@@ -7,6 +7,7 @@
 
 #include "../game/camera.h"
 #include "../game/game.h"
+#include "../game/game_debug.h"
 #include "../game/meshes.h"
 #include "../game/park.h"
 #include "../game/skater.h"
@@ -593,7 +594,7 @@ static float heading(const skater_t *sk) {
  * braking stops it. Open ground, heading +z. */
 static void test_skater_push_coast_brake(void) {
   sim_t m;
-  sim_reset(&m, 12.0f, -8.0f, M_PI_F);
+  sim_reset(&m, 12.0f, -26.0f, M_PI_F);
   sim_run(&m, 4.0f, inp(true, false, false, false));
   float v_push = skater_speed(&m.sk);
   CHECK(v_push > PUSH_MAX_SPEED - 0.5f && v_push <= PUSH_MAX_SPEED + 0.01f);
@@ -604,7 +605,9 @@ static void test_skater_push_coast_brake(void) {
   CHECK(v_coast < v_push - 0.3f && v_coast > v_push - 1.5f);
   sim_run(&m, 2.0f, inp(false, false, false, true));
   CHECK(skater_speed(&m.sk) == 0.0f);
-  CHECK(m.sk.slide > 0.9f); /* the board swung sideways */
+  /* DOWN swings the board across the motion while it brakes. */
+  CHECK(fabsf(m.sk.fwd.z) < 0.3f);
+  CHECK(m.sk.wall_hits == 0);
   CHECK(m.cam_bad == 0 && m.below_ground == 0);
 }
 
@@ -636,8 +639,9 @@ static void test_skater_carve_circle(void) {
   CHECK(turned >= 2.0f * M_PI_F);
   CHECK(ticks < 4 * TICK_HZ);
   CHECK(far > 1.5f && far < 4.0f);                         /* a real circle */
-  CHECK(v3_length(v3_sub(m.sk.pos, start)) < 0.6f);        /* ... closed */
-  CHECK(skater_speed(&m.sk) > 0.7f * v0);
+  CHECK(v3_length(v3_sub(m.sk.pos, start)) < 0.9f);        /* ... closed */
+  /* Friction plus the grip scrubbing off the slip as the board turns. */
+  CHECK(skater_speed(&m.sk) > 0.65f * v0);
   CHECK(m.sk.grounded && m.sk.wall_hits == 0);
   CHECK(m.cam_bad == 0 && m.below_ground == 0);
 }
@@ -697,6 +701,107 @@ static void test_skater_walls(void) {
   }
   CHECK(inside == 0 && m.sk.wall_hits > 0);
   CHECK(m.cam_bad == 0 && m.below_ground == 0);
+}
+
+/* Plays a replay file through the game (no rendering) and records the
+ * skater after each frame. Returns the frame count, 0 on failure. */
+#define MAX_REPLAY_FRAMES 400
+static skater_t s_replay_sk[MAX_REPLAY_FRAMES];
+
+static uint32_t run_replay(const char *path) {
+  replay_t r;
+  char err[256];
+  if (!replay_load(path, &r, err, sizeof err)) {
+    fprintf(stderr, "%s: %s\n", path, err);
+    return 0;
+  }
+  game_init(r.seed);
+  uint32_t n = r.total_frames < MAX_REPLAY_FRAMES ? r.total_frames
+                                                 : MAX_REPLAY_FRAMES;
+  for (uint32_t f = 0; f < n; f++) {
+    buttons_t held = replay_buttons_at(&r, f);
+    for (int t = 0; t < TICKS_PER_FRAME; t++) game_update(held);
+    s_replay_sk[f] = *game_skater();
+  }
+  replay_free(&r);
+  return n;
+}
+
+static vec3_t unit(vec3_t v) { return v3_normalize(v); }
+
+/* tests/replays/fakie180.txt: a quick powerslide 180 at ~6 m/s. The board
+ * ends up backwards, the skater rolls on fakie in the same direction, and
+ * most of the speed survives (only the slip across the wheels during the
+ * pivot is scrubbed off). */
+static void test_replay_fakie180(void) {
+  uint32_t n = run_replay("tests/replays/fakie180.txt");
+  CHECK(n == 108);
+  if (n != 108) return;
+  /* DOWN + LEFT on frames 66..77. */
+  const skater_t *before = &s_replay_sk[65], *after = &s_replay_sk[84];
+  float v0 = skater_speed(before), v1 = skater_speed(after);
+  vec3_t d0 = unit(before->vel), d1 = unit(after->vel);
+  printf("fakie180: %.2f m/s -> %.2f m/s (%.0f%%), direction off by %.1f "
+         "deg, board turned %.0f deg\n",
+         v0, v1, 100.0f * v1 / v0, acosf(fminf(1.0f, v3_dot(d0, d1))) * 57.3f,
+         acosf(v3_dot(before->fwd, after->fwd)) * 57.3f);
+  CHECK(!before->fakie && after->fakie);
+  CHECK(v3_dot(before->fwd, after->fwd) < -0.99f); /* board backwards */
+  CHECK(v3_dot(d0, d1) > 0.995f);                  /* same direction */
+  CHECK(v1 > 0.65f * v0);                          /* most of the speed */
+  CHECK(after->slip == 0.0f && after->grounded);
+  /* Rolling fakie, it keeps going: only rolling resistance and drag
+   * (0.35 m/s^2 at this speed), no slip. */
+  const skater_t *later = &s_replay_sk[100];
+  float decel = (v1 - skater_speed(later)) * RENDER_HZ / (100.0f - 84.0f);
+  CHECK(later->fakie && later->surface == SURF_GROUND);
+  CHECK(decel > 0.0f && decel < 0.5f);
+}
+
+/* tests/replays/slide90.txt: DOWN alone at ~6 m/s swings the board across
+ * the motion and brakes hard, much harder than coasting or the 180. */
+static void test_replay_slide90(void) {
+  uint32_t n = run_replay("tests/replays/slide90.txt");
+  CHECK(n == 108);
+  if (n != 108) return;
+  const skater_t *before = &s_replay_sk[65]; /* DOWN from frame 66 */
+  float v0 = skater_speed(before);
+  uint32_t stop = 0;
+  float max_cross = 0.0f;
+  for (uint32_t f = 66; f < n && !stop; f++) {
+    const skater_t *k = &s_replay_sk[f];
+    if (skater_speed(k) == 0.0f) stop = f;
+    if (skater_speed(k) > 0.5f) {
+      float c = fabsf(v3_dot(k->fwd, unit(k->vel)));
+      if (f > 74 && c > max_cross) max_cross = c;
+    }
+  }
+  float secs = (float)(stop - 65) / RENDER_HZ;
+  printf("slide90: %.2f m/s to a stop in %.2f s (%.1f m/s^2)\n", v0, secs,
+         v0 / secs);
+  CHECK(stop > 0);
+  CHECK(v0 / secs > 5.0f);   /* hard braking ... */
+  CHECK(max_cross < 0.2f);   /* ... with the board held across the motion */
+  CHECK(!s_replay_sk[n - 1].fakie);
+}
+
+/* In the air, turning the board must not change the velocity at all. */
+static void test_air_spin_keeps_velocity(void) {
+  skater_t a, b;
+  skater_reset(&a, 10.0f, 10.0f, 0.3f);
+  a.grounded = false;
+  a.pos.y = 4.0f;
+  a.vel = v3(1.3f, 2.0f, -3.7f);
+  a.slide_dir = 1.0f;
+  b = a;
+  for (int i = 0; i < 30; i++) {
+    skater_step(&a, inp(false, false, false, false));
+    skater_step(&b, inp(false, i < 20, i >= 20, true));
+    CHECK(!a.grounded && !b.grounded);
+    CHECK(memcmp(&a.vel, &b.vel, sizeof a.vel) == 0);
+    CHECK(memcmp(&a.pos, &b.pos, sizeof a.pos) == 0);
+  }
+  CHECK(v3_dot(a.fwd, b.fwd) < 0.9f); /* the board did turn */
 }
 
 /* Random inputs: the camera never enters geometry and the board never
@@ -834,6 +939,9 @@ int main(void) {
   test_skater_ramp_air();
   test_skater_walls();
   test_skater_fuzz();
+  test_air_spin_keeps_velocity();
+  test_replay_fakie180();
+  test_replay_slide90();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

@@ -6,7 +6,11 @@
  * up and down the ramp's transition. When no surface is in reach (off the
  * coping, off a ledge) it goes airborne and falls under gravity; landing
  * keeps the velocity along the surface if the board is aligned with it.
- * Tuning constants: tuning.h. */
+ *
+ * Velocity and heading are independent: turning the board only changes
+ * which part of the velocity rolls (along the wheels, either way) and which
+ * part slides (across them, scrubbed off by limited grip). In the air,
+ * turning the board never touches the velocity. Tuning: tuning.h. */
 #ifndef GAME_SKATER_H
 #define GAME_SKATER_H
 
@@ -32,8 +36,9 @@ typedef struct {
 
   float push_left;     /* s left in the current kick (0: not kicking) */
   float push_cooldown; /* s before the next kick may start */
-  float slide;         /* 0..1, powerslide amount (eased) */
-  float slide_dir;     /* +1 / -1: which way the board swings to slide */
+  bool fakie;          /* rolling tail first */
+  float slide_dir;     /* +1 left / -1 right: DOWN alone pivots this way */
+  float slip;          /* sideways speed across the wheels, m/s */
   float lean;          /* -1..1, eased carve input (visual) */
   float air_time;      /* s airborne so far (0 when grounded) */
 

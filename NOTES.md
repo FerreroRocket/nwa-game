@@ -80,6 +80,24 @@
   meshes. Replays `ramp`, `carve`, `slide` (goldens checked by eye) replace
   `cube`/`park`. Static RAM 27,872 B; binary 21.4 KB.
 
+- 2026-11-30: Fix: turning the board no longer redirects the velocity.
+  Before, grip turned the velocity toward the nose at a rate (speed kept),
+  so a quick pivot swung the motion round with it. Now velocity and heading
+  are separate: each tick the velocity splits into rolling (along the
+  wheels, either way, only rolling resistance + drag) and slip (across
+  them, scrubbed off at most `GRIP` 20 m/s², or `SLIDE_GRIP` 7 m/s² with
+  DOWN held). `skater_t.fakie` tracks tail-first riding (readout: `FAKIE`);
+  pushes go the way you roll. DOWN alone pivots the board to 90° across
+  the motion (hard brake); DOWN + LEFT/RIGHT pivots freely at 8 rad/s.
+  The powerslide is now the board's real angle (the visual-only swing is
+  gone). Braking cancels a kick in progress. Air spins never touch the
+  velocity (unit test, bit-exact). New replays `fakie180` (keeps 71% of
+  6.8 m/s, direction within 3.3°) and `slide90` (6.8 m/s to a stop in
+  1.03 s), checked numerically by unit tests that run the replay files
+  (`game_debug.h` exposes the skater to tests). Carving now scrubs a little
+  speed (a circle at 4.1 m/s ends at 2.9). `slide` replay adjusted to still
+  hit the ledge. Goldens re-recorded and checked by eye.
+
 ## Known issues / open questions
 
 - Milestone 4 not yet run on the calculator: ms/frame with the skater and
@@ -116,8 +134,10 @@
   less than the centre. Depth precision: 1/w in 16 bits, near 0.3 m;
   ~0.08 m steps at 40 m. Fine for now; avoid coplanar faces.
 - `R_MAX_VERTS` is 64 per mesh (vertex scratch); larger meshes are skipped.
-- Goldens are ~2.3 MB (ramp 14 + carve 6 + slide 7 shots at 1x, one 2x
-  each).
+- Goldens are ~4 MB (ramp 14, carve 6, slide 7, fakie180 10, slide90 10
+  shots at 1x, one 2x each).
+- After a powerslide stop, the camera swings to the (sideways) board's
+  heading: near standstill it follows the board.
 
 - Free flash on the target calculator is unmeasured (see CLAUDE.md,
   Hardware limits). The RAM window is measured (149 KiB); the 100 KiB RAM

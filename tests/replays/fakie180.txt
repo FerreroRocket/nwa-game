@@ -1,0 +1,16 @@
+# Push to about 6 m/s, then a quick powerslide 180 (DOWN + LEFT for 12
+# frames: the board pivots ~183 degrees) and roll away fakie. The board
+# turns, the velocity doesn't: it keeps most of its speed and the same
+# direction (tests/test_main.c checks the numbers). Golden images:
+# tests/golden/fakie180/, a shot every 12 frames. 30 frames = 1 s.
+# Readout on (SHIFT, frame 1).
+seed 1
+1 SHIFT down
+2 SHIFT up
+2 UP down
+66 UP up
+66 DOWN down
+66 LEFT down
+78 LEFT up
+78 DOWN up
+108 end

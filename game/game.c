@@ -2,7 +2,9 @@
  *
  *   UP     push (hold to keep kicking)
  *   LEFT/RIGHT  carve (in the air: spin)
- *   DOWN   brake / powerslide
+ *   DOWN   powerslide: alone, the board swings 90 degrees across the
+ *          motion and brakes hard; with LEFT/RIGHT it pivots freely
+ *          (e.g. a 180 into fakie)
  *   SHIFT  toggle the debug readout (ms per frame: render and display push;
  *          speed and grounded/airborne; triangles; band height; RAM)
  *   ALPHA  cycle the band height (8, 15 or 20 rows; the image is the same)
@@ -16,6 +18,7 @@
 #include <stddef.h>
 
 #include "camera.h"
+#include "game_debug.h"
 #include "meshes.h"
 #include "park.h"
 #include "render/raster.h"
@@ -105,6 +108,8 @@ bool game_update(buttons_t held) {
   return true;
 }
 
+const skater_t *game_skater(void) { return &s.sk; }
+
 static void draw_park(void) {
   const float half = GROUND_BLOCKS * GROUND_BLOCK_M * 0.5f;
   for (int i = 0; i < GROUND_BLOCKS; i++) {
@@ -122,14 +127,12 @@ static void draw_park(void) {
   r_draw(&mesh_rail, &rail);
 }
 
-/* Board and rider in the board's frame (x right, y up, z toward the tail),
- * swung sideways by the powerslide; the rider also leans into carves. */
+/* Board and rider in the board's frame (x right, y up, z toward the tail);
+ * the rider also leans into carves. */
 static void draw_skater(const skater_t *sk) {
   vec3_t up = sk->up, back = v3_scale(sk->fwd, -1.0f);
   vec3_t right = v3_cross(up, back);
-  mat4_t frame = m4_from_basis(right, up, back, sk->pos);
-  mat4_t slide = m4_rotate_y(sk->slide * sk->slide_dir * SLIDE_ANGLE);
-  mat4_t board = m4_mul(&frame, &slide);
+  mat4_t board = m4_from_basis(right, up, back, sk->pos);
   r_draw(&mesh_board, &board);
   mat4_t lean = m4_rotate_z(sk->lean * LEAN_ANGLE);
   mat4_t rider = m4_mul(&board, &lean);
@@ -182,7 +185,8 @@ static char *put_ms(char *buf, const uint32_t us[PERF_FRAMES]) {
 /* Debug readout, top left:
  *   FRAME 8.3 MS        updates + render + display push (average)
  *   REN 5.2 PUSH 3.1    the same split: everything but the push / the push
- *   SPD 6.2 M/S AIR     skater speed, GND (grounded) or AIR
+ *   SPD 6.2 M/S AIR     skater speed, GND (grounded) or AIR, FAKIE if
+ *                       rolling tail first
  *   173 TRI BAND 15     triangles drawn, band height in rows
  *   RAM 30/149 KB       static RAM / the app's RAM window (calculator only) */
 static void draw_debug(const surface_t *sf) {
@@ -206,6 +210,7 @@ static void draw_debug(const surface_t *sf) {
   *p++ = '.';
   p = put_uint(p, tenths % 10);
   p = put_str(p, s.sk.grounded ? " M/S GND" : " M/S AIR");
+  if (s.sk.fakie) p = put_str(p, " FAKIE");
   *p = '\0';
   p = put_uint(text[3], r_stats()->tris_drawn);
   p = put_str(p, " TRI BAND ");

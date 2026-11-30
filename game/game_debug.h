@@ -1,0 +1,9 @@
+/* Read-only access to game state, for tests only (backends don't use it). */
+#ifndef GAME_DEBUG_H
+#define GAME_DEBUG_H
+
+#include "skater.h"
+
+const skater_t *game_skater(void);
+
+#endif

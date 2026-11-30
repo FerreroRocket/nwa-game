@@ -23,27 +23,34 @@
 #define PUSH_MAX_SPEED 7.6f
 #define PUSH_MIN_UP 0.9f
 
+/* Wheels. Velocity and board heading are separate. Each grounded tick the
+ * velocity splits into the part along the board's rolling axis and the
+ * sideways part. The along part rolls freely either way (nose first =
+ * regular, tail first = fakie), slowed only by the friction below. The
+ * sideways part is scrubbed off by tyre grip, at most GRIP m/s^2 (rolling)
+ * or SLIDE_GRIP m/s^2 (DOWN held: powerslide). So turning the board never
+ * snaps the velocity round: carves curve as fast as the grip allows, and a
+ * board turned across the motion slides and brakes. */
+#define GRIP 20.0f
+#define SLIDE_GRIP 7.0f
+
 /* Carving (LEFT/RIGHT, grounded): the board yaws about its up axis at
- * CARVE_RATE, easing to CARVE_RATE_FAST at CARVE_FAST_SPEED and above. The
- * wheels turn the velocity toward the board's direction at GRIP (1/s),
- * keeping its magnitude. */
+ * CARVE_RATE, easing to CARVE_RATE_FAST at CARVE_FAST_SPEED and above. */
 #define CARVE_RATE 2.6f
 #define CARVE_RATE_FAST 1.7f
 #define CARVE_FAST_SPEED 7.0f
-#define GRIP 14.0f
 
-/* Braking / powerslide (DOWN, grounded): the board kicks sideways
- * (SLIDE_ANGLE, eased in over SLIDE_LAG), grip drops to SLIDE_GRIP so the
- * velocity drifts, and it decelerates at BRAKE_DECEL. Carving while sliding
- * pivots at SLIDE_CARVE_RATE. */
-#define BRAKE_DECEL 5.5f
-#define SLIDE_GRIP 2.5f
-#define SLIDE_ANGLE DEG2RAD(75.0f)
-#define SLIDE_LAG 0.08f
-#define SLIDE_CARVE_RATE 3.2f
+/* Powerslide (DOWN, grounded). Alone, it pivots the board toward 90
+ * degrees across the motion (to the side last steered; left at first) and
+ * holds it there: a hard brake. With LEFT/RIGHT the board pivots freely
+ * that way, e.g. a 180 into fakie. Both at SLIDE_PIVOT_RATE. A rider
+ * counts as fakie/regular once rolling at FAKIE_MIN_SPEED along the board. */
+#define SLIDE_PIVOT_RATE 8.0f
+#define FAKIE_MIN_SPEED 0.3f
 
-/* Friction, always on while grounded: rolling resistance (constant) plus
- * air drag (k v^2). Below STOP_SPEED on flat ground, the board stops. */
+/* Friction, always on while grounded: rolling resistance (constant, along
+ * the board) plus air drag (k v^2). Below STOP_SPEED on flat ground, the
+ * board stops. */
 #define ROLL_DECEL 0.25f
 #define AIR_DRAG 0.004f
 #define STOP_SPEED 0.08f

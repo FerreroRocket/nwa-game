@@ -1,0 +1,13 @@
+# Push to about 6 m/s, then hold DOWN alone: the board swings 90 degrees
+# across the motion and the wheels scrub the speed off hard
+# (tests/test_main.c checks the numbers). Golden images:
+# tests/golden/slide90/, a shot every 12 frames. 30 frames = 1 s.
+# Readout on (SHIFT, frame 1).
+seed 1
+1 SHIFT down
+2 SHIFT up
+2 UP down
+66 UP up
+66 DOWN down
+104 DOWN up
+108 end
