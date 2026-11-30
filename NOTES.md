@@ -20,5 +20,7 @@
   unknown.
 - Game name is the placeholder `Proto` (`GAME_TITLE` in `game/game.h`).
 - `LICENSE` is the sample's BSD licence. Choose a licence for the project.
-- `.github/workflows/build.yml` mirrors `make all` but has never run (no
-  remote yet).
+- 2026-11-30: Pushed to github.com/FerreroRocket/nwa-game (private). CI
+  (`make all` on Ubuntu) installs the Arm toolchain via
+  carlosperate/arm-none-eabi-gcc-action; apt's gcc-arm-none-eabi hung.
+  Fixed a Linux-only clash: desktop objects now go in `build/desktop/obj/`.

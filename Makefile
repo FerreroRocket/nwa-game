@@ -82,7 +82,7 @@ run: $(DEVICE_DIR)/$(APP).nwa
 HOST_CC ?= gcc
 DESKTOP_DIR := $(BUILD)/desktop
 HOST_CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -MMD -MP
-DESKTOP_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/%.o,$(GAME_SRC) $(COMMON_SRC) $(SDL_SRC))
+DESKTOP_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(GAME_SRC) $(COMMON_SRC) $(SDL_SRC))
 
 ifeq ($(OS),Windows_NT)
   # SDL2's official MinGW build, fetched on first use (checksum-pinned).
@@ -116,7 +116,7 @@ $(DESKTOP_BIN): $(DESKTOP_OBJ)
 	@echo "LD      $@"
 	$(Q)$(HOST_CC) $^ $(SDL_LIBS) -o $@
 
-$(DESKTOP_DIR)/%.o: %.c | $(SDL_STAMP)
+$(DESKTOP_DIR)/obj/%.o: %.c | $(SDL_STAMP)
 	@mkdir -p $(@D)
 	@echo "CC      $< (desktop)"
 	$(Q)$(HOST_CC) $(HOST_CFLAGS) $(SDL_CFLAGS) -c $< -o $@
@@ -126,7 +126,7 @@ $(DESKTOP_DIR)/%.o: %.c | $(SDL_STAMP)
 TEST_DIR := $(BUILD)/test
 TEST_BIN := $(TEST_DIR)/run_tests$(EXE)
 # Everything except the SDL main(): tests link game/ and the pure-C helpers.
-TEST_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/%.o,$(TEST_SRC) $(GAME_SRC) $(COMMON_SRC) \
+TEST_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(TEST_SRC) $(GAME_SRC) $(COMMON_SRC) \
   $(filter-out %/main_sdl.c,$(SDL_SRC)))
 SMOKE_REPLAY := tests/replays/smoke.rpl
 SMOKE_LAST_FRAME := $(TEST_DIR)/frames/frame_000085.png
