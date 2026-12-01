@@ -16,10 +16,13 @@ const chal_t *game_chal(void);
 const save_t *game_save(void);
 /* 0 title, 1 play, 2 menu, 3 card, 4 fly-through. */
 int game_state(void);
+bool game_on_lift(void);
 /* Starts the fly-through of a level (the benchmark); done once its path
  * has been flown. */
 void game_debug_fly(const char *level);
 bool game_debug_fly_done(void);
+/* Puts the skater standing at (x, y, z) facing yaw. */
+void game_debug_place(float x, float y, float z, float yaw);
 /* Starts city challenge i at once (no menus). */
 void game_debug_challenge(int i);
 

@@ -322,9 +322,12 @@ class Level:
             return
         self.segs.append((a, b, flags, order, name))
 
-    def add_mesh(self, mesh, lod=False):
+    def add_mesh(self, mesh, lod=False, coarse=None):
+        """lod: also drawn far away (as `coarse` if given, a simpler
+        version, else as is); otherwise dropped beyond the LOD distance."""
         if mesh.tris:
-            self.meshes.append((mesh, lod))
+            far = coarse if coarse is not None else (mesh if lod else None)
+            self.meshes.append((mesh, far))
 
     def spawn_index(self, name, line):
         for i, s in enumerate(self.spawns):
@@ -427,6 +430,8 @@ class Level:
         t, s = it.mat('bldg1')
         m = Mesh()
         box_mesh(m, x0, x1, 0, h, z0, z1, t, s, skip=('-y',))
+        far = Mesh()
+        box_mesh(far, x0, x1, 0, h, z0, z1, t, s, skip=('-y',))
         # A darker band of windows on each side, set 2 cm out.
         win = MATS['glass'][1]
         bands = it.num('floors', 0)
@@ -440,7 +445,7 @@ class Level:
             m.quad((x0 + 1, y0, z0 - e), (x1 - 1, y0, z0 - e), (x1 - 1, y1, z0 - e), (x0 + 1, y1, z0 - e), (0, 0, -1), win)
             m.quad((x1 + e, y0, z0 + 1), (x1 + e, y0, z1 - 1), (x1 + e, y1, z1 - 1), (x1 + e, y1, z0 + 1), (1, 0, 0), win)
             m.quad((x0 - e, y0, z0 + 1), (x0 - e, y0, z1 - 1), (x0 - e, y1, z1 - 1), (x0 - e, y1, z0 + 1), (-1, 0, 0), win)
-        self.add_mesh(m, lod=True)
+        self.add_mesh(m, lod=True, coarse=far)
 
     def k_slope(self, it):
         x0, z0, x1, z1 = it.rect()
@@ -540,9 +545,12 @@ class Level:
         if self.drawn(it):
             t, s = it.mat('ramp')
             dt = MATS[it.get('deckmat', 'concrete')][0]
+            sides = it.get('sides', '1') != '0'
             self.add_mesh(qp_mesh(face, x0, z0, x1, z1, r, h, base, foot,
-                                  back, t, dt, s, sides=it.get('sides', '1') != '0'),
-                          lod=True)
+                                  back, t, dt, s, sides=sides), lod=True,
+                          coarse=qp_mesh(face, x0, z0, x1, z1, r, h, base,
+                                         foot, back, t, dt, s, sides=sides,
+                                         coarse=True))
 
     def k_corner(self, it):
         cx, cz = (f32(v) for v in it.nums('at', 2, required=True))
@@ -568,7 +576,9 @@ class Level:
             t, s = it.mat('ramp')
             dt = MATS[it.get('deckmat', 'concrete')][0]
             self.add_mesh(corner_mesh(cx, cz, r0, r, h, base, R, mask, t, dt,
-                                      s), lod=True)
+                                      s), lod=True,
+                          coarse=corner_mesh(cx, cz, r0, r, h, base, R, mask,
+                                             t, dt, s, coarse=True))
 
     def k_stairs(self, it):
         x0, z0, x1, z1 = it.rect()
@@ -613,7 +623,21 @@ class Level:
                     z = bz0 if side == '-z' else bz1
                     m.quad((bx0, 0, z), (bx1, 0, z), (bx1, hk, z), (bx0, hk, z),
                            (0, 0, -1 if side == '-z' else 1), s)
-        self.add_mesh(m, lod=True)
+        # Far away: one sloped quad from the top edge to the bottom one.
+        far = Mesh()
+        if down in 'ns':
+            zt, zb = (z0, z1) if down == 's' else (z1, z0)
+            far.quad((x0, top, zt), (x1, top, zt), (x1, bottom, zb), (x0, bottom, zb),
+                     (0, abs(z1 - z0), (top - bottom) * (1 if down == 's' else -1)), t)
+            for x, nx in ((x0, -1), (x1, 1)):
+                far.quad((x, 0, zt), (x, top, zt), (x, bottom, zb), (x, 0, zb), (nx, 0, 0), s)
+        else:
+            xt, xb = (x0, x1) if down == 'e' else (x1, x0)
+            far.quad((xt, top, z0), (xt, top, z1), (xb, bottom, z1), (xb, bottom, z0),
+                     ((top - bottom) * (1 if down == 'e' else -1), abs(x1 - x0), 0), t)
+            for z, nz in ((z0, -1), (z1, 1)):
+                far.quad((xt, 0, z), (xt, top, z), (xb, bottom, z), (xb, 0, z), (0, 0, nz), s)
+        self.add_mesh(m, lod=True, coarse=far)
         self.solid_floor.append((x0, z0, x1, z1))
 
     def k_rail(self, it):
@@ -809,7 +833,7 @@ class Level:
 # ----------------------------------------------------------- mesh builders
 
 def qp_mesh(face, x0, z0, x1, z1, r, h, base, foot, back, top, deck, side,
-            sides=True):
+            sides=True, coarse=False):
     """Built facing +z (south) in local (u along, w depth: foot at w=0, body
     at w<0), then mapped to the world."""
     m = Mesh()
@@ -820,6 +844,8 @@ def qp_mesh(face, x0, z0, x1, z1, r, h, base, foot, back, top, deck, side,
     depth = abs(foot - back)
     ang = math.pi / 2 if h >= r else math.acos((r - h) / r)
     segs = arc_segments(r, ang)
+    if coarse:
+        segs = max(2, segs // 3)
     arc = [(-r * math.sin(a), r - r * math.cos(a))
            for a in (ang * i / segs for i in range(segs + 1))]
     if h > r:
@@ -871,7 +897,8 @@ def qp_mesh(face, x0, z0, x1, z1, r, h, base, foot, back, top, deck, side,
     return m
 
 
-def corner_mesh(cx, cz, r0, r, h, base, R, mask, top, deck, side):
+def corner_mesh(cx, cz, r0, r, h, base, R, mask, top, deck, side,
+                coarse=False):
     m = Mesh()
     ang = math.pi / 2 if h >= r else math.acos((r - h) / r)
     segs = max(2, arc_segments(r, ang) * 2 // 3)
@@ -887,6 +914,12 @@ def corner_mesh(cx, cz, r0, r, h, base, R, mask, top, deck, side):
              (8, (-1.0, 0.0), (0.0, -1.0))]  # NW
     nseg = max(3, int(math.ceil((math.pi / 2) * rc / 2.2)))
     nseg = min(nseg, 6)
+    if coarse:
+        segs, nseg = 2, 2
+        prof = [(r0 + r * math.sin(a), r - r * math.cos(a))
+                for a in (ang * i / segs for i in range(segs + 1))]
+        if h > r:
+            prof.append((r0 + r, h))
     for bit, a, b in quads:
         if not mask & bit:
             continue
@@ -1110,7 +1143,7 @@ def emit_level(lv, out, mesh_names):
         i = min(cw - 1, max(0, int((x - x0) // chunk)))
         j = min(chh - 1, max(0, int((z - z0) // chunk)))
         return j * cw + i
-    for mesh, lod in lv.meshes:
+    for mesh, lod in lv.meshes:  # lod: the far version, or None
         pts = [q for t in mesh.tris for q in t[0]]
         cxm = sum(q[0] for q in pts) / len(pts)
         czm = sum(q[2] for q in pts) / len(pts)
@@ -1122,7 +1155,7 @@ def emit_level(lv, out, mesh_names):
             m.quad((fx0, 0, fz0), (fx0, 0, fz1), (fx1, 0, fz1), (fx1, 0, fz0),
                    (0, 1, 0), col)
             by_chunk.setdefault(chunk_of((fx0 + fx1) / 2, (fz0 + fz1) / 2),
-                                []).insert(0, (m, True))
+                                []).insert(0, (m, m))
     insts = []    # (mesh symbol, x, y, z, yaw)
     chunks = []   # (center, radius, first, n, lod_first, lod_n)
     mesh_defs = []
@@ -1149,7 +1182,7 @@ def emit_level(lv, out, mesh_names):
     for key in sorted(by_chunk):
         entries = by_chunk[key]
         tris = [t for m, _ in entries for t in m.tris]
-        lod_tris = [t for m, lod in entries if lod for t in m.tris]
+        lod_tris = [t for _, far in entries if far is not None for t in far.tris]
         first = len(insts)
         allpts = []
         for piece in split_pieces(tris):
@@ -1160,7 +1193,8 @@ def emit_level(lv, out, mesh_names):
             n_tris += len(piece)
         n = len(insts) - first
         lod_first, lod_n = 0, 0
-        if lv.lod > 0 and len(lod_tris) < len(tris):
+        uses_lod = lv.lod > 0 or any(z[6] > 0 for z in lv.zones)
+        if uses_lod and len(lod_tris) < len(tris):
             lod_first = len(insts)
             for piece in split_pieces(lod_tris):
                 sym = f"{p}_m{len(mesh_defs)}"

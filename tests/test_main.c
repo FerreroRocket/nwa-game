@@ -2108,6 +2108,77 @@ static void test_park_challenges(void) {
   park_set_level(&k_level_lab);
 }
 
+/* The mega ramp: MEGA GAP straight down the run; GIANT GRAB with an indy
+ * held over the giant quarter pipe's coping. */
+static void test_mega_challenges(void) {
+  drive_t gap = {city_challenge("MEGA GAP"), -273.0f, 0.0f, 0, 0, 0, 400};
+  int f = drive_challenge(&gap);
+  CHECK(gap.ch >= 0 && f > 0);
+  printf("mega: MEGA GAP done at frame %d", f);
+  int ch = city_challenge("GIANT GRAB");
+  CHECK(ch >= 0);
+  s_save_len = 0;
+  (game_init)(0);
+  game_debug_challenge(ch);
+  f = -1;
+  float top = 0.0f;
+  for (int i = 0; i < 700 && f < 0; i++) {
+    const skater_t *sk = game_skater();
+    buttons_t held = 0;
+    if (sk->pos.x < -273.0f && sk->grounded) held |= BTN_OK;
+    /* over the giant quarter (x > -172), rising: grab */
+    if (!sk->grounded && sk->pos.x > -172.0f && sk->pos.y > 7.2f &&
+        sk->vel.y > -2.0f)
+      held |= BTN_NUM(0) | BTN_NUM(6);
+    if (sk->pos.x > -172.0f && sk->pos.y > top) top = sk->pos.y;
+    game_frame(held);
+    if (game_save()->done >> ch & 1u) f = i;
+  }
+  CHECK(f > 0);
+  printf(", GIANT GRAB at %d (%.1f m up)\n", f, top);
+  park_set_level(&k_level_lab);
+}
+
+/* The lift: stopping on its pad carries you to the top of the tower; the
+ * pause menu's TELEPORT TO TOP goes there at once. */
+static void test_lift_and_teleport(void) {
+  const level_t *lv = &k_level_city;
+  CHECK(lv->n_lifts == 1);
+  const lvl_lift_t *l = &lv->lifts[0];
+  const lvl_spawn_t *top = &lv->spawns[l->spawn];
+  s_save_len = 0;
+  (game_init)(0);
+  game_start_level("city");
+  game_debug_place((l->x0 + l->x1) * 0.5f, 0.0f, (l->z0 + l->z1) * 0.5f, 0);
+  game_frame(0);
+  CHECK(game_on_lift());
+  int frames = 0;
+  while (game_on_lift() && frames < 400) {
+    game_frame(BTN_OK); /* no effect while lifted */
+    frames++;
+  }
+  const skater_t *sk = game_skater();
+  CHECK(!game_on_lift() && near_eq(sk->pos.y, top->y, 1e-3f) &&
+        near_eq(sk->pos.x, top->x, 1e-3f) && near_eq(sk->pos.z, top->z, 1e-3f));
+  printf("lift: %.1f s up to %.0f m\n", frames / 30.0f, top->y);
+  /* It stands on the tower's deck (and isn't instantly lifted again). */
+  for (int i = 0; i < 10; i++) game_frame(0);
+  CHECK(sk->grounded && near_eq(sk->pos.y, top->y, 1e-3f) && !game_on_lift());
+  /* Teleport: from the plaza, pause, down to TELEPORT TO TOP. */
+  (game_init)(0);
+  game_start_level("city");
+  game_frame(0);
+  game_frame(BTN_BACK);
+  game_frame(0);
+  game_frame(BTN_DOWN);
+  game_frame(0);
+  game_frame(BTN_DOWN); /* RESUME, RESTART, TELEPORT TO TOP */
+  game_frame(0);
+  game_frame(BTN_OK);
+  CHECK(game_state() == 1 && near_eq(game_skater()->pos.y, top->y, 1e-3f));
+  park_set_level(&k_level_lab);
+}
+
 int main(void) {
   test_upscale();
   test_png_checksums();
@@ -2158,6 +2229,8 @@ int main(void) {
   test_city_fuzz();
   test_city_bank();
   test_park_challenges();
+  test_mega_challenges();
+  test_lift_and_teleport();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

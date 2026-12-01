@@ -1,7 +1,7 @@
 # The city: a plaza in the middle (this file, 7a), a street east to the
 # skatepark (7b) and a street west to the mega ramp (7c).
 # x east, z south (north = -z), y up; metres. Format: levels/README.md.
-level name=city bounds=-70,-60,200,50 fog=14,46 ground=road
+level name=city bounds=-300,-60,200,60 fog=14,46 ground=road
 
 # ------------------------------------------------------------ city plaza
 # Ground paint: sidewalks round the block, the plaza's paving inside.
@@ -104,6 +104,64 @@ lamp at=100,10
 tree at=66,10
 tree at=96,-10
 
+
+# -------------------------------------------------------- the west street
+# From the plaza (x -42) to the mega ramp area (x -112).
+floor rect=-112,7,-42,12 mat=sidewalk
+floor rect=-112,-12,-42,-7 mat=sidewalk
+floor rect=-50,0,-46,1 mat=lane
+floor rect=-60,0,-56,1 mat=lane
+floor rect=-70,0,-66,1 mat=lane
+floor rect=-80,0,-76,1 mat=lane
+floor rect=-90,0,-86,1 mat=lane
+floor rect=-100,0,-96,1 mat=lane
+floor rect=-110,0,-106,1 mat=lane
+building rect=-108,-40,-90,-12 h=18 mat=bldg2 floors=4
+building rect=-88,-36,-72,-12 h=12 mat=bldg4 floors=3
+building rect=-108,12,-86,40 h=14 mat=bldg3 floors=3
+building rect=-84,12,-72,34 h=22 mat=bldg1 floors=5
+box rect=-96,-6.6,-91.8,-4.8 top=0.9 mat=yellow
+box rect=-95.2,-6.4,-92.8,-5 top=1.4 mat=glass
+lamp at=-60,-10
+lamp at=-84,10
+lamp at=-104,-10
+
+# ------------------------------------------------------ mega ramp area
+# Seen from far away: the draw distance opens out here, and distant
+# chunks are drawn simplified (LOD), so the landing shows from the top.
+zone rect=-300,-60,-112,60 fog=40,150 lod=50 blend=25
+floor rect=-292,-50,-112,58 mat=parkconcrete
+# The return lane, marked, from the run-out back to the lift.
+floor rect=-190,-18,-186,-17 mat=lane
+floor rect=-210,-18,-206,-17 mat=lane
+floor rect=-230,-18,-226,-17 mat=lane
+floor rect=-250,-18,-246,-17 mat=lane
+floor rect=-268,-18,-264,-17 mat=lane
+
+# The mega ramp, west to east along z -36..-24: a 20 m start tower, a
+# 34 m roll-in (30 degrees), a 2.4 m kicker (45 degrees), an 18 m gap to
+# a 6 m landing deck and its 18 m landing, a 10 m run-out, and a giant
+# quarter pipe (6 m transition, 1 m of vert, 20 m wide).
+box rect=-282,-36,-270,-24 top=20 mat=scaffold
+slope rect=-270,-36,-236,-24 y=0,20 up=w mat=ramp
+qp rect=-222,-36,-216,-24 face=w r=8 h=2.4 mat=ramp
+box rect=-204,-36,-198,-24 top=6 mat=ramp
+slope rect=-198,-36,-180,-24 y=0,6 up=w mat=ramp
+qp rect=-170,-40,-162,-20 face=w r=6 h=7 mat=ramp
+# The lift: an elevator beside the tower. Stop on the yellow pad.
+box rect=-282,-23,-278,-19 top=21 mat=scaffold
+floor rect=-278,-23,-272,-17 mat=yellow
+lift rect=-278,-23,-272,-17 spawn=megatop
+
+# The big bowl: 16 m of flat, 4 m transitions + 0.5 m vert, all round,
+# and a long bank up to its deck.
+corner at=-215,30 r0=8 r=4 h=4.5 quad=all deck=2 walls=all mat=blue
+slope rect=-200.5,24,-176.5,36 y=0,4.5 up=w mat=parkconcrete
+tree at=-240,52
+tree at=-190,52
+lamp at=-176,-14
+lamp at=-260,-14
+
 # ------------------------------------------------------------ skatepark
 # Behind a low fence, gate on the street side (z -10..10).
 floor rect=112,-46,196,46 mat=parkconcrete
@@ -184,6 +242,10 @@ spawn name=bowl at=160,2.0,29.3 yaw=180
 spawn name=parkrail at=108,0,6 yaw=-90
 area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
+spawn name=megatop at=-276,20,-30 yaw=-90
+spawn name=bigbowl at=-215,4.5,16.8 yaw=180
+area id=mega name="MEGA RAMP TOP" spawn=megatop
+area id=bigbowl name="BIG BOWL" spawn=bigbowl
 
 gap name="PLAZA STAIRS" from=-5,-22,5,-11 to=-6,-7.2,6,6
 gap name="TIER DROP" from=-24,-14,24,-12 to=-24,-11.5,24,6
@@ -193,6 +255,9 @@ gap name="BIG JUMP" from=141,-22,145.4,-12 to=151.5,-22,166,-12
 gap name="SMALL JUMP" from=157,17,161.2,23 to=163,17,173,23
 gap name="PARK STAIRS" from=156,-40,168,-33.5 to=155,-29.6,169,-18
 gap name="ROUND BOWL" from=153.5,28.5,166.5,41.5 to=153.5,28.5,166.5,41.5 hidden=1
+gap name="MEGA GAP" from=-224,-37,-215.5,-23 to=-205,-37,-176,-23
+gap name="GIANT QUARTER" from=-172,-41,-161,-19 to=-172,-41,-161,-19 hidden=1
+gap name="BIG BOWL" from=-229.5,15.5,-200.5,44.5 to=-229.5,15.5,-200.5,44.5 hidden=1
 
 challenge name="PLAZA WARM-UP" area=plaza type=score target=2500 time=120 spawn=plaza at=-4,0,22 intro="SCORE 2,500 POINTS|BEFORE THE CLOCK RUNS OUT."
 challenge name="STAIR KICKFLIP" area=plaza type=trick trick=KICKFLIP gap="PLAZA STAIRS" time=90 spawn=tier at=-3,1.0,-17 intro="KICKFLIP DOWN THE PLAZA STAIRS|FROM THE UPPER TIER."
@@ -203,6 +268,9 @@ challenge name="PARK SESSION" area=park type=score target=6000 time=120 spawn=pa
 challenge name="BIG JUMP" area=park type=gap gap="BIG JUMP" time=60 spawn=rollin at=124,5.0,-14 intro="DROP IN AND CLEAR THE BIG JUMP|TO THE TABLE OR ITS LANDING."
 challenge name="BOWL GRAB" area=park type=trick trick=ANY_GRAB gap="ROUND BOWL" time=90 spawn=bowl at=156,2.0,30 intro="LAND ANY GRAB IN THE ROUND BOWL.|HOLD 0 AND A DIRECTION IN THE AIR."
 challenge name="LONG RAIL" area=park type=grind rail=longrail time=60 spawn=parkrail at=110,0,3 intro="GRIND THE 20 M FLAT RAIL|FROM ONE END TO THE OTHER."
+challenge name="MEGA GAP" area=mega type=gap gap="MEGA GAP" time=60 spawn=megatop at=-279,20,-33 intro="DROP IN FROM THE TOWER AND|CLEAR THE MEGA GAP."
+challenge name="GIANT GRAB" area=mega type=trick trick=ANY_GRAB gap="GIANT QUARTER" time=90 spawn=megatop at=-279,20,-27 intro="RIDE THE MEGA RAMP, THEN GRAB|OVER THE GIANT QUARTER PIPE."
+challenge name="BIG BOWL SESSION" area=bigbowl type=score target=4000 time=90 spawn=bigbowl at=-211,4.5,17 intro="SCORE 4,000 POINTS|IN THE BIG BOWL."
 
 # The benchmark's fly path: eye and look-at points, flown at 9 m/s.
 fly eye=0,3,24 look=0,1,4
@@ -227,3 +295,16 @@ fly eye=142,4,22 look=127,0,33
 fly eye=150,5,28 look=160,0,35
 fly eye=166,4,44 look=150,1,30
 fly eye=118,3,4 look=100,1,0
+fly eye=40,3,0 look=0,1,0
+fly eye=-40,3,0 look=-80,1,0
+fly eye=-110,4,-2 look=-145,3,-30
+fly eye=-140,10,-30 look=-180,2,-30
+fly eye=-200,10,-14 look=-230,2,-30
+fly eye=-268,24,-30 look=-200,4,-30
+fly eye=-262,22,-30 look=-150,6,-30
+fly eye=-232,6,-30 look=-180,2,-30
+fly eye=-190,10,-10 look=-215,0,30
+fly eye=-215,9,8 look=-215,0,30
+fly eye=-190,8,40 look=-225,0,25
+fly eye=-140,4,10 look=-100,1,0
+fly eye=-60,3,0 look=0,1,0

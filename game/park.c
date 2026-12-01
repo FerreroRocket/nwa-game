@@ -336,25 +336,27 @@ static bool col_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float r,
                      float bounce) {
   if (!c->walls) return false;
   park_stat_tests++;
+  /* The footprint grown by r, but only on the sides that are walls: a
+   * point beyond an open side (a slope's low end) is never pushed. */
+  const float gx0 = c->x0 - ((c->walls & 1u) ? r : 0.0f);
+  const float gx1 = c->x1 + ((c->walls & 2u) ? r : 0.0f);
+  const float gz0 = c->z0 - ((c->walls & 4u) ? r : 0.0f);
+  const float gz1 = c->z1 + ((c->walls & 8u) ? r : 0.0f);
   switch (c->kind) {
     case COL_BOX:
       if (p->y >= c->y1 - STEP_HEIGHT) return false;
       if (c->y0 > 0.0f && p->y < c->y0 - 1.5f) return false;
-      if (!in_rect(*p, c->x0 - r, c->x1 + r, c->z0 - r, c->z1 + r))
-        return false;
-      push_out(p, v, c->x0 - r, c->x1 + r, c->z0 - r, c->z1 + r, c->walls,
-               bounce);
+      if (!in_rect(*p, gx0, gx1, gz0, gz1)) return false;
+      push_out(p, v, gx0, gx1, gz0, gz1, c->walls, bounce);
       return true;
     case COL_SLOPE: {
-      if (!in_rect(*p, c->x0 - r, c->x1 + r, c->z0 - r, c->z1 + r))
-        return false;
+      if (!in_rect(*p, gx0, gx1, gz0, gz1)) return false;
       float x = p->x < c->x0 ? c->x0 : p->x > c->x1 ? c->x1 : p->x;
       float z = p->z < c->z0 ? c->z0 : p->z > c->z1 ? c->z1 : p->z;
       float ux, uz, run;
       if (p->y >= slope_height(c, x, z, &ux, &uz, &run) - STEP_HEIGHT)
         return false;
-      push_out(p, v, c->x0 - r, c->x1 + r, c->z0 - r, c->z1 + r, c->walls,
-               bounce);
+      push_out(p, v, gx0, gx1, gz0, gz1, c->walls, bounce);
       return true;
     }
     case COL_QP: {

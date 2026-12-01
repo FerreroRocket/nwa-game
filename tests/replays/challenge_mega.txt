@@ -1,0 +1,30 @@
+# MEGA GAP from the title: CHALLENGES, down to MEGA GAP, start on top of
+# the 20 m tower (the landing shows far down the run: distant chunks drawn
+# simplified, the draw distance opened out). Two pushes, then the roll-in,
+# the kicker, an 8 m high air over the 18 m gap, landed on the landing
+# slope: complete.
+5 DOWN down
+6 DOWN up
+8 OK down
+9 OK up
+11 DOWN down
+12 DOWN up
+14 DOWN down
+15 DOWN up
+17 DOWN down
+18 DOWN up
+20 DOWN down
+21 DOWN up
+23 DOWN down
+24 DOWN up
+26 DOWN down
+27 DOWN up
+29 DOWN down
+30 DOWN up
+32 DOWN down
+33 DOWN up
+35 OK down
+36 OK up
+38 OK down
+78 OK up
+368 end

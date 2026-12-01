@@ -75,6 +75,10 @@ static const int k_band_heights[] = {8, 15, 20};
 /* Challenge markers: riding within MARKER_R (m, horizontally) of one
  * shows its card. */
 #define MARKER_R 1.6f
+/* Lifts: stopping (below LIFT_MAX_SPEED) on a lift's pad rides it up at
+ * LIFT_SPEED m/s to its spawn. */
+#define LIFT_MAX_SPEED 1.5f
+#define LIFT_SPEED 5.0f
 /* Fly-through benchmark: speed along the level's fly path (m/s). */
 #define FLY_SPEED 9.0f
 /* Title screen: the camera circles the first spawn. */
@@ -97,6 +101,8 @@ static struct {
   int card_ch;        /* the challenge a card is about */
   state_t card_back;  /* where BACK (cancel) goes from an intro card */
   int marker_block;   /* marker the skater is still standing in, -1 */
+  int lift;           /* lift being ridden, -1 */
+  float lift_y;       /* its car's height */
   float banner_t;     /* s left showing "challenge complete" */
   int banner_ch;
   uint32_t banner_result;
@@ -153,6 +159,7 @@ static void start_session(const level_t *lv, int spawn) {
   s.airs_seen = s.tricks.airs_landed;
   s.marker_block = -1;
   s.banner_t = 0.0f;
+  s.lift = -1;
   s.state = ST_PLAY;
 }
 
@@ -173,6 +180,7 @@ static void move_to_spawn(int spawn) {
   rig_reset(&s.rig);
   s.airs_seen = s.tricks.airs_landed;
   s.marker_block = -1;
+  s.lift = -1;
 }
 
 void game_init(uint32_t seed) {
@@ -208,7 +216,15 @@ bool game_start_level(const char *name) {
 /* --------------------------------------------------------------- menus */
 
 /* Pause menu actions. */
-enum { ACT_RESUME, ACT_RESTART, ACT_CHALLENGES, ACT_TRAVEL, ACT_END, ACT_QUIT };
+enum {
+  ACT_RESUME,
+  ACT_RESTART,
+  ACT_TOP,
+  ACT_CHALLENGES,
+  ACT_TRAVEL,
+  ACT_END,
+  ACT_QUIT
+};
 
 /* Items of the current menu (and, for the pause menu, their actions);
  * returns how many. */
@@ -225,6 +241,7 @@ static int menu_items(const char *items[], int acts[], int max) {
       acts[n] = ACT_RESUME, items[n++] = "RESUME";
       acts[n] = ACT_RESTART;
       items[n++] = s.chal.active >= 0 ? "RESTART CHALLENGE" : "RESTART";
+      if (s.lv->n_lifts) acts[n] = ACT_TOP, items[n++] = "TELEPORT TO TOP";
       acts[n] = ACT_CHALLENGES, items[n++] = "CHALLENGES";
       acts[n] = ACT_TRAVEL, items[n++] = "TRAVEL";
       if (s.chal.active >= 0) acts[n] = ACT_END, items[n++] = "END CHALLENGE";
@@ -328,6 +345,11 @@ static bool menu_select(void) {
             start_session(s.lv, s.spawn);
           }
           break;
+        case ACT_TOP:
+          chal_stop(&s.chal);
+          move_to_spawn(s.lv->lifts[0].spawn);
+          s.state = ST_PLAY;
+          break;
         case ACT_CHALLENGES:
           s.list_parent = MENU_PAUSE;
           open_menu(MENU_CHALLENGES);
@@ -365,12 +387,12 @@ static void menu_back(void) {
     case MENU_CHALLENGES: {
       menu_t p = s.list_parent;
       open_menu(p);
-      s.cursor = p == MENU_TITLE ? 1 : 2;
+      s.cursor = p == MENU_TITLE ? 1 : 2 + (s.lv->n_lifts ? 1 : 0);
       break;
     }
     case MENU_TRAVEL:
       open_menu(MENU_PAUSE);
-      s.cursor = 3;
+      s.cursor = 3 + (s.lv->n_lifts ? 1 : 0);
       break;
   }
 }
@@ -476,8 +498,64 @@ static void check_markers(void) {
   s.marker_block = inside;
 }
 
+/* Stopped on a lift's pad: start riding it. */
+static void check_lifts(void) {
+  const skater_t *sk = &s.sk;
+  if (!sk->grounded || skater_bailing(sk) || skater_speed(sk) > LIFT_MAX_SPEED)
+    return;
+  for (int i = 0; i < s.lv->n_lifts; i++) {
+    const lvl_lift_t *l = &s.lv->lifts[i];
+    if (sk->pos.x >= l->x0 && sk->pos.x <= l->x1 && sk->pos.z >= l->z0 &&
+        sk->pos.z <= l->z1) {
+      s.lift = i;
+      s.lift_y = sk->pos.y;
+      s.sk.vel = v3(0.0f, 0.0f, 0.0f);
+      s.sk.push_t = -1.0f;
+      return;
+    }
+  }
+}
+
+/* Riding a lift: up to its spawn's height, then off at the spawn. */
+static void update_lift(void) {
+  const lvl_spawn_t *sp = &s.lv->spawns[s.lv->lifts[s.lift].spawn];
+  s.lift_y += LIFT_SPEED * TICK_DT;
+  if (s.lift_y >= sp->y) {
+    int spawn = s.lv->lifts[s.lift].spawn;
+    uint32_t total = s.tricks.total;
+    int chal = s.chal.active;
+    chal_t keep = s.chal;
+    move_to_spawn(spawn);
+    s.tricks.total = total;
+    if (chal >= 0) { /* the clock keeps running */
+      s.chal = keep;
+      s.chal.landings_seen = s.sk.landings;
+      s.chal.bails_seen = s.sk.bails;
+      s.chal.airs_seen = s.tricks.airs_landed;
+      s.chal.in_air = false;
+    }
+    return;
+  }
+  s.sk.pos.y = s.lift_y;
+  s.sk.safe_pos[0] = s.sk.safe_pos[1] = s.sk.pos;
+  update_rig();
+  cam_update(&s.cam, &s.sk);
+  if (s.chal.active >= 0) {
+    s.chal.time_left -= TICK_DT;
+    if (s.chal.time_left <= 0.0f) {
+      s.chal.time_left = 0.0f;
+      s.lift = -1;
+      challenge_event(CHAL_FAILED);
+    }
+  }
+}
+
 static void update_play(buttons_t held, buttons_t pressed) {
   if (s.banner_t > 0.0f) s.banner_t -= TICK_DT;
+  if (s.lift >= 0) {
+    update_lift();
+    return;
+  }
   skater_input_t in = {0};
   in.push = (held & BTN_OK) != 0;
   in.left = (held & BTN_LEFT) != 0;
@@ -509,6 +587,7 @@ static void update_play(buttons_t held, buttons_t pressed) {
     return;
   }
   check_markers();
+  check_lifts();
 }
 
 /* The fly path at distance d along its eye polyline. */
@@ -599,9 +678,16 @@ const tricks_t *game_tricks(void) { return &s.tricks; }
 const rig_t *game_rig(void) { return &s.rig; }
 const chal_t *game_chal(void) { return &s.chal; }
 const save_t *game_save(void) { return &s.save; }
+bool game_on_lift(void) { return s.lift >= 0; }
 int game_state(void) { return (int)s.state; }
 void game_debug_fly(const char *level) { start_fly(level_by_name(level)); }
 bool game_debug_fly_done(void) { return s.fly_done; }
+void game_debug_place(float x, float y, float z, float yaw) {
+  skater_reset(&s.sk, x, z, yaw);
+  s.sk.pos.y = s.sk.safe_pos[0].y = s.sk.safe_pos[1].y = y;
+  s.respawns_seen = s.sk.respawns;
+  cam_reset(&s.cam, &s.sk);
+}
 void game_debug_challenge(int i) {
   start_session(&k_level_city, 0);
   start_challenge(i);
@@ -1290,6 +1376,7 @@ static void emit_band(const surface_t *band, void *ctx) {
       if (s.chal.active >= 0) draw_challenge_hud(band);
       draw_gap_popup(band);
       if (s.banner_t > 0.0f) draw_banner(band);
+      if (s.lift >= 0) centred_text(band, FB_H - 20, "GOING UP...", UI_HI);
       break;
   }
   if (s.debug) draw_debug(band);
