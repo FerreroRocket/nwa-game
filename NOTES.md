@@ -387,6 +387,42 @@
   THE CALCULATOR, and a completed challenge is still marked done after
   leaving the app and turning the calculator off and on.
 
+## Milestone 7 audit (2026-12-01) and to-dos
+
+Frame times are estimates (`tests/bench.c`, calibrated on one N0120
+measurement), along the city fly-through; RAM and flash are for the
+whole app (static RAM 45.8 KB of 100 KiB; binary ~257 KB = 4 flash
+sectors, ~4.5 KB from a 5th; triangle queue peak 690 of 768).
+
+| Area | Worst frame (est.) | Challenges |
+|------|-------------------|------------|
+| Plaza | 23.0 ms (overall worst) | 4: warm-up, stair kickflip, west rail, combo starter |
+| Skatepark | 22.2 ms | 4: park session, big jump, bowl grab, long rail |
+| Mega ramp area | 20.1 ms (21.2 at its entrance) | 3: mega gap, giant grab, big bowl session |
+| Full pipe (7d) | not built | - |
+
+Fixed since the audit: all three bowls sunk into the ground; bowl airs no
+longer bail on the deck; pumping (UP) and lip ollies; calculator saves
+via NumWorks Extapp Storage (confirmed on an N0120 across off/on).
+
+To do:
+- Run FLY-THROUGH TEST on the N0120 for real frame times (all M7 numbers
+  are estimates); then play-test M7 on the calculator (menus, lift,
+  bowls, pumping; UP + number keys for ghosting).
+- Challenges never completed by a test: COMBO STARTER. BIG BOWL SESSION
+  (4,000 in 90 s) beat a grab-only scripted rider (2,867): check it's
+  fair. PLAZA WARM-UP is too easy (27 s of 120). PARK SESSION is tight.
+- Mega ramp: rolling back from the giant quarter can fly off the landing
+  deck into the gap; the return lane to the lift needs steering.
+- Flash: ~4.5 KB left in the 4th sector; measure the real free flash.
+- Saves: unchecked after a reset or firmware update, and after adding
+  Python scripts once the save exists.
+- Smaller: 4 one-pixel cracks remain (city fly-through); blocking intro
+  card when riding into a marker; trees/lamps have no collision; the big
+  jump needs two pushes; `make test` reports frame time but not RAM
+  (`make bench` does); 7d full pipe needs wall/ceiling physics;
+  CI actions use deprecated Node 20.
+
 ## Known issues / open questions
 
 - Calculator saves rely on the community NumWorks Extapp Storage
