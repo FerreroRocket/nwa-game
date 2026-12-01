@@ -17,7 +17,8 @@ rendering at 30 fps.
   travel to an area, quit to the title.
 - **Challenges:** 11, in all three areas (score in time, a trick at a
   spot, grind a rail end to end, a minimum combo, clear a gap). Pick one
-  from the list or ride into a floating diamond; completed ones turn
+  from the list, or stop at a floating diamond (riding through one shows
+  its name; pausing there offers START CHALLENGE); completed ones turn
   green and are saved, along with your best scores. The title screen's
   bottom line says where.
 - **Saving on the calculator:** EADK has no storage API, so the game uses

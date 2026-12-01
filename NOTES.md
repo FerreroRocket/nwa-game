@@ -386,13 +386,32 @@
   **Checked on a real N0120 (by the user):** the title says SAVES ON
   THE CALCULATOR, and a completed challenge is still marked done after
   leaving the app and turning the calculator off and on.
+- 2026-12-01: **Audit fixes** (one commit each). Triangle queue 768 ->
+  1280 slots (static RAM 45.8 -> 64.3 KB); `make bench` fails above 75%
+  of it, and the challenge riders render every third frame and must stay
+  inside it too (play peak 529, fly-through 690). Lamp poles and tree
+  trunks are solid (head-on bails, glancing deflects). BIG JUMP: table
+  and landing 2.5 m closer, one push lands on the table, three on the
+  landing. Mega ramp: a slope rising flush onto a box no longer meets the
+  box's grown wall just below its top (gen-level.py opens that stretch;
+  rolling back up the landing used to crash there, and the big jump's
+  deck, tower and funbox had the same seam); a backstop quarter on the
+  landing deck's far edge sends rollbacks back down (airs pass 0.7 m+
+  above it); a yellow line runs from the run-out to the lift's yellow
+  pad. Markers: a banner (name, STOP HERE OR PAUSE TO START), no card
+  mid-ride; stopping in one or the pause menu's START CHALLENGE opens it.
+  Challenges: scripted riders complete all 11 in `make test` (fails if
+  one has none); PLAZA WARM-UP 2,500/120 s -> 5,000/90 s (single
+  kickflips reach 2,250). Estimated worst frame still 23.0 ms; binary
+  260.0 KB (4 sectors, ~2.1 KB left).
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
 Frame times are estimates (`tests/bench.c`, calibrated on one N0120
 measurement), along the city fly-through; RAM and flash are for the
-whole app (static RAM 45.8 KB of 100 KiB; binary ~257 KB = 4 flash
-sectors, ~4.5 KB from a 5th; triangle queue peak 690 of 768).
+whole app (at the audit: static RAM 45.8 KB of 100 KiB; binary ~257 KB =
+4 flash sectors; triangle queue peak 690 of 768. Now: 64.3 KB; 260.0 KB,
+~2.1 KB from a 5th sector; 690 of 1280).
 
 | Area | Worst frame (est.) | Challenges |
 |------|-------------------|------------|
@@ -403,25 +422,29 @@ sectors, ~4.5 KB from a 5th; triangle queue peak 690 of 768).
 
 Fixed since the audit: all three bowls sunk into the ground; bowl airs no
 longer bail on the deck; pumping (UP) and lip ollies; calculator saves
-via NumWorks Extapp Storage (confirmed on an N0120 across off/on).
+via NumWorks Extapp Storage (confirmed on an N0120 across off/on);
+marker banner instead of a blocking card; mega ramp backstop and yellow
+line to the lift; one-push big jump; every challenge completed by a test
+(PLAZA WARM-UP made harder); tree and lamp collision; triangle queue
+headroom.
 
 To do:
 - Run FLY-THROUGH TEST on the N0120 for real frame times (all M7 numbers
   are estimates); then play-test M7 on the calculator (menus, lift,
   bowls, pumping; UP + number keys for ghosting).
-- Challenges never completed by a test: COMBO STARTER. BIG BOWL SESSION
-  (4,000 in 90 s) beat a grab-only scripted rider (2,867): check it's
-  fair. PLAZA WARM-UP is too easy (27 s of 120). PARK SESSION is tight.
-- Mega ramp: rolling back from the giant quarter can fly off the landing
-  deck into the gap; the return lane to the lift needs steering.
-- Flash: ~4.5 KB left in the 4th sector; measure the real free flash.
+- Challenge balance by hand: the scripted riders balance perfectly, so
+  their times are a floor (WARM-UP 13 s of 90, COMBO STARTER 13 s, PARK
+  SESSION 34 s of 120, BIG BOWL SESSION 48 s of 90). Play them on the
+  calculator.
+- Flash: ~2.1 KB left in the 4th sector (the next change likely takes a
+  5th); measure the real free flash.
 - Saves: unchecked after a reset or firmware update, and after adding
   Python scripts once the save exists.
-- Smaller: 4 one-pixel cracks remain (city fly-through); blocking intro
-  card when riding into a marker; trees/lamps have no collision; the big
-  jump needs two pushes; `make test` reports frame time but not RAM
-  (`make bench` does); 7d full pipe needs wall/ceiling physics;
-  CI actions use deprecated Node 20.
+- Smaller: 3 one-pixel cracks remain (city fly-through); `make test`
+  reports frame time but not RAM (`make bench` does); 7d full pipe needs
+  wall/ceiling physics; CI actions use deprecated Node 20;
+  `tools/__pycache__/*.pyc` is tracked in git and changes on every build
+  (should be untracked and ignored).
 
 ## Known issues / open questions
 
@@ -443,15 +466,19 @@ To do:
 - The mega ramp's line is fixed by the run-up: no push lands near the
   knuckle, two pushes land on the slope, more lands further down. Far
   overshoots aren't possible from the tower (top speed ~18 m/s).
-- After the giant quarter the rider rolls back west toward the landing
-  and has to steer onto the return lane (south) to reach the lift.
-- Trees and lamps have no collision (the camera can pass through them).
-- About 4 one-pixel cracks remain over the city fly-through, where
+- After the giant quarter the rider rolls back up the landing, meets the
+  backstop and comes down again: landing + giant quarter ride like a big
+  half pipe. To get out, steer off on the run-out (the landing's sides
+  drop 6 m) and follow the yellow line to the lift.
+- Poles and trunks are square colliders (the board's radius makes them
+  ~0.8 m wide); a pole between the camera and the rider pulls the camera
+  in.
+- About 3 one-pixel cracks remain over the city fly-through, where
   neighbouring solids meet without shared vertices.
 - "End to end" grinds allow 1.5 m of slack at each end (the lock-on needs
   the board coming down, so a lock right at the end is hard).
-- The big jump needs a run-up of about two pushes on its deck; one push
-  falls short into the gap.
+- The big jump: one push lands 1.2 m onto the table, three (the most
+  the deck has room for) on the upper landing.
 
 - Milestone 6 untested on the calculator (balance feel, reset key).
 - The rail top (0.7 m) is above the highest pop (0.66 m): only the lock
@@ -532,7 +559,7 @@ To do:
   thing to try.
 - EADK's clock has 1 ms resolution, so each band's push time reads 0 or 1
   ms; the 32-frame average is right on average but noisy frame to frame.
-- The triangle queue drops triangles past `R_MAX_TRIS` (counted in
+- The triangle queue drops triangles past `R_MAX_TRIS` (1280; counted in
   `r_stats()->tris_dropped`); bigger scenes need it raised (34 B each).
 
 - Measured on a real N0120 (2026-11-30, before banding): park 5-7
