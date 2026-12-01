@@ -471,7 +471,7 @@
   (LEFT/RIGHT in the air, now 6 rad/s, was 5) score FS/BS 180/360/540
   (within 30 degrees of each 180; frontside = chest first). **Body
   flips:** grabbing, UP frontflip / DOWN backflip, rider and board turn
-  about the board's long axis at 9 rad/s (0.7 s) pivoting 0.8 m above
+  about the board's axle axis at 9 rad/s (0.7 s) pivoting 0.8 m above
   the board (drawn only: physics keeps the unflipped frame, so camera,
   flow and lip guide are untouched). **Landing:** CLEAN needs tilt and
   yaw within 30 degrees (was 20 tilt / any yaw up to 60), board caught,
@@ -495,6 +495,14 @@
   B (+68); binary 349.1 KB; worst estimated frame 26.1 ms (unchanged).
   `run_tests NAME` runs only matching tests; `run_tests --trace FILE`
   prints the skater per frame of a replay.
+- 2026-12-01: Body flips now turn about the board's axle axis (they
+  turned about its long axis; corrected by the user). A backflip brings
+  the nose up first (the tail when fakie). Goldens `backflip`,
+  `flip_bail` re-recorded and checked by eye. **Measured on the N0120
+  (by the user):** no key ghosting (multi-key reads right); FLY-THROUGH
+  TEST frame 15-21 ms, occasionally up to 25 (render 9-13 ms, push 6-7
+  ms), vs the estimate of 18.7 average / 26.1 worst: the cost model is
+  close, slightly pessimistic. RAM readout 63/149 KB.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -522,13 +530,12 @@ line to the lift; one-push big jump; every challenge completed by a test
 headroom.
 
 To do:
-- Run FLY-THROUGH TEST on the N0120 for real frame times (all M7 numbers
-  are estimates); then play-test M7 on the calculator (menus, lift,
-  bowls; UP + number keys for ghosting).
+- Play-test M7 on the calculator (menus, lift, bowls). FLY-THROUGH TEST
+  and key ghosting: done (see the 2026-12-01 flip-axis entry).
 - Play-test milestone 8 on the calculator: auto-pump feel (8 m/s top
   speed, +8% a trick), air out timing (0.3 s window), flips (UP/DOWN
   while holding 0 + a number key: a three-key chord, check ghosting),
-  spin rate 6 rad/s.
+  spin rate 6 rad/s. (Ghosting checked: none.)
 - Challenge balance by hand: the scripted riders balance perfectly, so
   their times are a floor (WARM-UP 13 s of 90, COMBO STARTER 13 s, PARK
   SESSION 34 s of 120, BIG BOWL SESSION 48 s of 90). Play them on the
@@ -560,9 +567,10 @@ To do:
   2.5 m of air on the park half pipe). Coasting without airs dies out
   as before: a half pipe needs ~8.5 m/s at its bottom to reach the lip,
   so get speed on the run-in (the park half pipe's open ends, a deck).
-- Body flips turn about the board's long axis (a backflip for the
-  rider, who stands sideways): from the chase camera behind it reads as
-  a roll. The lip-air auto-turn finishes an under-rotated spin, so spins
+- Body flips turn about the board's axle axis (nose over for a
+  frontflip, back over the tail for a backflip; mirrored fakie). From
+  the chase camera behind the rotation is end-on (foreshortened); a side
+  swing like the vert airs' would show it better. The lip-air auto-turn finishes an under-rotated spin, so spins
   off a vert wall are easy; on jumps it doesn't help.
 
 - Calculator saves rely on the community NumWorks Extapp Storage
@@ -573,8 +581,8 @@ To do:
   firmware update (unchecked). The library writes behind Epsilon's back:
   if scripts are added after our records, a save moves their bytes and
   Epsilon's record cache isn't told (no problem seen, untested).
-- The frame-time numbers are estimates (cost model, one calibration
-  point). Run FLY-THROUGH TEST on the calculator for real ones.
+- Frame time: FLY-THROUGH TEST on the N0120 gives 15-21 ms, peaks ~25
+  (limit 33); `make bench`'s estimate (18.7 avg, 26.1 worst) tracks it.
 - **No full pipe (7d skipped):** riding past vertical onto a ceiling
   needs the board held to the surface by its speed (centripetal), but
   the physics snaps to surfaces within 40 degrees of the board's up each
@@ -637,13 +645,7 @@ To do:
 - Frame time with the skeleton is estimated, not measured on the N0120.
 
 - Multi-key on the calculator: EADK's scan returns the whole 64-bit key
-  matrix, so software reads any combination. Whether the keyboard matrix
-  ghosts (no diodes) is unverified. Arrows are matrix row 0, 7-8-9 / 4-5-6 /
-  1-2-3 rows 5-7, columns 0-2; a ghost needs three keys at the corners of a
-  rectangle, e.g. LEFT + 7 + 8 would ghost UP (unused, harmless), and
-  DOWN + LEFT + 1 would ghost 3. **To check:** SHIFT readout, `KEYS` line,
-  while holding an arrow + number keys. Milestone 5 is untested on the
-  calculator.
+  matrix; checked on the N0120: no ghosting, combinations read right.
 - Flicks are sampled once per rendered frame (30 Hz), so flick time comes in
   steps of 2 ticks (1, 3, 5 ... 11 ticks): 6 pop heights.
 - Shove-its spin the board 180 degrees and then reset to 0: the board mesh

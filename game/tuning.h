@@ -132,8 +132,9 @@
 #define AIR_OUT_LAG 0.1f
 
 /* Body flips: grabbing in the air, UP starts a frontflip and DOWN a
- * backflip: rider and board turn together about the board's long axis (the
- * rider's left-right axis) at BODY_FLIP_RATE rad/s, pivoting
+ * backflip: rider and board turn together about the board's axle axis
+ * (head back over the tail for a backflip, over the nose for a
+ * frontflip; the leading end when fakie) at BODY_FLIP_RATE rad/s, pivoting
  * BODY_FLIP_PIVOT above the board, until one full turn is done. Another
  * can start once it is. Landing with the flip unfinished by more than
  * LAND_FLIP_SLACK is a bail; less is SKETCHY. */

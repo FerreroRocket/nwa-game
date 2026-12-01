@@ -8,7 +8,7 @@
 | Ground | UP | nothing (manual pumping is gone) |
 | Lip air, not grabbing | UP held at takeoff or in the first `AIR_OUT_WINDOW` s | re-entry off: a push toward the deck, board turns flat, lands on the deck / ground behind |
 | Air, not grabbing | LEFT/RIGHT | body spin (as before); counted as FS/BS 180/360/540 |
-| Air, grabbing | UP / DOWN (press) | frontflip / backflip, rotating at `BODY_FLIP_RATE` 9 rad/s (body + board, about the board's long axis = the rider's left-right axis); LEFT/RIGHT still spin |
+| Air, grabbing | UP / DOWN (press) | frontflip / backflip, rotating at `BODY_FLIP_RATE` 9 rad/s (body + board, about the board's axle axis; first built about the long axis, corrected after feedback); LEFT/RIGHT still spin |
 
 ## Physics (skater.c)
 

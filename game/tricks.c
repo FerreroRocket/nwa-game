@@ -246,7 +246,8 @@ void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
   if (air && tr->grabbing && sk->body_flip == sk->body_flip_to &&
       (pressed & (BTN_UP | BTN_DOWN))) {
     bool front = (pressed & BTN_UP) != 0;
-    in->flip = front ? -1 : 1;
+    /* backflip: the nose comes up first, or the tail if fakie */
+    in->flip = (front ? -1 : 1) * (fakie ? -1 : 1);
     combo_add(tr, front ? TRICK_FRONTFLIP : TRICK_BACKFLIP, fakie);
   }
   in->air_out = (held & BTN_UP) && !tr->grabbing;

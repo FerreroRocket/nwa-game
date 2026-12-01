@@ -831,10 +831,10 @@ static void draw_skater(const skater_t *sk, const tricks_t *tr,
   vec3_t right = v3_cross(up, back);
   mat4_t frame = m4_from_basis(right, up, back, sk->pos);
   if (sk->body_flip != 0.0f && !skater_bailing(sk)) {
-    /* A body flip: rider and board turn about the long axis, pivoting
-     * BODY_FLIP_PIVOT above the board. */
+    /* A body flip: rider and board turn about the axle axis (+ = nose
+     * up), pivoting BODY_FLIP_PIVOT above the board. */
     mat4_t m = m4_translate(v3(0.0f, BODY_FLIP_PIVOT, 0.0f));
-    mat4_t r = m4_rotate_z(sk->body_flip);
+    mat4_t r = m4_rotate_x(sk->body_flip);
     m = m4_mul(&m, &r);
     r = m4_translate(v3(0.0f, -BODY_FLIP_PIVOT, 0.0f));
     m = m4_mul(&m, &r);

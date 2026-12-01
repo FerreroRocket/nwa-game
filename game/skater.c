@@ -710,7 +710,7 @@ static void flow_step(skater_t *sk) {
   target = v3_scale(target, 1.0f / tl);
   vec3_t ahead = v3_add(sk->pos, v3(sk->vel.x * FLOW_PROBE_TIME, 0.0f,
                                     sk->vel.z * FLOW_PROBE_TIME));
-  park_hit_t h;
+  park_hit_t h = {0};
   if (surface_below(ahead, &h) && h.dist < FLOW_ALIGN_HEIGHT)
     target = h.normal;
   ease_up(sk, target, FLOW_LAG);
@@ -736,12 +736,13 @@ static void air_out(skater_t *sk) {
   sk->airs_out++;
 }
 
-/* Body flip: up turned about the board's long axis by the part of the
- * flip still to go (none when it's done). */
+/* Body flip: up turned about the board's axle axis (its right) by the
+ * flip so far, i.e. back by the part still to go (none when it's done). */
 static vec3_t flipped_up(const skater_t *sk) {
   float rem = sk->body_flip_to - sk->body_flip;
   if (rem == 0.0f) return sk->up;
-  return v3_rotate(sk->up, sk->fwd, rem);
+  vec3_t right = v3_cross(sk->up, v3_scale(sk->fwd, -1.0f));
+  return v3_rotate(sk->up, right, -rem);
 }
 
 static void air_step(skater_t *sk, skater_input_t in, float steer) {

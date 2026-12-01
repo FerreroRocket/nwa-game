@@ -594,7 +594,7 @@ static void sim_reset(sim_t *m, float x, float z, float yaw) {
 }
 
 static skater_input_t inp(bool push, bool left, bool right, bool brake) {
-  skater_input_t in = {push, left, right, brake, 0.0f, false, 0, false};
+  skater_input_t in = {push, left, right, brake, 0.0f, false, 0, false, 0, 0.0f};
   return in;
 }
 
