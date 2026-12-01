@@ -17,10 +17,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Named after the game's old working title (Proto); kept so saves made
- * before it was renamed Skate still load. */
-#define SAVE_STORE_A "proto.a.sav"
-#define SAVE_STORE_B "proto.b.sav"
+#define SAVE_STORE_A "skate.a.sav"
+#define SAVE_STORE_B "skate.b.sav"
 #define SAVE_STORE_MAX 512 /* largest game record */
 
 typedef struct {

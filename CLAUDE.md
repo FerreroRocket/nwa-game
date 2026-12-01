@@ -106,8 +106,8 @@ assets/          icon.png (55×56) and other original assets
 - Saves: EADK has no storage API. On the calculator the save goes into
   Epsilon's file storage through the vendored community library
   NumWorks Extapp Storage (`platform/eadk/extapp_storage/`, unmodified;
-  see its README) as two generation-numbered records, `proto.a.sav` and
-  `proto.b.sav` (`platform/eadk/save_store.c`: only the older one is ever
+  see its README) as two generation-numbered records, `skate.a.sav` and
+  `skate.b.sav` (`platform/eadk/save_store.c`: only the older one is ever
   replaced). Every address the library uses is sanity-checked first; if
   the storage can't be found safely, saving is session-only and the title
   says so. Desktop writes `save.dat` (`--save`); replays never touch a

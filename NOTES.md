@@ -581,8 +581,10 @@
   queue peak 972 of 1408.
 - 2026-12-01: The game is called **Skate** (was the placeholder Proto):
   `GAME_TITLE` (calculator home screen, desktop window) and the title
-  screen. The calculator save records keep their names
-  (`proto.a.sav`, `proto.b.sav`) so existing saves still load. Goldens
+  screen. The calculator save records are now `skate.a.sav` /
+  `skate.b.sav` (the user had no saves to keep): a calculator that ran
+  an older build still holds `proto.a.sav` / `proto.b.sav`, which the
+  game no longer reads (~0.5 KB each of Epsilon's storage). Goldens
   showing the title screen re-recorded.
 
 ## Milestone 7 audit (2026-12-01) and to-dos

@@ -82,8 +82,8 @@ void platform_ram_info(uint32_t *static_bytes, uint32_t *window_bytes);
  * the record itself (it carries a version and a checksum), so a short,
  * stale or corrupt one is harmless. write replaces the record; false if it
  * couldn't be stored.
- * Calculator: in Epsilon's file storage (records "proto.a.sav" and
- * "proto.b.sav") through the community NumWorks Extapp Storage library,
+ * Calculator: in Epsilon's file storage (records "skate.a.sav" and
+ * "skate.b.sav") through the community NumWorks Extapp Storage library,
  * since EADK has no storage API; if the storage can't be found safely,
  * only for this session. Desktop: a file (--save), none in replays. */
 #define PLATFORM_SAVE_MAX 512
