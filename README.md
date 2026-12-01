@@ -1,4 +1,4 @@
-# Proto (working title)
+# Skate
 
 A game for the NumWorks N0120 calculator, built as an external app (`.nwa`)
 in C with EADK, with an SDL2 desktop build of the same code.
