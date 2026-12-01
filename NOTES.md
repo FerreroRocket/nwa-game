@@ -439,6 +439,22 @@
   64,284 -> 64,368 B; binary 260.0 -> 343.1 KB (4 -> 6 sectors, budget
   1 MiB). All 11 challenges still completed by tests; goldens re-recorded
   for the three city replays (same runs, more scenery in the distance).
+- 2026-12-01: **Speed on big ramps.** Pumping (UP) on a big transition
+  (radius 3 m, fully from 4 m) now also adds 0.6 of gravity's pull down
+  the wall, so each pump is worth a share of the height dropped; the pump
+  cap is 15 m/s (was 12). Small ramps are as before (the park half pipe
+  test gives the same heights). A rider holding UP after two pushes in
+  the big bowl now gets 1.2 m above the coping within 30 s (before: never
+  above 1 m up the 4.5 m wall). The arch pipe is on a slope: 4 m down
+  over its 60 m (new `rise=` on `qp`: the collider's base tilts along it,
+  normals tilt with it), rolled into from a deck at its top end, with a
+  third lift pad past its bottom end; a scripted rider carving wall to
+  wall gets 6 walls in 26 s, best air 2.4 m above the coping, out at
+  13.6 m/s. Arches raised to clear the bigger airs. Mega area LOD from
+  35 m (was 50; draw distance still 150 m) to keep the triangle queue in
+  budget. BIG BOWL SESSION's scripted rider now finishes in 28 s of 90
+  (was 48): easier. Worst estimated frame 26.1 ms (mega area), queue
+  peak 933 of 1280 (73%), binary 346.1 KB.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -446,15 +462,15 @@ Frame times are estimates (`tests/bench.c`, calibrated on one N0120
 measurement), along the city fly-through; RAM and flash are for the
 whole app (at the audit: static RAM 45.8 KB of 100 KiB; binary ~257 KB =
 4 flash sectors; triangle queue peak 690 of 768. Now, after the roads:
-64.4 KB; 343.1 KB, 6 sectors; 951 of 1280).
+64.4 KB; 346.1 KB, 6 sectors; 933 of 1280).
 
 | Area | Worst frame (est.) | Challenges |
 |------|-------------------|------------|
 | Plaza | 24.1 ms (23.0 at the audit) | 4: warm-up, stair kickflip, west rail, combo starter |
-| East road | 25.4 ms (overall worst) | - (HILL GAP is on the west road) |
+| East road | 25.4 ms | - (HILL GAP is on the west road) |
 | Skatepark | 24.8 ms | 4: park session, big jump, bowl grab, long rail |
 | West road | 24.5 ms | - |
-| Mega ramp area | 25.0 ms (queue peak 951) | 3: mega gap, giant grab, big bowl session |
+| Mega ramp area | 26.1 ms (overall worst; queue peak 933) | 3: mega gap, giant grab, big bowl session |
 | Full pipe (7d) | not built | - |
 
 Fixed since the audit: all three bowls sunk into the ground; bowl airs no
@@ -477,8 +493,10 @@ To do:
   flash.
 - Play-test the roads on the calculator: climb and descent feel, HILL
   GAP, LAUNCH, RAIL GAP (only tested by straight scripted rides), sign
-  labels. The mega area's queue peak (951, 74%) is the closest to the
-  75% gate: add little more there without trimming something.
+  labels; pumping feel in the big bowl and the sloped arch pipe. The
+  mega area's queue peak (933, 73%) is the closest to the 75% gate: add
+  little more there without trimming something. BIG BOWL SESSION may
+  now be too easy (raise its 4,000 target after a play-test?).
 - Saves: unchecked after a reset or firmware update, and after adding
   Python scripts once the save exists.
 - Smaller: up to 20 isolated sky pixels over the (longer) city

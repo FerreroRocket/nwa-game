@@ -88,7 +88,11 @@
 
 /* Pumping (UP held) on a transition or bank, while going down it, adds
  * PUMP_ACCEL m/s^2 along the motion, up to PUMP_MAX_SPEED: pump each
- * wall of a bowl or half pipe on the way down to go higher each time.
+ * wall of a bowl or half pipe on the way down to go higher each time. On
+ * big transitions (radius PUMP_BIG_R0, fully from PUMP_BIG_R1) it also
+ * adds PUMP_DROP_GAIN of gravity's pull down the wall: each pump is worth
+ * a share of the height dropped, so big bowls and pipes carry the speed
+ * for big airs (their wide flats would otherwise eat it).
  * Popping near the top of a vertical wall (board up within
  * LIP_POP_MAX_UP of horizontal), moving up, adds LIP_POP_SCALE of the pop
  * along the motion instead of off the wall: an ollie at the lip for a
@@ -100,7 +104,10 @@
 #define LIP_AIR_TURN_LAG 0.15f
 #define LIP_AIR_TURN_MIN DEG2RAD(2.0f)
 #define PUMP_ACCEL 3.0f
-#define PUMP_MAX_SPEED 12.0f
+#define PUMP_DROP_GAIN 0.6f
+#define PUMP_BIG_R0 3.0f
+#define PUMP_BIG_R1 4.0f
+#define PUMP_MAX_SPEED 15.0f
 #define LIP_POP_MAX_UP 0.4f
 #define LIP_POP_SCALE 0.4f
 

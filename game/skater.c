@@ -577,7 +577,13 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   if (in.pump && n.y < 0.98f && v.y < -0.1f) {
     float sp = v3_length(v);
     if (sp < PUMP_MAX_SPEED) {
-      v = v3_add(v, v3_scale(v, PUMP_ACCEL * dt / sp));
+      /* a steady push along the motion; on big transitions also a
+       * share of the drop, so a pump down a big wall is worth more */
+      float big = (park_surface_radius(sk->surface) - PUMP_BIG_R0) /
+                  (PUMP_BIG_R1 - PUMP_BIG_R0);
+      big = big < 0.0f ? 0.0f : big > 1.0f ? 1.0f : big;
+      float a = PUMP_ACCEL + big * PUMP_DROP_GAIN * GRAVITY * (-v.y / sp);
+      v = v3_add(v, v3_scale(v, a * dt / sp));
       sk->pumping = true;
     }
   }

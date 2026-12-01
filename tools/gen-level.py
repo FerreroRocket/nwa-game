@@ -320,7 +320,7 @@ class Level:
     # -- helpers
     def add_col(self, **c):
         c.setdefault('flags', 0)
-        for k in ('x0', 'z0', 'x1', 'z1', 'y0', 'y1', 'r', 'h', 'a', 'b', 'c'):
+        for k in ('x0', 'z0', 'x1', 'z1', 'y0', 'y1', 'r', 'h', 'a', 'b', 'c', 'k'):
             c[k] = f32(c.get(k, 0.0))
         self.cols.append(c)
         return len(self.cols) - 1
@@ -615,24 +615,33 @@ class Level:
         walls = self.walls_mask(it, 15 & ~SIDE_BIT[face])
         if self.drawn(it):
             self.solid_floor.append((x0, z0, x1, z1))
+        # rise=: on a slope, its base rising by `rise` from the x0/z0 end
+        # to the other (along the ramp)
+        rise = it.num('rise', 0.0)
+        u0, u1 = (x0, x1) if face in 'ns' else (z0, z1)
+        k = f32(rise / (u1 - u0))
+        if rise and base + min(0.0, rise) < 0:
+            raise LevelError(f"line {it.line}: a qp on a slope must stay above the ground")
         self.add_col(kind=COL_QP, dir=d, walls=walls, x0=x0, z0=z0, x1=x1,
                      z1=z1, y0=base, y1=fadd(base, h), r=r, h=h, a=foot,
-                     b=coping, c=back)
+                     b=coping, c=back, k=k)
         # coping segment
         top = base + h
         if face in 'ns':
-            self.add_seg((x0, top, coping), (x1, top, coping), 1, 2)
+            self.add_seg((x0, top, coping), (x1, top + rise, coping), 1, 2)
         else:
-            self.add_seg((coping, top, z0), (coping, top, z1), 1, 2)
+            self.add_seg((coping, top, z0), (coping, top + rise, z1), 1, 2)
         if self.drawn(it):
             t, s = it.mat('ramp')
             dt = MATS[it.get('deckmat', 'concrete')][0]
             sides = it.get('sides', '1') != '0'
-            self.add_mesh(qp_mesh(face, x0, z0, x1, z1, r, h, base, foot,
-                                  back, t, dt, s, sides=sides), lod=True,
-                          coarse=qp_mesh(face, x0, z0, x1, z1, r, h, base,
-                                         foot, back, t, dt, s, sides=sides,
-                                         coarse=True))
+            meshes = [qp_mesh(face, x0, z0, x1, z1, r, h, base, foot, back,
+                              t, dt, s, sides=sides, coarse=c)
+                      for c in (False, True)]
+            if rise:
+                meshes = [tilt_qp_mesh(m, face, u0, k, base, foot, back,
+                                       (u0, u1), sides, s) for m in meshes]
+            self.add_mesh(meshes[0], lod=True, coarse=meshes[1])
 
     def build_corner(self, it):
         cx, cz = (f32(v) for v in it.nums('at', 2, required=True))
@@ -1090,6 +1099,35 @@ def qp_mesh(face, x0, z0, x1, z1, r, h, base, foot, back, top, deck, side,
     return m
 
 
+def tilt_qp_mesh(m, face, u0, k, base, foot, back, span, sides, side):
+    """A quarter pipe mesh on a slope: every vertex raised by k per metre
+    along the ramp from u0, then skirts from its raised bottom down to the
+    ground (the back, and the ends if drawn), so nothing shows under it."""
+    along_x = face in 'ns'
+    out = Mesh()
+    for (a, b, c), col in m.tris:
+        pts = []
+        for x, y, z in (a, b, c):
+            u = x if along_x else z
+            pts.append((x, y + k * (u - u0), z))
+        out.tris.append((tuple(pts), col))
+
+    def P(u, w, y):
+        return (u, y, w) if along_x else (w, y, u)
+    ua, ub = span
+    ya, yb = base + k * (ua - u0), base + k * (ub - u0)
+    out_n = {'s': (0, 0, -1), 'n': (0, 0, 1), 'e': (-1, 0, 0), 'w': (1, 0, 0)}[face]
+    if max(ya, yb) > 1e-6:
+        # the back: under the deck's back edge
+        out.quad(P(ua, back, 0.0), P(ub, back, 0.0), P(ub, back, yb), P(ua, back, ya), out_n, side)
+        if sides:
+            for u, y, sgn in ((ua, ya, -1), (ub, yb, 1)):
+                if y > 1e-6:
+                    n = (sgn, 0, 0) if along_x else (0, 0, sgn)
+                    out.quad(P(u, foot, 0.0), P(u, back, 0.0), P(u, back, y), P(u, foot, y), n, side)
+    return out
+
+
 def corner_mesh(cx, cz, r0, r, h, base, R, mask, top, deck, side,
                 coarse=False):
     m = Mesh()
@@ -1332,11 +1370,11 @@ def emit_level(lv, out, mesh_names):
     # colliders
     out.append(f"static const lvl_col_t {p}_cols[] = {{")
     for c in lv.cols:
-        out.append("    {%d, %d, %d, %d, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s}," % (
+        out.append("    {%d, %d, %d, %d, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s}," % (
             c['kind'], c['dir'], c['walls'], c['flags'], cfloat(c['x0']),
             cfloat(c['z0']), cfloat(c['x1']), cfloat(c['z1']), cfloat(c['y0']),
             cfloat(c['y1']), cfloat(c['r']), cfloat(c['h']), cfloat(c['a']),
-            cfloat(c['b']), cfloat(c['c'])))
+            cfloat(c['b']), cfloat(c['c']), cfloat(c['k'])))
     out.append("};")
     out.append(f"static const lvl_seg_t {p}_segs[] = {{")
     for a, b, flags, _, _ in lv.segs:

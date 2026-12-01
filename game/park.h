@@ -60,6 +60,9 @@ typedef enum {
   SURFK_VERT,
 } surf_kind_t;
 surf_kind_t park_surface_kind(int id);
+/* Transition radius of a quarter pipe or bowl surface (its transition or
+ * vert), 0 for anything else. */
+float park_surface_radius(int id);
 
 typedef struct {
   int id;

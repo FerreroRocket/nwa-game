@@ -2667,6 +2667,110 @@ static void test_city_roads(void) {
   park_set_level(&k_level_lab);
 }
 
+/* Pumping across a big bowl or half pipe for `seconds`: a push or two on
+ * the flat to start, then UP held throughout, no steering. The highest
+ * the rider gets above `coping` (m) in each 10 s, the top speed, bails. */
+static void big_ramp_pump(float x, float y, float z, float yaw, float coping,
+                          float seconds, float peak[3], float *top_speed,
+                          int *bails) {
+  s_save_len = 0;
+  (game_init)(0);
+  game_start_level("city");
+  game_debug_place(x, y, z, yaw);
+  int pushes = 0;
+  bool was_pushing = false;
+  peak[0] = peak[1] = peak[2] = -99.0f;
+  *top_speed = 0.0f;
+  for (int f = 0; f < (int)(seconds * 30.0f); f++) {
+    const skater_t *sk = game_skater();
+    bool pushing = sk->push_t >= 0.0f;
+    if (pushing && !was_pushing) pushes++;
+    was_pushing = pushing;
+    buttons_t held = BTN_UP;
+    if (pushes < 2 && !pushing && sk->grounded && sk->up.y > 0.99f)
+      held |= BTN_OK;
+    game_frame(held);
+    int k = f / 300 < 3 ? f / 300 : 2;
+    if (sk->pos.y - coping > peak[k]) peak[k] = sk->pos.y - coping;
+    if (skater_speed(sk) > *top_speed) *top_speed = skater_speed(sk);
+    if (getenv("PUMP_TRACE") && f % 15 == 0)
+      printf("  %d: %.1f %.1f %.1f v %.1f g%d up %.2f\n", f, sk->pos.x,
+             sk->pos.y, sk->pos.z, skater_speed(sk), sk->grounded, sk->up.y);
+  }
+  *bails = (int)game_skater()->bails;
+}
+
+/* Big transitions carry speed: pumping (UP) on the way down each wall
+ * builds up to big airs within half a minute, in the big bowl (4.5 m)
+ * and the arch pipe (5 m). */
+static void test_big_ramps_pump(void) {
+  float pk[3], top;
+  int bails;
+  big_ramp_pump(-215.0f, -4.5f, 30.0f, 0.0f, 0.0f, 30.0f, pk, &top, &bails);
+  printf("big bowl pumping: above the coping by %.1f / %.1f / %.1f m (each "
+         "10 s), top %.1f m/s, %d bails", pk[0], pk[1], pk[2], top, bails);
+  printf("\n");
+  CHECK(bails == 0 && pk[2] > 0.5f);
+
+  /* The arch pipe, on its slope: roll in from the top deck, carve from
+   * wall to wall down it, pumping (UP) all the way. */
+  const lvl_spawn_t *top_sp = NULL;
+  for (int i = 0; i < k_level_city.n_spawns; i++)
+    if (!strcmp(k_level_city.spawns[i].name, "pipetop"))
+      top_sp = &k_level_city.spawns[i];
+  CHECK(top_sp != NULL);
+  if (!top_sp) return;
+  s_save_len = 0;
+  (game_init)(0);
+  game_start_level("city");
+  game_debug_place(top_sp->x, top_sp->y, top_sp->z, -0.5f * M_PI_F);
+  int pushes = 0, walls = 0, f;
+  bool was_pushing = false;
+  float tz = 50.0f, best = -99.0f, exit_speed = 0.0f;
+  for (f = 0; f < 60 * 30; f++) {
+    const skater_t *sk = game_skater();
+    if (sk->pos.x > -129.0f) {
+      exit_speed = skater_speed(sk);
+      break;
+    }
+    bool pushing = sk->push_t >= 0.0f;
+    if (pushing && !was_pushing) pushes++;
+    was_pushing = pushing;
+    buttons_t held = BTN_UP;
+    if (pushes < 2 && !pushing && sk->pos.x < -190.0f) held |= BTN_OK;
+    /* the far wall reached and coming back: aim at the other one */
+    if ((tz > 40.0f && sk->pos.z > 44.0f && sk->vel.z < 0.0f) ||
+        (tz < 40.0f && sk->pos.z < 34.0f && sk->vel.z > 0.0f)) {
+      tz = tz > 40.0f ? 28.0f : 50.0f;
+      walls++;
+    }
+    if (sk->grounded && sk->up.y > 0.99f && sk->pos.x > -190.0f &&
+        skater_speed(sk) > 1.0f) {
+      /* by the direction of travel (rolling fakie turns the same way) */
+      float want = m_atan2f(-5.0f, -(tz - sk->pos.z));
+      float err = want - m_atan2f(-sk->vel.x, -sk->vel.z);
+      while (err > M_PI_F) err -= 2.0f * M_PI_F;
+      while (err < -M_PI_F) err += 2.0f * M_PI_F;
+      if (err > 0.08f) held |= BTN_LEFT;
+      if (err < -0.08f) held |= BTN_RIGHT;
+    }
+    game_frame(held);
+    if (sk->pos.x > -190.0f && sk->pos.x < -130.0f) {
+      float coping = 4.0f * (-130.0f - sk->pos.x) / 60.0f + 5.0f;
+      if (sk->pos.y - coping > best) best = sk->pos.y - coping;
+    }
+    if (getenv("PUMP_TRACE") && f % 15 == 0)
+      printf("  %d: %.1f %.1f %.1f v %.1f g%d tz %.0f\n", f, sk->pos.x,
+             sk->pos.y, sk->pos.z, skater_speed(sk), sk->grounded, tz);
+  }
+  bails = (int)game_skater()->bails;
+  printf("arch pipe (sloped): %d walls in %.1f s, best air %.1f m above the "
+         "coping, out at %.1f m/s, %d bails\n", walls, f / 30.0f, best,
+         exit_speed, bails);
+  CHECK(bails == 0 && best > 1.0f);
+  park_set_level(&k_level_lab);
+}
+
 /* The mega ramp: MEGA GAP straight down the run; GIANT GRAB with an indy
  * held over the giant quarter pipe's coping. */
 static void test_mega_challenges(void) {
@@ -2829,7 +2933,7 @@ static void test_play_queue_headroom(void) {
  * pause menu's TELEPORT TO TOP goes to the first one's at once. */
 static void test_lift_and_teleport(void) {
   const level_t *lv = &k_level_city;
-  CHECK(lv->n_lifts == 2); /* the mega ramp's tower, the launch's deck */
+  CHECK(lv->n_lifts == 3); /* the mega ramp, the launch, the arch pipe */
   for (int li = 0; li < lv->n_lifts; li++) {
     const lvl_lift_t *l = &lv->lifts[li];
     const lvl_spawn_t *top = &lv->spawns[l->spawn];
@@ -3291,6 +3395,7 @@ int main(void) {
   test_park_challenges();
   test_mega_challenges();
   test_city_roads();
+  test_big_ramps_pump();
   test_plaza_challenges();
   test_play_queue_headroom();
   test_all_challenges_proved();

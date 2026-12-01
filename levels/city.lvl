@@ -225,7 +225,7 @@ tree at=-299,30 base=3
 # ------------------------------------------------------ mega ramp area
 # Seen from far away: the draw distance opens out here, and distant
 # chunks are drawn simplified (LOD), so the landing shows from the top.
-zone rect=-300,-60,-112,60 fog=40,150 lod=50 blend=25
+zone rect=-300,-60,-112,60 fog=40,150 lod=35 blend=25
 floor rect=-292,-50,-112,58 mat=parkconcrete
 # The way back to the lift: a yellow line from the run-out (south off
 # the ramp, then west) to the lift's yellow pad.
@@ -296,18 +296,25 @@ floor rect=-193,21,-188,25 mat=yellow
 lift rect=-193,21,-188,25 spawn=launchtop
 
 # The arch pipe: a 60 m half pipe (5 m walls, 1 m of vert, 10 m of
-# flat), open at both ends, under three arches. Pump to get out.
-qp rect=-190,28,-130,34 face=s r=4 h=5 mat=ramp
-qp rect=-190,44,-130,50 face=n r=4 h=5 mat=ramp
-box rect=-181,26,-179,27.5 top=12 mat=brick
-box rect=-181,50.5,-179,52 top=12 mat=brick
-box rect=-181,26,-179,52 base=12 top=13 mat=brick
-box rect=-161,26,-159,27.5 top=12 mat=brick
-box rect=-161,50.5,-159,52 top=12 mat=brick
-box rect=-161,26,-159,52 base=12 top=13 mat=brick
-box rect=-141,26,-139,27.5 top=12 mat=brick
-box rect=-141,50.5,-139,52 top=12 mat=brick
-box rect=-141,26,-139,52 base=12 top=13 mat=brick
+# flat) on a slope, 4 m down from west to east (3.8 deg), under three
+# arches. Roll in from the deck at its top end (its lift pad is past the
+# bottom end) and carve wall to wall down it: the slope and pumping (UP)
+# build the speed.
+box rect=-197,28,-190,50 top=4 mat=scaffold
+slope rect=-190,34,-130,44 y=0,4 up=w walls=none mat=parkconcrete
+qp rect=-190,28,-130,34 face=s r=4 h=5 base=4 rise=-4 mat=ramp
+qp rect=-190,44,-130,50 face=n r=4 h=5 base=4 rise=-4 mat=ramp
+floor rect=-128,37,-124,41 mat=yellow
+lift rect=-128,37,-124,41 spawn=pipetop
+box rect=-181,26,-179,27.5 top=15.5 mat=brick
+box rect=-181,50.5,-179,52 top=15.5 mat=brick
+box rect=-181,26,-179,52 base=15.5 top=16.5 mat=brick
+box rect=-161,26,-159,27.5 top=14 mat=brick
+box rect=-161,50.5,-159,52 top=14 mat=brick
+box rect=-161,26,-159,52 base=14 top=15 mat=brick
+box rect=-141,26,-139,27.5 top=13 mat=brick
+box rect=-141,50.5,-139,52 top=13 mat=brick
+box rect=-141,26,-139,52 base=13 top=14 mat=brick
 
 # Stands along the mega ramp, trees round the open floor.
 stairs rect=-262,-48,-222,-42 top=2.4 steps=4 down=s mat=slate
@@ -431,6 +438,7 @@ area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
 spawn name=megatop at=-276,20,-30 yaw=-90
 spawn name=launchtop at=-193,5,15 yaw=-90
+spawn name=pipetop at=-194,4,39 yaw=-90
 spawn name=bigbowl at=-215,0,16.8 yaw=180
 area id=mega name="MEGA RAMP TOP" spawn=megatop
 area id=bigbowl name="BIG BOWL" spawn=bigbowl
@@ -513,9 +521,9 @@ fly eye=-232,6,-30 look=-180,2,-30
 fly eye=-250,4,-14 look=-200,-1,-4
 fly eye=-190,10,-10 look=-215,0,30
 fly eye=-215,6,8 look=-215,-3,30
-fly eye=-190,8,40 look=-225,0,25
-fly eye=-192,7,15 look=-150,2,15
-fly eye=-150,6,40 look=-185,1,39
+fly eye=-190,11,40 look=-225,0,25
+fly eye=-192,11,15 look=-150,2,15
+fly eye=-150,10,39 look=-185,3,39
 fly eye=-140,4,10 look=-112,1,1
 fly eye=-112,3,1 look=-104,1,30
 fly eye=-104,6,30 look=-104,5,46

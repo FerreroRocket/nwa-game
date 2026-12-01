@@ -76,6 +76,26 @@ static bool qp_along_in(const lvl_col_t *c, vec3_t p, float m) {
   return p.z >= c->z0 - m && p.z <= c->z1 + m;
 }
 
+/* A quarter pipe on a slope (k != 0) as the level one it is at p: its
+ * base and top raised for p's place along it. Anything else as is. */
+static const lvl_col_t *qp_at(const lvl_col_t *c, vec3_t p, lvl_col_t *tmp) {
+  if (c->kind != COL_QP || c->k == 0.0f) return c;
+  *tmp = *c;
+  float u = c->dir == DIR_S || c->dir == DIR_N ? p.x - c->x0 : p.z - c->z0;
+  tmp->y0 += c->k * u;
+  tmp->y1 += c->k * u;
+  return tmp;
+}
+
+/* A sloped quarter pipe's surface normal from the level one's: tilted
+ * back along the slope (rise k per metre along the ramp). */
+static vec3_t qp_tilt_normal(const lvl_col_t *c, vec3_t n) {
+  if (c->kind != COL_QP || c->k == 0.0f) return n;
+  vec3_t along = c->dir == DIR_S || c->dir == DIR_N ? v3(1.0f, 0.0f, 0.0f)
+                                                    : v3(0.0f, 0.0f, 1.0f);
+  return v3_normalize(v3_sub(n, v3_scale(along, c->k * n.y)));
+}
+
 static qp_local_t qp_local(const lvl_col_t *c, vec3_t p) {
   qp_local_t q;
   float sign, w = qp_axis(c, p, &sign);
@@ -201,7 +221,8 @@ static bool trans_hit(const lvl_col_t *c, qp_local_t q, int part,
 }
 
 static bool col_surface(int ci, int part, vec3_t p, park_hit_t *hit) {
-  const lvl_col_t *c = &s_lv->cols[ci];
+  lvl_col_t tmp;
+  const lvl_col_t *c = qp_at(&s_lv->cols[ci], p, &tmp);
   int id = park_surface_id(ci, part);
   park_stat_tests++;
   switch (c->kind) {
@@ -217,7 +238,7 @@ static bool col_surface(int ci, int part, vec3_t p, park_hit_t *hit) {
         if (w > hi || w < lo) return false;
         hit->id = id;
         hit->point = v3(p.x, c->y0 + c->h, p.z);
-        hit->normal = v3(0.0f, 1.0f, 0.0f);
+        hit->normal = qp_tilt_normal(c, v3(0.0f, 1.0f, 0.0f));
         hit->dist = p.y - (c->y0 + c->h);
         return true;
       }
@@ -225,7 +246,7 @@ static bool col_surface(int ci, int part, vec3_t p, park_hit_t *hit) {
       float nf, nu, lz, y;
       if (!trans_hit(c, q, part, hit, &nf, &nu, &lz, &y)) return false;
       hit->id = id;
-      hit->normal = qp_world_dir(c, nf, nu);
+      hit->normal = qp_tilt_normal(c, qp_world_dir(c, nf, nu));
       hit->point = qp_world_point(c, p, lz, c->y0 + y);
       return true;
     }
@@ -344,6 +365,8 @@ static bool in_rect(vec3_t p, float x0, float x1, float z0, float z1) {
 static bool col_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float r,
                      float bounce) {
   if (!c->walls) return false;
+  lvl_col_t tmp;
+  c = qp_at(c, *p, &tmp);
   park_stat_tests++;
   /* The footprint grown by r, but only on the sides that are walls: a
    * point beyond an open side (a slope's low end) is never pushed. */
@@ -443,11 +466,20 @@ bool park_walls(vec3_t *p, vec3_t *v, float r, float bounce) {
   return hit;
 }
 
+float park_surface_radius(int id) {
+  if (id < 1) return 0.0f;
+  int ci = (id - 1) / PARTS, part = (id - 1) % PARTS;
+  if (ci >= s_lv->n_cols || part == PART_DECK) return 0.0f;
+  const lvl_col_t *c = &s_lv->cols[ci];
+  return c->kind == COL_QP || c->kind == COL_CORNER ? c->r : 0.0f;
+}
+
 bool park_lip_assist(int id, vec3_t *p, vec3_t *v) {
   if (id < 1) return false;
   int ci = (id - 1) / PARTS, part = (id - 1) % PARTS;
   if (ci >= s_lv->n_cols || part == PART_DECK) return false;
-  const lvl_col_t *c = &s_lv->cols[ci];
+  lvl_col_t tmp;
+  const lvl_col_t *c = qp_at(&s_lv->cols[ci], *p, &tmp);
   if (c->h < c->r || p->y < c->y0 + c->h - 0.05f) return false;
   if (c->kind == COL_QP) {
     switch (c->dir) {
@@ -494,13 +526,14 @@ void park_lip_guide(int lip_id, vec3_t *p, vec3_t *v, vec3_t prev,
   if (lip_id < 1) return;
   int li = (lip_id - 1) / PARTS;
   if (li >= s_lv->n_cols) return;
-  const lvl_col_t *lip = &s_lv->cols[li];
+  lvl_col_t ltmp, tmp;
+  const lvl_col_t *lip = qp_at(&s_lv->cols[li], *p, &ltmp);
   const float top = lip->y0 + lip->h;
   if (p->y < top - 0.05f) return;
   const uint16_t *idx;
   int k = cols_near(*p, &idx);
   for (int i = 0; i < k; i++) {
-    const lvl_col_t *c = &s_lv->cols[idx[i]];
+    const lvl_col_t *c = qp_at(&s_lv->cols[idx[i]], *p, &tmp);
     if (c->h < c->r) continue;
     float d = c->y0 + c->h - top;
     if (d > 0.05f || d < -0.05f) continue;
@@ -571,7 +604,8 @@ bool park_drop_in(int from_id, vec3_t p, park_hit_t *hit) {
   if (from_id < 1) return false;
   int ci = (from_id - 1) / PARTS, part = (from_id - 1) % PARTS;
   if (ci >= s_lv->n_cols || part != PART_DECK) return false;
-  const lvl_col_t *c = &s_lv->cols[ci];
+  lvl_col_t tmp;
+  const lvl_col_t *c = qp_at(&s_lv->cols[ci], p, &tmp);
   if (c->h < c->r) return false;
   vec3_t q = v3(p.x, c->y0 + c->h - 0.05f, p.z);
   if (c->kind == COL_QP) {
@@ -592,6 +626,8 @@ bool park_drop_in(int from_id, vec3_t p, park_hit_t *hit) {
 
 static bool col_solid(const lvl_col_t *c, vec3_t p, float m) {
   park_stat_tests++;
+  lvl_col_t tmp;
+  c = qp_at(c, p, &tmp);
   switch (c->kind) {
     case COL_BOX:
       return p.x > c->x0 - m && p.x < c->x1 + m && p.z > c->z0 - m &&

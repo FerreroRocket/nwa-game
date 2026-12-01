@@ -51,6 +51,8 @@ typedef struct {
   float r, h;           /* qp/corner: transition radius, height */
   float a, b, c;        /* qp: foot, coping, back; corner: axis x, z, foot
                            radius */
+  float k;              /* qp: rise per metre along it (from its x0 or z0
+                           end): a quarter pipe on a slope; else 0 */
 } lvl_col_t;
 
 /* Grind segment from a to b. */
