@@ -585,8 +585,10 @@
 Frame times are estimates (`tests/bench.c`, calibrated on one N0120
 measurement), along the city fly-through; RAM and flash are for the
 whole app (at the audit: static RAM 45.8 KB of 100 KiB; binary ~257 KB =
-4 flash sectors; triangle queue peak 690 of 768. Now, after the roads:
-64.4 KB; 346.1 KB, 6 sectors; 933 of 1280).
+4 flash sectors; triangle queue peak 690 of 768. Now, after milestone 8
+and the road drops: 69.1 KB; 357.9 KB, 6 sectors; 972 of 1408).
+Measured on the N0120 since: FLY-THROUGH TEST 15-21 ms, peaks ~25
+(render 9-13, push 6-7); RAM readout 63/149 KB (before the queue grew).
 
 | Area | Worst frame (est.) | Challenges |
 |------|-------------------|------------|
@@ -594,7 +596,7 @@ whole app (at the audit: static RAM 45.8 KB of 100 KiB; binary ~257 KB =
 | East road | 25.4 ms | - (HILL GAP is on the west road) |
 | Skatepark | 24.8 ms | 4: park session, big jump, bowl grab, long rail |
 | West road | 24.5 ms | - |
-| Mega ramp area | 26.1 ms (overall worst; queue peak 933) | 3: mega gap, giant grab, big bowl session |
+| Mega ramp area | 26.1 ms (overall worst; queue peak 972) | 3: mega gap, giant grab, big bowl session |
 | Full pipe (7d) | not built | - |
 
 Fixed since the audit: all three bowls sunk into the ground; bowl airs no
@@ -603,27 +605,31 @@ via NumWorks Extapp Storage (confirmed on an N0120 across off/on);
 marker banner instead of a blocking card; mega ramp backstop and yellow
 line to the lift; one-push big jump; every challenge completed by a test
 (PLAZA WARM-UP made harder); tree and lamp collision; triangle queue
-headroom.
+headroom. Milestone 8 (air control, auto-pump, flips, spins), the
+mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 
 To do:
 - Play-test M7 on the calculator (menus, lift, bowls). FLY-THROUGH TEST
   and key ghosting: done (see the 2026-12-01 flip-axis entry).
 - Play-test milestone 8 on the calculator: auto-pump feel (8 m/s top
   speed, +8% a trick), air out timing (0.3 s window), flips (UP/DOWN
-  while holding 0 + a number key: a three-key chord, check ghosting),
-  spin rate 6 rad/s. (Ghosting checked: none.)
+  while holding 0 + a number key: ghosting checked, none), spin rate 6
+  rad/s, flip rate 9 rad/s, the steep mega lip (steering onto it on the
+  12 m roll-in is touchy), PARK DROP / MEGA DROP, the back-wall quarter
+  pipe. Then re-run FLY-THROUGH TEST and read the RAM line (static RAM
+  grew 4.6 KB with the bigger triangle queue).
 - Challenge balance by hand: the scripted riders balance perfectly, so
   their times are a floor (WARM-UP 13 s of 90, COMBO STARTER 13 s, PARK
   SESSION 34 s of 120, BIG BOWL SESSION 48 s of 90). Play them on the
   calculator.
-- Flash: 343 KB = 6 sectors of the 1 MiB budget; measure the real free
+- Flash: 358 KB = 6 sectors of the 1 MiB budget; measure the real free
   flash.
 - Play-test the roads on the calculator: climb and descent feel, HILL
   GAP, LAUNCH, RAIL GAP (only tested by straight scripted rides), sign
   labels; the big bowl and the sloped arch pipe without a pump key. The
-  mega area's queue peak (933, 73%) is the closest to the 75% gate: add
-  little more there without trimming something. BIG BOWL SESSION may
-  now be too easy (raise its 4,000 target after a play-test?).
+  mega area's queue peak (972 of 1408, 69%) is the closest to the 75%
+  gate (1056). BIG BOWL SESSION may now be too easy (raise its 4,000
+  target after a play-test?).
 - Saves: unchecked after a reset or firmware update, and after adding
   Python scripts once the save exists.
 - Smaller: up to 20 isolated sky pixels over the (longer) city
