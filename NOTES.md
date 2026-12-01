@@ -132,9 +132,9 @@
 - 2026-12-01: Nollie kickflip (8->1) and nollie heelflip (8->3), 180
   points each: pop off the nose (board pitches nose down), flick back to
   the kickflip / heelflip side. Mirrored in fakie like the rest (fakie
-  nollie kickflip = 2->9). All 16 stick gestures that start on 2 or 8 and
-  end in the opposite row are now tricks, so in fakie an unmirrored gesture
-  gives a different trick, not nothing (tested). Checked by a throwaway
+  nollie kickflip = 2->9). Every gesture from 8 to the bottom row is now
+  a trick, so in fakie an unmirrored regular gesture gives a different
+  trick instead of nothing (2->7 reads as a nollie heelflip; tested). Checked by a throwaway
   replay; no new golden.
 
 ## Known issues / open questions
