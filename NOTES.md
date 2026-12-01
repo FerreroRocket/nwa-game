@@ -368,7 +368,7 @@
 - 2026-12-01: **Calculator saves** through the community NumWorks Extapp
   Storage library (vendored unmodified at commit 47cef11, BSD/MIT, in
   `platform/eadk/extapp_storage/`), replacing the RAM-only save. Records
-  `proto.a.sav` / `proto.b.sav` in Epsilon's file storage, each a
+  `proto.a.sav` / `proto.b.sav` (now `skate.*.sav`) in Epsilon's file storage, each a
   generation byte + the game's record; reads take the newer, saves
   replace the older, so a full storage or an interrupted save keeps the
   last good one (`platform/eadk/save_store.c`). The library appends
@@ -638,7 +638,9 @@ To do:
   gate (1056). BIG BOWL SESSION may now be too easy (raise its 4,000
   target after a play-test?).
 - Saves: unchecked after a reset or firmware update, and after adding
-  Python scripts once the save exists.
+  Python scripts once the save exists. Check the renamed records
+  (`skate.a.sav` / `skate.b.sav`) on the N0120: complete a challenge,
+  turn off and on, still done.
 - Smaller: up to 20 isolated sky pixels over the (longer) city
   fly-through, most of them real one-pixel openings far away (under the
   arches, between a tree's crown and trunk), not holes; `make test`
