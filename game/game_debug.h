@@ -17,6 +17,8 @@ const save_t *game_save(void);
 /* 0 title, 1 play, 2 menu, 3 card, 4 fly-through. */
 int game_state(void);
 bool game_on_lift(void);
+/* The challenge marker the skater is in (free skate), -1. */
+int game_marker(void);
 /* Starts the fly-through of a level (the benchmark); done once its path
  * has been flown. */
 void game_debug_fly(const char *level);

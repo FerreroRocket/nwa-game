@@ -1902,6 +1902,68 @@ static void test_title_and_pause(void) {
   park_set_level(&k_level_lab);
 }
 
+static int city_challenge(const char *name);
+
+/* Challenge markers: riding through one only shows a banner (no card);
+ * stopping in it opens the intro card; cancelled, it stays shut until the
+ * rider moves again; the pause menu's START CHALLENGE (first, only in a
+ * marker) opens the same card, and BACK from it returns to the menu. */
+static void test_markers(void) {
+  int ch = city_challenge("COMBO STARTER");
+  CHECK(ch >= 0);
+  const lvl_challenge_t *c = &k_level_city.challenges[ch];
+  s_save_len = 0;
+  (game_init)(0);
+  game_start_level("city");
+  /* 12 m west of the marker, heading east (yaw -90 degrees), pushing. */
+  game_debug_place(c->mx - 12.0f, c->my, c->mz, -M_PI_F * 0.5f);
+  int frames_in = 0, max_x_frames = 0;
+  for (int f = 0; f < 150 && game_skater()->pos.x < c->mx + 6.0f; f++) {
+    game_frame(f < 60 ? BTN_OK : 0);
+    CHECK(game_state() == 1); /* never a card */
+    frames_in += game_marker() == ch;
+    max_x_frames = f;
+  }
+  CHECK(frames_in > 2 && game_skater()->pos.x >= c->mx + 6.0f);
+  CHECK(game_marker() == -1);
+  printf("markers: rode through in %d frames (%d inside), no card",
+         max_x_frames, frames_in);
+  /* Stopping in it: the card. */
+  game_debug_place(c->mx, c->my, c->mz, 0.0f);
+  game_frame(0);
+  CHECK(game_state() == 3);
+  game_frame(BTN_BACK); /* cancel: skate on, standing in it */
+  CHECK(game_state() == 1);
+  for (int f = 0; f < 30; f++) game_frame(0);
+  CHECK(game_state() == 1 && game_marker() == ch);
+  /* Pause: START CHALLENGE first; BACK from its card returns to the menu,
+   * OK starts it. */
+  game_frame(BTN_BACK);
+  CHECK(game_state() == 2);
+  game_frame(0);
+  game_frame(BTN_OK);
+  CHECK(game_state() == 3);
+  game_frame(0);
+  game_frame(BTN_BACK);
+  CHECK(game_state() == 2);
+  game_frame(0);
+  game_frame(BTN_OK);
+  game_frame(0);
+  game_frame(BTN_OK);
+  CHECK(game_state() == 1 && game_chal()->active == ch);
+  /* Outside a marker the pause menu starts with RESUME. */
+  (game_init)(0);
+  game_start_level("city");
+  game_frame(0);
+  CHECK(game_marker() == -1);
+  game_frame(BTN_BACK);
+  game_frame(0);
+  game_frame(BTN_OK);
+  CHECK(game_state() == 1);
+  printf("; stopped: card; pause: START CHALLENGE\n");
+  park_set_level(&k_level_lab);
+}
+
 /* tests/replays/challenge_stairs.txt: from the title, through the menus,
  * into STAIR KICKFLIP, completed, and saved. */
 static void test_replay_challenge(void) {
@@ -2747,6 +2809,7 @@ int main(void) {
   test_newer_save_kept();
   test_title_and_pause();
   test_replay_challenge();
+  test_markers();
   test_challenge_kinds();
   test_city_fuzz();
   test_city_bank();

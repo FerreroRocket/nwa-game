@@ -32,8 +32,10 @@
  *   SHIFT  toggle the debug readout (ms per frame: render and display push;
  *          speed and grounded/airborne; triangles; band height; RAM)
  *   ALPHA  cycle the band height (8, 15 or 20 rows; the image is the same)
- * Menus: UP/DOWN choose, OK selects, BACK goes back. Riding into a
- * challenge marker (the floating diamonds) shows its intro card.
+ * Menus: UP/DOWN choose, OK selects, BACK goes back. Riding through a
+ * challenge marker (the floating diamonds) shows its name in a small
+ * banner; stopping in it opens its intro card, and so does the pause
+ * menu's START CHALLENGE while in it.
  *
  * game_update() is one physics tick (TICK_HZ); the backend calls it
  * TICKS_PER_FRAME times per rendered frame. Physics: skater.c on park.c's
@@ -74,9 +76,13 @@
 static const int k_band_heights[] = {8, 15, 20};
 #define N_BAND_HEIGHTS ((int)(sizeof k_band_heights / sizeof k_band_heights[0]))
 
-/* Challenge markers: riding within MARKER_R (m, horizontally) of one
- * shows its card. */
+/* Challenge markers: within MARKER_R (m, horizontally) of one, a banner
+ * names it; stopping there (below MARKER_STOP_SPEED, on the ground) opens
+ * its intro card. Cancelled, it opens again only after leaving the marker
+ * or moving faster than MARKER_REARM_SPEED. */
 #define MARKER_R 1.6f
+#define MARKER_STOP_SPEED 0.5f
+#define MARKER_REARM_SPEED 1.0f
 /* Lifts: stopping (below LIFT_MAX_SPEED) on a lift's pad rides it up at
  * LIFT_SPEED m/s to its spawn. */
 #define LIFT_MAX_SPEED 1.5f
@@ -102,7 +108,8 @@ static struct {
   card_t card;
   int card_ch;        /* the challenge a card is about */
   state_t card_back;  /* where BACK (cancel) goes from an intro card */
-  int marker_block;   /* marker the skater is still standing in, -1 */
+  int marker_in;      /* marker the skater is in (free skate), -1 */
+  int marker_block;   /* marker whose card was shown, until rearmed; -1 */
   int lift;           /* lift being ridden, -1 */
   float lift_y;       /* its car's height */
   float banner_t;     /* s left showing "challenge complete" */
@@ -161,6 +168,7 @@ static void start_session(const level_t *lv, int spawn) {
   chal_reset(&s.chal, lv, &s.sk, &s.tricks);
   s.airs_seen = s.tricks.airs_landed;
   s.marker_block = -1;
+  s.marker_in = -1;
   s.banner_t = 0.0f;
   s.lift = -1;
   s.state = ST_PLAY;
@@ -183,6 +191,7 @@ static void move_to_spawn(int spawn) {
   rig_reset(&s.rig);
   s.airs_seen = s.tricks.airs_landed;
   s.marker_block = -1;
+  s.marker_in = -1;
   s.lift = -1;
 }
 
@@ -221,6 +230,7 @@ bool game_start_level(const char *name) {
 
 /* Pause menu actions. */
 enum {
+  ACT_START,
   ACT_RESUME,
   ACT_RESTART,
   ACT_TOP,
@@ -242,6 +252,8 @@ static int menu_items(const char *items[], int acts[], int max) {
       items[n++] = "EXIT";
       break;
     case MENU_PAUSE:
+      if (s.marker_in >= 0 && s.chal.active < 0)
+        acts[n] = ACT_START, items[n++] = "START CHALLENGE";
       acts[n] = ACT_RESUME, items[n++] = "RESUME";
       acts[n] = ACT_RESTART;
       items[n++] = s.chal.active >= 0 ? "RESTART CHALLENGE" : "RESTART";
@@ -295,7 +307,7 @@ static void start_challenge(int i) {
   move_to_spawn(s.lv->challenges[i].spawn);
   chal_reset(&s.chal, s.lv, &s.sk, &s.tricks);
   chal_start(&s.chal, i, &s.sk, &s.tricks);
-  s.marker_block = i; /* standing on its own marker doesn't re-trigger */
+  s.marker_block = i; /* its card is done with until rearmed */
   s.state = ST_PLAY;
 }
 
@@ -342,6 +354,10 @@ static bool menu_select(void) {
       int acts[8];
       menu_items(items, acts, 8);
       switch (acts[i]) {
+        case ACT_START: /* the marker's card; BACK returns here */
+          s.list_parent = MENU_PAUSE;
+          open_card(CARD_INTRO, s.marker_in, ST_MENU);
+          break;
         case ACT_RESUME:
           s.state = ST_PLAY;
           break;
@@ -388,6 +404,19 @@ static bool menu_select(void) {
   return true;
 }
 
+/* Where pause menu action `act` is listed (0 if it isn't). */
+static int pause_item(int act) {
+  const char *items[8];
+  int acts[8];
+  menu_t m = s.menu;
+  s.menu = MENU_PAUSE;
+  int n = menu_items(items, acts, 8);
+  s.menu = m;
+  for (int i = 0; i < n; i++)
+    if (acts[i] == act) return i;
+  return 0;
+}
+
 static void menu_back(void) {
   switch (s.menu) {
     case MENU_TITLE: break;
@@ -395,12 +424,12 @@ static void menu_back(void) {
     case MENU_CHALLENGES: {
       menu_t p = s.list_parent;
       open_menu(p);
-      s.cursor = p == MENU_TITLE ? 1 : 2 + (s.lv->n_lifts ? 1 : 0);
+      s.cursor = p == MENU_TITLE ? 1 : pause_item(ACT_CHALLENGES);
       break;
     }
     case MENU_TRAVEL:
       open_menu(MENU_PAUSE);
-      s.cursor = 3 + (s.lv->n_lifts ? 1 : 0);
+      s.cursor = pause_item(ACT_TRAVEL);
       break;
   }
 }
@@ -429,7 +458,8 @@ static void update_card(buttons_t pressed) {
         start_challenge(s.card_ch);
       } else if (pressed & BTN_BACK) {
         s.state = s.card_back;
-        if (s.card_back == ST_MENU) s.cursor = s.card_ch;
+        if (s.card_back == ST_MENU)
+          s.cursor = s.menu == MENU_CHALLENGES ? s.card_ch : 0;
       }
       break;
     case CARD_FAILED:
@@ -491,9 +521,12 @@ static void challenge_event(chal_event_t ev) {
   }
 }
 
-/* Riding into a challenge marker (free skate): its intro card. */
+/* Challenge markers (free skate): which one the skater is in (for the
+ * banner and the pause menu); stopping in one opens its intro card. */
 static void check_markers(void) {
-  if (s.chal.active >= 0 || skater_bailing(&s.sk)) return;
+  const skater_t *sk = &s.sk;
+  s.marker_in = -1;
+  if (s.chal.active >= 0 || skater_bailing(sk)) return;
   int inside = -1;
   for (int i = 0; i < s.lv->n_challenges; i++) {
     const lvl_challenge_t *ch = &s.lv->challenges[i];
@@ -502,8 +535,15 @@ static void check_markers(void) {
     if (dx * dx + dz * dz < MARKER_R * MARKER_R && dy > -1.0f && dy < 2.5f)
       inside = i;
   }
-  if (inside != s.marker_block && inside >= 0) open_card(CARD_INTRO, inside, ST_PLAY);
-  s.marker_block = inside;
+  s.marker_in = inside;
+  float speed = skater_speed(sk);
+  if (inside != s.marker_block || speed > MARKER_REARM_SPEED)
+    s.marker_block = -1;
+  if (inside >= 0 && inside != s.marker_block && sk->grounded &&
+      sk->grind < 0 && !sk->manual && speed < MARKER_STOP_SPEED) {
+    s.marker_block = inside;
+    open_card(CARD_INTRO, inside, ST_PLAY);
+  }
 }
 
 /* Stopped on a lift's pad: start riding it. */
@@ -688,6 +728,7 @@ const rig_t *game_rig(void) { return &s.rig; }
 const chal_t *game_chal(void) { return &s.chal; }
 const save_t *game_save(void) { return &s.save; }
 bool game_on_lift(void) { return s.lift >= 0; }
+int game_marker(void) { return s.marker_in; }
 int game_state(void) { return (int)s.state; }
 void game_debug_fly(const char *level) { start_fly(level_by_name(level)); }
 bool game_debug_fly_done(void) { return s.fly_done; }
@@ -1355,6 +1396,18 @@ static void draw_banner(const surface_t *sf) {
   text_draw(sf, x + (w - text_width(buf)) / 2, y + 20, buf, UI_TEXT);
 }
 
+/* In a challenge marker (free skate): its name and how to start it, top
+ * left. */
+static void draw_marker_banner(const surface_t *sf) {
+  static const char *const how = "STOP HERE OR PAUSE TO START";
+  const char *name = s.lv->challenges[s.marker_in].name;
+  int w = text_width(how);
+  if (text_width(name) > w) w = text_width(name);
+  panel(sf, 3, 3, w + 6, 16);
+  text_draw(sf, 6, 5, name, UI_HI);
+  text_draw(sf, 6, 12, how, UI_TEXT);
+}
+
 static void draw_gap_popup(const surface_t *sf) {
   if (s.chal.gap_popup_t <= 0.0f || s.chal.last_gap < 0) return;
   char buf[48], *p = put_str(buf, s.lv->gaps[s.chal.last_gap].name);
@@ -1387,6 +1440,9 @@ static void emit_band(const surface_t *band, void *ctx) {
     case ST_PLAY:
       draw_hud(band);
       if (s.chal.active >= 0) draw_challenge_hud(band);
+      if (s.marker_in >= 0 && s.chal.active < 0 && s.banner_t <= 0.0f &&
+          s.lift < 0)
+        draw_marker_banner(band);
       draw_gap_popup(band);
       if (s.banner_t > 0.0f) draw_banner(band);
       if (s.lift >= 0) centred_text(band, FB_H - 20, "GOING UP...", UI_HI);
