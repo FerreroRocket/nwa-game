@@ -32,6 +32,7 @@ MAX_VERTS = 64        # R_MAX_VERTS in game/render/raster.h
 GRID_MARGIN = 1.0     # m: covers every query radius (walls, snap, camera)
 SEG_MARGIN = 1.0      # m: covers GRIND_SNAP_DIST (0.55)
 ARC_SAGITTA = 0.03    # m: max gap between a transition's mesh and its arc
+SAG = [ARC_SAGITTA]   # the current item's (its sag= key: a coarser mesh)
 
 DIRS = {'n': 0, 'e': 1, 's': 2, 'w': 3}
 # push_out side bits in park.c: 0 -x (w), 1 +x (e), 2 -z (n), 3 +z (s)
@@ -75,7 +76,12 @@ MATS = {
     'light': ((250, 240, 190), (250, 240, 190)),
     'scaffold': ((150, 120, 80), (120, 96, 64)),
     'marker': ((255, 200, 40), (255, 200, 40)),
+    'bush': ((84, 140, 64), (64, 112, 52)),
+    'hedge': ((58, 110, 56), (50, 96, 50)),
+    'earth': ((96, 150, 80), (132, 112, 84)),
 }
+# Signpost boards, by destination.
+SIGN_COLS = {'PLAZA': (196, 150, 96), 'PARK': (70, 130, 200), 'MEGA': (230, 180, 40)}
 
 
 def read(path):
@@ -165,7 +171,7 @@ def box_mesh(m, x0, x1, y0, y1, z0, z1, top, side, skip=()):
 
 
 def arc_segments(r, angle):
-    step = 2 * math.acos(max(-1.0, 1 - ARC_SAGITTA / r))
+    step = 2 * math.acos(max(-1.0, 1 - SAG[0] / r))
     return max(2, int(math.ceil(angle / step)))
 
 
@@ -305,6 +311,9 @@ class Level:
         self.holes = []
         self.fly = []
         self.meshes = []      # (Mesh, lod: bool, chunk key hint)
+        self.shared = {}      # name -> Mesh in its own frame, drawn as instances
+        self.props = []       # (shared name, x, y, z, yaw, drawn far away)
+        self.signs = []       # (label, x, y, z): sign labels
         self.name = None
         self.build(items)
 
@@ -329,6 +338,17 @@ class Level:
         if mesh.tris:
             far = coarse if coarse is not None else (mesh if lod else None)
             self.meshes.append((mesh, far))
+
+    def add_prop(self, name, build, x, y, z, yaw=None, far=False):
+        """An instance of the shared mesh `name` (made once by build());
+        yaw in quarter turns (default: from the position, for variety)."""
+        if name not in self.shared:
+            m = Mesh()
+            build(m)
+            self.shared[name] = m
+        if yaw is None:
+            yaw = int(abs(x * 7.0 + z * 13.0)) % 4
+        self.props.append((name, f32(x), f32(y), f32(z), yaw, far))
 
     def spawn_index(self, name, line):
         for i, s in enumerate(self.spawns):
@@ -550,7 +570,20 @@ class Level:
                 m.quad(pa, pb, qb, qa, nn, s)
         self.add_mesh(m, lod=it.get('lod', '1') != '0')
 
+    def with_sag(self, it, build):
+        SAG[0] = it.num('sag', ARC_SAGITTA)
+        try:
+            build(it)
+        finally:
+            SAG[0] = ARC_SAGITTA
+
     def k_qp(self, it):
+        self.with_sag(it, self.build_qp)
+
+    def k_corner(self, it):
+        self.with_sag(it, self.build_corner)
+
+    def build_qp(self, it):
         x0, z0, x1, z1 = it.rect()
         face = it.get('face', required=True)
         if face not in DIRS:
@@ -601,7 +634,7 @@ class Level:
                                          foot, back, t, dt, s, sides=sides,
                                          coarse=True))
 
-    def k_corner(self, it):
+    def build_corner(self, it):
         cx, cz = (f32(v) for v in it.nums('at', 2, required=True))
         r0 = f32(it.num('r0', required=True))
         r = f32(it.num('r', required=True))
@@ -750,23 +783,101 @@ class Level:
         x, z = it.nums('at', 2, required=True)
         base = it.num('base', 0.0)
         s = it.num('size', 1.0)
-        m = Mesh()
-        tc = MATS['trunk'][0]
-        box_mesh(m, x - 0.12, x + 0.12, base, base + 2.0 * s, z - 0.12, z + 0.12, tc, tc, skip=('-y', '+y'))
-        lt, ls = MATS['leaves']
-        # an octahedral crown
-        cy, rr, hh = base + 3.0 * s, 1.4 * s, 1.5 * s
-        ring = [(x + rr, cy, z), (x, cy, z + rr), (x - rr, cy, z), (x, cy, z - rr)]
-        topp, bot = (x, cy + hh, z), (x, cy - hh * 0.7, z)
-        for i in range(4):
-            a, b = ring[i], ring[(i + 1) % 4]
-            mx, mz = (a[0] + b[0]) / 2 - x, (a[2] + b[2]) / 2 - z
-            m.tri(a, b, topp, (mx, 0.6, mz), lt)
-            m.tri(a, b, bot, (mx, -0.6, mz), ls)
-        self.add_mesh(m)
+
+        def build(m):
+            tc = MATS['trunk'][0]
+            box_mesh(m, -0.12, 0.12, 0, 2.0 * s, -0.12, 0.12, tc, tc, skip=('-y', '+y'))
+            lt, ls = MATS['leaves']
+            # an octahedral crown
+            cy, rr, hh = 3.0 * s, 1.4 * s, 1.5 * s
+            ring = [(rr, cy, 0), (0, cy, rr), (-rr, cy, 0), (0, cy, -rr)]
+            topp, bot = (0, cy + hh, 0), (0, cy - hh * 0.7, 0)
+            for i in range(4):
+                a, b = ring[i], ring[(i + 1) % 4]
+                mx, mz = (a[0] + b[0]) / 2, (a[2] + b[2]) / 2
+                m.tri(a, b, topp, (mx, 0.6, mz), lt)
+                m.tri(a, b, bot, (mx, -0.6, mz), ls)
+        self.add_prop(f"tree{int(round(s * 100))}", build, x, base, z, yaw=0)
         # The trunk blocks, up to the crown's top (nothing to land on).
+        cy, hh = base + 3.0 * s, 1.5 * s
         self.add_col(kind=COL_BOX, dir=0, walls=15, x0=x - 0.15, z0=z - 0.15,
                      x1=x + 0.15, z1=z + 0.15, y0=base, y1=cy + hh)
+
+    def k_bush(self, it):
+        """A low bush: solid up to its top (too tall to ollie)."""
+        x, z = it.nums('at', 2, required=True)
+        base = it.num('base', 0.0)
+        s = it.num('size', 1.0)
+
+        def build(m):
+            lt, ls = MATS['bush']
+            r, h = 0.8 * s, 1.0 * s
+            ring = [(r, 0.35 * h, 0), (0, 0.35 * h, r), (-r, 0.35 * h, 0), (0, 0.35 * h, -r)]
+            topp = (0, h, 0)
+            for i in range(4):
+                a, b = ring[i], ring[(i + 1) % 4]
+                mx, mz = (a[0] + b[0]) / 2, (a[2] + b[2]) / 2
+                m.tri(a, b, topp, (mx, 0.7, mz), lt)
+                fa, fb = (a[0], 0, a[2]), (b[0], 0, b[2])
+                m.quad(fa, fb, b, a, (mx, 0, mz), ls)
+        self.add_prop(f"bush{int(round(s * 100))}", build, x, base, z)
+        r = 0.6 * s
+        self.add_col(kind=COL_BOX, dir=0, walls=15, x0=x - r, z0=z - r,
+                     x1=x + r, z1=z + r, y0=base, y1=base + 1.0 * s)
+
+    def k_sign(self, it):
+        """A signpost: a post and an arrow board pointing `dir`, coloured
+        by destination; the game writes `to` over it when you're near."""
+        x, z = it.nums('at', 2, required=True)
+        base = it.num('base', 0.0)
+        to = it.get('to', required=True)
+        d = it.get('dir', required=True)
+        if d not in DIRS:
+            raise LevelError(f"line {it.line}: dir= must be n, e, s or w")
+        col = SIGN_COLS.get(to)
+        if col is None:
+            raise LevelError(f"line {it.line}: no sign colour for {to!r}")
+
+        def build(m):
+            pc = MATS['lamp'][0]
+            box_mesh(m, -0.06, 0.06, 0, 2.5, -0.06, 0.06, pc, pc, skip=('-y',))
+            # the board: an arrow along +x, both faces, its edges drawn
+            y0, y1, ze = 1.9, 2.4, 0.04
+            pts = [(-0.7, y0), (0.5, y0), (0.5, y0 - 0.12), (0.95, (y0 + y1) / 2),
+                   (0.5, y1 + 0.12), (0.5, y1), (-0.7, y1)]
+            for zz, nz in ((ze, 1), (-ze, -1)):
+                m.quad((-0.7, y0, zz), (0.5, y0, zz), (0.5, y1, zz), (-0.7, y1, zz), (0, 0, nz), col)
+                m.tri((0.5, y0 - 0.12, zz), (0.95, (y0 + y1) / 2, zz), (0.5, y1 + 0.12, zz), (0, 0, nz), col)
+            edge = MATS['light'][0]
+            for i in range(len(pts)):
+                (ax, ay), (bx, by) = pts[i], pts[(i + 1) % len(pts)]
+                nx, ny = by - ay, ax - bx  # outward (counter-clockwise ring)
+                m.quad((ax, ay, -ze), (bx, by, -ze), (bx, by, ze), (ax, ay, ze), (nx, ny, 0), edge)
+        yaw = {'e': 0, 'n': 1, 'w': 2, 's': 3}[d]
+        self.add_prop(f"sign_{to.lower()}", build, x, base, z, yaw=yaw)
+        self.signs.append((to, f32(x), f32(base + 2.75), f32(z)))
+        self.add_col(kind=COL_BOX, dir=0, walls=15, x0=x - 0.1, z0=z - 0.1,
+                     x1=x + 0.1, z1=z + 0.1, y0=base, y1=base + 2.5)
+
+    def k_road(self, it):
+        """Road paint along a path (x,z pairs, turning corners with radius
+        r): width= of `mat`, then `edge` m of `edgemat` either side. Paint
+        on the 1 m floor grid, in file order with the floors."""
+        try:
+            pts = [float(v) for v in it.get('path', required=True).split(',')]
+        except ValueError:
+            raise LevelError(f"line {it.line}: path= takes numbers")
+        if len(pts) < 4 or len(pts) % 2:
+            raise LevelError(f"line {it.line}: path= takes x,z pairs")
+        mat = it.get('mat', 'road')
+        emat = it.get('edgemat', 'sidewalk')
+        for nm in (mat, emat):
+            if nm not in MATS:
+                raise LevelError(f"line {it.line}: unknown material {nm!r}")
+        cells = road_cells([(pts[i], pts[i + 1]) for i in range(0, len(pts), 2)],
+                           it.num('width', 10.0), it.num('r', 0.0),
+                           it.num('edge', 0.0), mat, emat)
+        self.floors.append(('road', cells))
 
     def k_bench(self, it):
         x0, z0, x1, z1 = it.rect()
@@ -1076,6 +1187,55 @@ def rail_mesh(a, b, w, bar, post, posts):
 
 # ----------------------------------------------------------------- output
 
+def road_cells(P, w, r, e, mat, emat):
+    """1 m cells (i, j) -> material: within w/2 of the path (its corners
+    rounded with radius r, its ends square), then an edge e wide."""
+    line = [P[0]]
+    for i in range(1, len(P) - 1):
+        ax, az = P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]
+        la = math.hypot(ax, az)
+        bx, bz = P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]
+        lb = math.hypot(bx, bz)
+        ax, az, bx, bz = ax / la, az / la, bx / lb, bz / lb
+        rr = min(r, la / 2, lb / 2)
+        if rr <= 0 or abs(ax * bz - az * bx) < 1e-6:
+            line.append(P[i])
+            continue
+        t0 = (P[i][0] - ax * rr, P[i][1] - az * rr)
+        t1 = (P[i][0] + bx * rr, P[i][1] + bz * rr)
+        # centre: from t0 toward the inside of the turn
+        side = 1 if ax * bz - az * bx > 0 else -1
+        c = (t0[0] - az * rr * side, t0[1] + ax * rr * side)
+        a0 = math.atan2(t0[1] - c[1], t0[0] - c[0])
+        a1 = math.atan2(t1[1] - c[1], t1[0] - c[0])
+        d = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+        for k in range(17):
+            a = a0 + d * k / 16
+            line.append((c[0] + rr * math.cos(a), c[1] + rr * math.sin(a)))
+    line.append(P[-1])
+    xs, zs = [q[0] for q in line], [q[1] for q in line]
+    m = w / 2 + e + 1
+    out = {}
+    for j in range(int(math.floor(min(zs) - m)), int(math.ceil(max(zs) + m))):
+        for i in range(int(math.floor(min(xs) - m)), int(math.ceil(max(xs) + m))):
+            px, pz = i + 0.5, j + 0.5
+            best = 1e9
+            for k, ((x0, z0), (x1, z1)) in enumerate(zip(line, line[1:])):
+                dx, dz = x1 - x0, z1 - z0
+                L = dx * dx + dz * dz
+                t = 0.0 if L == 0 else ((px - x0) * dx + (pz - z0) * dz) / L
+                # square ends: nothing before the start or past the end
+                if (k == 0 and t < 0.0) or (k == len(line) - 2 and t > 1.0):
+                    continue
+                t = max(0.0, min(1.0, t))
+                best = min(best, math.hypot(px - x0 - dx * t, pz - z0 - dz * t))
+            if best <= w / 2:
+                out[(i, j)] = mat
+            elif best <= w / 2 + e:
+                out[(i, j)] = emat
+    return out
+
+
 def floor_rects(lv):
     """Ground paint, flattened to non-overlapping rectangles: a 1 m grid of
     materials (later floors win), merged greedily per chunk."""
@@ -1083,7 +1243,13 @@ def floor_rects(lv):
     gx0, gz0 = math.floor(x0), math.floor(z0)
     W, H = int(math.ceil(x1) - gx0), int(math.ceil(z1) - gz0)
     grid = [[lv.ground] * W for _ in range(H)]
-    for fx0, fz0, fx1, fz1, mat, mat2, tile in lv.floors:
+    for fl in lv.floors:
+        if fl[0] == 'road':
+            for (i, j), mat in fl[1].items():
+                if 0 <= i - gx0 < W and 0 <= j - gz0 < H:
+                    grid[j - gz0][i - gx0] = mat
+            continue
+        fx0, fz0, fx1, fz1, mat, mat2, tile = fl
         for j in range(max(0, int(math.floor(fz0 - gz0))), min(H, int(math.ceil(fz1 - gz0)))):
             for i in range(max(0, int(math.floor(fx0 - gx0))), min(W, int(math.ceil(fx1 - gx0)))):
                 cxm, czm = gx0 + i + 0.5, gz0 + j + 0.5
@@ -1268,6 +1434,19 @@ def emit_level(lv, out, mesh_names):
     insts = []    # (mesh symbol, x, y, z, yaw)
     chunks = []   # (center, radius, first, n, lod_first, lod_n)
     mesh_defs = []
+    # shared meshes (trees, bushes, signs): defined once, placed by instances
+    shared_sym, shared_bounds = {}, {}
+    for name, m in sorted(lv.shared.items()):
+        sym = f"{p}_s_{name}"
+        shared_sym[name] = sym
+        mesh_defs.append((sym, m.tris))
+        pts = [q for t in m.tris for q in t[0]]
+        shared_bounds[name] = bounds_sphere(pts)
+    props_by_chunk = {}
+    for prop in lv.props:
+        props_by_chunk.setdefault(chunk_of(prop[1], prop[3]), []).append(prop)
+    for key in props_by_chunk:
+        by_chunk.setdefault(key, [])
     n_tris = 0
     # fixed instances (lab): one chunk, in file order
     if lv.checker or lv.insts_fixed:
@@ -1292,6 +1471,7 @@ def emit_level(lv, out, mesh_names):
         entries = by_chunk[key]
         tris = [t for m, _ in entries for t in m.tris]
         lod_tris = [t for _, far in entries if far is not None for t in far.tris]
+        props = props_by_chunk.get(key, [])
         first = len(insts)
         allpts = []
         for piece in split_pieces(tris):
@@ -1300,15 +1480,24 @@ def emit_level(lv, out, mesh_names):
             insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0))
             allpts += [q for t in piece for q in t[0]]
             n_tris += len(piece)
+        for name, x, y, z, yaw, _ in props:
+            insts.append((f"&{shared_sym[name]}", x, y, z, yaw))
+            (cx, cy, cz), r = shared_bounds[name]
+            allpts += [(x + cx + dx, y + cy + dy, z + cz + dz)
+                       for dx, dy, dz in ((-r, -r, -r), (r, r, r))]
+            n_tris += len(lv.shared[name].tris)
         n = len(insts) - first
         lod_first, lod_n = 0, 0
         uses_lod = lv.lod > 0 or any(z[6] > 0 for z in lv.zones)
-        if uses_lod and len(lod_tris) < len(tris):
+        far_props = [q for q in props if q[5]]
+        if uses_lod and (len(lod_tris) < len(tris) or len(far_props) < len(props)):
             lod_first = len(insts)
             for piece in split_pieces(lod_tris):
                 sym = f"{p}_m{len(mesh_defs)}"
                 mesh_defs.append((sym, piece))
                 insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0))
+            for name, x, y, z, yaw, _ in far_props:
+                insts.append((f"&{shared_sym[name]}", x, y, z, yaw))
             lod_n = len(insts) - lod_first
         c, r = bounds_sphere(allpts)
         chunks.append((c, r, first, n, lod_first, lod_n))
@@ -1373,6 +1562,9 @@ def emit_level(lv, out, mesh_names):
     table(f"{p}_fly", 'lvl_fly_t',
           ["{%s}" % ", ".join(cfloat(v) for v in f) for f in lv.fly])
 
+    table(f"{p}_signs", 'lvl_sign_t',
+          ["{%s, %s, %s, %s}" % (cstr(t), cfloat(x), cfloat(y), cfloat(z))
+           for t, x, y, z in lv.signs])
     table(f"{p}_holes", 'lvl_hole_t',
           ["{%s}" % ", ".join(cfloat(v) for v in h) for h in lv.holes])
     out.append(f"const level_t {p.replace('k_', 'k_level_', 1)} = {{")
@@ -1385,7 +1577,8 @@ def emit_level(lv, out, mesh_names):
     out.append(f"    {p}_gaps, {len(lv.gaps)}, {p}_challenges, {len(lv.ch_rows)},")
     out.append(f"    {p}_zones, {len(lv.zones)}, {p}_lifts, {len(lv.lift_rows)},")
     out.append(f"    {p}_holes, {len(lv.holes)},")
-    out.append(f"    {p}_fly, {len(lv.fly)}}};")
+    out.append(f"    {p}_fly, {len(lv.fly)},")
+    out.append(f"    {p}_signs, {len(lv.signs)}}};")
 
 
 def mesh_names_from_header(root):

@@ -12,18 +12,21 @@ errors.
 
 | kind | keys | what |
 |------|------|------|
-| `level` | `name bounds=x0,z0,x1,z1 fog=start,end lod= cell=8 chunk=16 ground=mat` | first line. The world ends at `bounds` (walls). `ground=none` draws no floor. |
+| `level` | `name bounds=x0,z0,x1,z1 fog=start,end lod= cell=8 chunk=16 ground=mat` | first line. The world ends at `bounds`: a soft invisible wall (stops you, no bounce, never a bail); put real scenery in front of it. `ground=none` draws no floor. |
 | `box` | rect, `top base=0 mat grind= walls= draw=1` | solid with a flat top. `grind=nesw`/`all`: grindable top edges. `walls=`: sides that block (default all). Where a slope's top edge lies on a side at the box's top height, that stretch is no wall (you ride up onto it); the generator does this. |
 | `slope` | rect, `y=low,high up=dir mat grind= walls=` | planar wedge rising toward `up`: banks, kickers, hubbas (`grind=` edges follow the slope). |
-| `qp` | rect, `face=dir r= h=r base=0 mat deckmat walls= sides=1` | quarter pipe whose riding surface faces `face`; foot on that edge of the rect, deck behind. `h<r`: part of the arc (a kicker); `h>r`: adds vert. Its coping is a lip segment. |
-| `corner` | `at=cx,cz r0= r= h= quad=ne/se/sw/nw/all base deck=1 mat` | bowl corner: the transition swept round a vertical axis, flat inside radius `r0`, with a deck out to the square. |
+| `qp` | rect, `face=dir r= h=r base=0 mat deckmat walls= sides=1 sag=0.03` | quarter pipe whose riding surface faces `face`; foot on that edge of the rect, deck behind. `h<r`: part of the arc (a kicker); `h>r`: adds vert. Its coping is a lip segment. |
+| `corner` | `at=cx,cz r0= r= h= quad=ne/se/sw/nw/all base deck=1 mat sag=0.03` | bowl corner: the transition swept round a vertical axis, flat inside radius `r0`, with a deck out to the square. |
 | `stairs` | rect, `top bottom=0 steps= down=dir mat` | treads stepping down toward `down`. |
 | `rail` | `name a=x,y,z b=x,y,z width=0.1 solid=0 posts=2 mat` | grind rail (may slope; `y` is its top). `solid=1` (level rails only) also blocks. `name` for challenges. |
 | `bench` | rect, `top=0.45 grind= mat` | solid bench, grindable edges. |
 | `building` | rect, `h floors= mat` | tall solid box with window bands. |
 | `floor` | rect, `mat mat2= checker=` | ground paint (1 m grid; later floors win; checker of `mat`/`mat2`). Not drawn under solids. |
+| `road` | `path=x,z,x,z,... width=10 r=0 edge=0 mat=road edgemat=sidewalk` | ground paint along a path, its corners rounded with radius `r`, square ends, an `edge` m border either side; in file order with the floors. |
 | `pit` | rect, `floor= mat` | a hole in the ground (no ground inside) with a floor `floor` m down (negative). Its rim must be covered by bowl decks or transitions (sunken bowls: put their `base` at the floor). |
-| `lamp`, `tree` | `at=x,z` (`tree`: `base size`) | street lamp / tree; the pole or trunk is solid (a thin box up to the lamp or the crown's top). |
+| `lamp`, `tree` | `at=x,z` (`tree`: `base size`) | street lamp / tree; the pole or trunk is solid (a thin box up to the lamp or the crown's top). Trees are one shared mesh per size, placed as instances. |
+| `bush` | `at=x,z base=0 size=1` | low bush (shared mesh), solid to its top (1 m: too tall to ollie). |
+| `sign` | `at=x,z base=0 to=PLAZA/PARK/MEGA dir=n/e/s/w` | signpost: an arrow board pointing `dir`, coloured by destination (shared mesh); the game writes `to` over it within 28 m. Its post is solid. |
 | `checker`, `prop` | `n size` / `mesh at=x,y,z yaw` | the lab only: instances of `game/meshes.c` meshes. |
 | `spawn` | `name at=x,y,z yaw=deg` | 0 = facing north; first spawn = start. |
 | `area` | `id name spawn` | travel menu entry. |

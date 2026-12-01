@@ -423,18 +423,18 @@ static bool col_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float r,
 bool park_walls(vec3_t *p, vec3_t *v, float r, float bounce) {
   const level_t *lv = s_lv;
   bool hit = false;
-  /* Level bounds. */
+  /* Level bounds: a soft wall behind the scenery at the edge. It stops
+   * the motion into it (no bounce) and never counts as a hit, so it is
+   * never a bail: you slide along it. */
   const float xhi = lv->x1 - r, xlo = lv->x0 + r;
   const float zhi = lv->z1 - r, zlo = lv->z0 + r;
   if (p->x > xhi || p->x < xlo) {
     p->x = p->x > xhi ? xhi : xlo;
-    v->x = -v->x * bounce;
-    hit = true;
+    if ((p->x == xhi) == (v->x > 0.0f)) v->x = 0.0f;
   }
   if (p->z > zhi || p->z < zlo) {
     p->z = p->z > zhi ? zhi : zlo;
-    v->z = -v->z * bounce;
-    hit = true;
+    if ((p->z == zhi) == (v->z > 0.0f)) v->z = 0.0f;
   }
   const uint16_t *idx;
   int k = cols_near(*p, &idx);

@@ -94,6 +94,13 @@ bool r_sphere_visible(vec3_t center, float radius);
 /* band_h is clamped to 1 .. R_BAND_H_MAX; the last band may be shorter. */
 void r_render(int band_h, r_emit_fn emit, void *ctx);
 const r_stats_t *r_stats(void);
+/* World point -> screen pixel (sx, sy) and its inverse depth, with the
+ * camera of the last r_begin. False if behind the near plane or past
+ * fog_end. */
+bool r_project(vec3_t p, float *sx, float *sy, float *iw);
+/* Inside an r_emit_fn: true if what's drawn at (x, y) of this band is
+ * nearer than inverse depth iw (from r_project). False off the band. */
+bool r_band_hidden(const surface_t *band, int x, int y, float iw);
 
 /* Test hook: queue one screen-space triangle (pixel coordinates, inverse
  * depth iw > 0, larger = nearer) with a solid colour, no fog. Used by unit

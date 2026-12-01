@@ -1,7 +1,7 @@
-# The city: a plaza in the middle (this file, 7a), a street east to the
-# skatepark (7b) and a street west to the mega ramp (7c).
+# The city: a plaza in the middle (7a), a winding hill road east to the
+# skatepark (7b) and one west to the mega ramp area (7c).
 # x east, z south (north = -z), y up; metres. Format: levels/README.md.
-level name=city bounds=-300,-60,200,60 fog=14,46 ground=road
+level name=city bounds=-300,-60,210,60 fog=20,64 lod=40 ground=road
 
 # ------------------------------------------------------------ city plaza
 # Ground paint: sidewalks round the block, the plaza's paving inside.
@@ -75,56 +75,152 @@ building rect=-44,38,-8,50 h=14 mat=bldg4 floors=3
 building rect=8,38,44,50 h=18 mat=bldg3 floors=4
 
 
-# ------------------------------------------------------- the east street
-# From the plaza (x 42) to the skatepark gate (x 112): road z -7..7 with
-# dashed lane markings, sidewalks, shops, parked cars, a planter ledge.
-floor rect=42,7,112,12 mat=sidewalk
-floor rect=42,-12,112,-7 mat=sidewalk
-floor rect=46,0,50,1 mat=lane
-floor rect=56,0,60,1 mat=lane
-floor rect=66,0,70,1 mat=lane
-floor rect=76,0,80,1 mat=lane
-floor rect=86,0,90,1 mat=lane
-floor rect=96,0,100,1 mat=lane
-floor rect=106,0,110,1 mat=lane
-building rect=72,-40,88,-12 h=22 mat=bldg1 floors=5
-building rect=90,-36,106,-12 h=14 mat=bldg3 floors=3
-building rect=72,12,92,40 h=16 mat=bldg2 floors=4
-building rect=94,12,106,36 h=20 mat=bldg4 floors=5
-box rect=60,-6.6,64.2,-4.8 top=0.9 mat=red
-box rect=61,-6.4,63.4,-5 top=1.4 mat=glass
-box rect=84,4.8,88.2,6.6 top=0.9 mat=blue
-box rect=84.8,5,87.2,6.4 top=1.4 mat=glass
-box rect=74,10.2,90,10.8 top=0.45 mat=granite grind=all
-bench at=98,9.6 size=2.6,0.6 grind=ns
-lamp at=54,-10
-lamp at=54,10
-lamp at=80,-10
-lamp at=100,10
-tree at=66,10
-tree at=96,-10
+# ===================================================== the linking roads
+# Each road leaves the plaza on the flat, climbs a long gentle hill
+# (pushable), runs along its top and comes down to its destination, so
+# you arrive fast. Each loops round a block that hides the next section
+# until you're in the bend. Colliders are axis-aligned, so the hills run
+# straight; the bends are flat, curved by the road paint (8 m radius),
+# with a bank or trees and bushes on their outside.
 
+# ------------------------------------------------------- the east road
+# Plaza (x 46) -> skatepark gate (x 112): east past a planter ledge, a
+# bank in the bend, north up a 2.5 m hill (30 m, 4.8 deg) with a sloped
+# red curb, east along the top (a granite ledge and a rail; the park
+# shows over the hedge), south down a steeper hill (20 m, 7.1 deg), a
+# bank in the last bend, and in through the gate.
+zone rect=46,-60,112,60 fog=26,80 lod=48 blend=8
+floor rect=42,-10,70,10 mat=sidewalk
+floor rect=70,-60,112,60 mat=grass
+road path=42,0,77,0,77,-46,104.5,-46,104.5,0,114,0 width=12 r=8 edge=1 mat=road edgemat=sidewalk
+box rect=54,8,66,8.6 top=0.45 mat=granite grind=all
+slope rect=81,-6,84,5 y=0,0.9 up=e mat=darkgranite
+slope rect=70,-40,84,-10 y=0,2.5 up=n mat=asphalt
+slope rect=70,-40,70.6,-10 y=0.25,2.75 up=n grind=e mat=red
+box rect=70,-52,111,-40 top=2.5 mat=asphalt
+box rect=84,-49.6,96,-49 top=2.95 base=2.5 grind=all mat=granite
+rail name=hillrail a=86,3.05,-43.5 b=96,3.05,-43.5 posts=3 mat=yellow
+slope rect=98,-40,111,-20 y=0,2.5 up=n mat=asphalt
+slope rect=98,0,101,12 y=0,1.0 up=w mat=darkgranite
+# a hedge along the park fence: the hill is higher than the fence
+box rect=111,-52,112,-10 top=3.6 mat=hedge
+building rect=84,-40,98,14 h=10 mat=bldg2 floors=2
+building rect=70,-60,112,-52 h=16 mat=bldg1 floors=4
+building rect=70,14,90,60 h=16 mat=bldg3 floors=4
+building rect=90,14,112,36 h=12 mat=bldg4 floors=3
+tree at=60,-8.5
+tree at=50,8.5
+tree at=72,-50 base=2.5
+bush at=72.5,-46 base=2.5
+bush at=76.5,-50.5 base=2.5
+tree at=109,-50 base=2.5
+bush at=108.5,-46 base=2.5
+bush at=104.5,-50.5 base=2.5
+bush at=86,8
+tree at=83,11
+tree at=99.5,13
+bush at=103.5,12.5
+bush at=100,40
+bush at=106,44
+bush at=96,48
+tree at=102,52
+tree at=94,56
+tree at=109,57
+lamp at=68,-8.5
+lamp at=110,9
+sign at=44,-9 to=PARK dir=e
+sign at=72,-8.5 to=PARK dir=n
+sign at=100,-42 base=2.5 to=PARK dir=s
+sign at=116,-11 to=PLAZA dir=w
 
-# -------------------------------------------------------- the west street
-# From the plaza (x -42) to the mega ramp area (x -112).
-floor rect=-112,7,-42,12 mat=sidewalk
-floor rect=-112,-12,-42,-7 mat=sidewalk
-floor rect=-50,0,-46,1 mat=lane
-floor rect=-60,0,-56,1 mat=lane
-floor rect=-70,0,-66,1 mat=lane
-floor rect=-80,0,-76,1 mat=lane
-floor rect=-90,0,-86,1 mat=lane
-floor rect=-100,0,-96,1 mat=lane
-floor rect=-110,0,-106,1 mat=lane
-building rect=-108,-40,-90,-12 h=18 mat=bldg2 floors=4
-building rect=-88,-36,-72,-12 h=12 mat=bldg4 floors=3
-building rect=-108,12,-86,40 h=14 mat=bldg3 floors=3
-building rect=-84,12,-72,34 h=22 mat=bldg1 floors=5
-box rect=-96,-6.6,-91.8,-4.8 top=0.9 mat=yellow
-box rect=-95.2,-6.4,-92.8,-5 top=1.4 mat=glass
-lamp at=-60,-10
-lamp at=-84,10
-lamp at=-104,-10
+# ------------------------------------------------------- the west road
+# Plaza (x -46) -> mega ramp area (x -112): west past a planter ledge, a
+# bank in the bend, south up a 4 m hill (30 m, 7.6 deg) with a sloped
+# curb, west along the top (a rail), then the HILL GAP: a 4 m roll-in
+# (14 m, 16 deg) into a kicker (48 deg at the lip), over a 3 m table to
+# a landing, and the run-out turns west into the mega area. Short lands
+# on the table; lanes either side go round.
+zone rect=-112,-60,-46,60 fog=26,80 lod=48 blend=8
+floor rect=-70,-10,-42,10 mat=sidewalk
+floor rect=-112,-60,-70,60 mat=grass
+road path=-42,0,-77,0,-77,46,-104.5,46,-104.5,1,-114,1 width=12 r=8 edge=1 mat=road edgemat=sidewalk
+box rect=-66,-8.6,-54,-8 top=0.45 mat=granite grind=all
+slope rect=-84,-6,-81,5 y=0,0.9 up=w mat=darkgranite
+slope rect=-84,10,-70,40 y=0,4 up=s mat=asphalt
+slope rect=-70.6,10,-70,40 y=0.25,4.25 up=s grind=w mat=red
+box rect=-111,40,-70,52 top=4 mat=asphalt
+rail name=hilltoprail a=-96,4.55,48 b=-82,4.55,48 posts=3 mat=yellow
+slope rect=-111,26,-98,40 y=0,4 up=s mat=asphalt
+qp rect=-108,23,-101,26 face=s r=3 h=1.0 mat=ramp
+box rect=-108,20,-101,23 top=1.0 mat=parkconcrete grind=ew
+slope rect=-108,12,-101,20 y=0,1.0 up=s mat=ramp
+box rect=-112,12,-111,52 top=5.1 mat=hedge
+building rect=-98,-14,-84,40 h=10 mat=bldg4 floors=2
+building rect=-112,52,-70,60 h=14 mat=bldg2 floors=3
+building rect=-112,-60,-84,-14 h=18 mat=bldg3 floors=4
+building rect=-84,-60,-70,-14 h=12 mat=bldg1 floors=3
+tree at=-60,8.5
+tree at=-50,-8.5
+tree at=-72,50 base=4
+bush at=-72.5,46 base=4
+bush at=-76.5,50.5 base=4
+tree at=-109,50 base=4
+bush at=-108.5,46 base=4
+bush at=-86,-12
+tree at=-83,-12.5
+tree at=-100,-12
+bush at=-96,-12.5
+lamp at=-68,8.5
+sign at=-44,9 to=MEGA dir=w
+sign at=-72,8.5 to=MEGA dir=s
+sign at=-100,42 base=4 to=MEGA dir=n
+sign at=-114,-9 to=PLAZA dir=e
+gap name="HILL GAP" from=-109,22.5,-100,26.5 to=-109,10,-100,20.2
+
+# ========================================================== map edges
+# Natural edges all round: buildings, walls, hedges, grass hills. The
+# level bounds behind them are soft walls (no bounce, never a bail).
+# The plaza: the gaps between its buildings closed.
+box rect=-12,-60,-10,-48 top=3 mat=brick
+building rect=6,-60,32,-46 h=12 mat=bldg2 floors=3
+box rect=-46,38,-44,50 top=3 mat=brick
+box rect=-8,46,8,50 top=3 mat=brick
+box rect=44,38,46,50 top=3 mat=brick
+tree at=-4,43
+tree at=4,43
+building rect=-70,50,70,60 h=10 mat=bldg3 floors=2
+# The skatepark: buildings beyond the east fence, a grass hill south.
+building rect=198,-60,210,-10 h=18 mat=bldg4 floors=4
+building rect=198,-10,210,60 h=14 mat=bldg2 floors=3
+floor rect=112,46,198,60 mat=grass
+slope rect=112,50,198,56 y=0,3 up=s mat=earth
+box rect=112,56,198,60 top=3 mat=earth
+tree at=130,58 base=3
+tree at=150,57.5 base=3
+tree at=172,58 base=3
+tree at=190,57.5 base=3
+bush at=120,48
+bush at=164,48
+# The mega area: grass hills north, south and west.
+floor rect=-300,-60,-112,-50 mat=grass
+floor rect=-300,54,-112,60 mat=grass
+floor rect=-300,-50,-292,54 mat=grass
+slope rect=-292,-56,-112,-50 y=0,3 up=n mat=earth
+box rect=-300,-60,-112,-56 top=3 mat=earth
+slope rect=-292,54,-112,58 y=0,3 up=s mat=earth
+box rect=-300,58,-112,60 top=3 mat=earth
+slope rect=-298,-50,-292,54 y=0,3 up=w mat=earth
+box rect=-300,-56,-298,58 top=3 mat=earth
+tree at=-280,-58 base=3
+tree at=-250,-57.5 base=3
+tree at=-215,-58 base=3
+tree at=-160,-57.5 base=3
+tree at=-130,-58 base=3
+tree at=-280,59 base=3
+tree at=-245,59 base=3
+tree at=-150,59 base=3
+tree at=-299,0 base=3
+tree at=-299,30 base=3
 
 # ------------------------------------------------------ mega ramp area
 # Seen from far away: the draw distance opens out here, and distant
@@ -158,11 +254,72 @@ lift rect=-278,-23,-272,-17 spawn=megatop
 # The big bowl: 16 m of flat, 4 m transitions + 0.5 m vert, all round,
 # sunk into the ground in a 4.5 m pit, its deck flush with the floor.
 pit rect=-229.5,15.5,-200.5,44.5 floor=-4.5
+# The pit is 0.5 m wider than the bowl's deck all round (the gap shows
+# its skirt, not the sky); invisible ground covers that strip.
+box rect=-229.5,15.5,-200.5,16 base=-1 top=0 walls=none draw=0
+box rect=-229.5,44,-200.5,44.5 base=-1 top=0 walls=none draw=0
+box rect=-229.5,16,-229,44 base=-1 top=0 walls=none draw=0
+box rect=-201,16,-200.5,44 base=-1 top=0 walls=none draw=0
 corner at=-215,30 r0=8 r=4 h=4.5 base=-4.5 quad=all deck=2 mat=blue deckmat=parkconcrete
 tree at=-240,52
 tree at=-190,52
 lamp at=-176,-14
 lamp at=-260,-14
+
+# The channel: a long snake bowl sunk 2.5 m into the floor along the
+# run-out, 5 m of flat, round ends, a covered stretch (the tunnel: its
+# roof is high enough to air under).
+pit rect=-269.5,-10.5,-180.5,2.5 floor=-2.5
+box rect=-269.5,-10.5,-180.5,-10 base=-1 top=0 walls=none draw=0
+box rect=-269.5,2,-180.5,2.5 base=-1 top=0 walls=none draw=0
+box rect=-269.5,-10,-269,2 base=-1 top=0 walls=none draw=0
+box rect=-181,-10,-180.5,2 base=-1 top=0 walls=none draw=0
+qp rect=-263,-10,-187,-6.5 face=s r=2.5 h=2.5 base=-2.5 walls=none mat=blue sides=0 sag=0.12
+qp rect=-263,-1.5,-187,2 face=n r=2.5 h=2.5 base=-2.5 walls=none mat=blue sides=0 sag=0.12
+corner at=-263,-4 r0=2.5 r=2.5 h=2.5 base=-2.5 quad=nw deck=1 mat=blue deckmat=parkconcrete sag=0.12
+corner at=-263,-4 r0=2.5 r=2.5 h=2.5 base=-2.5 quad=sw deck=1 mat=blue deckmat=parkconcrete sag=0.12
+corner at=-187,-4 r0=2.5 r=2.5 h=2.5 base=-2.5 quad=ne deck=1 mat=blue deckmat=parkconcrete sag=0.12
+corner at=-187,-4 r0=2.5 r=2.5 h=2.5 base=-2.5 quad=se deck=1 mat=blue deckmat=parkconcrete sag=0.12
+box rect=-232,-11.5,-231,-10.5 top=4.5 mat=scaffold
+box rect=-219,-11.5,-218,-10.5 top=4.5 mat=scaffold
+box rect=-232,2.5,-231,3.5 top=4.5 mat=scaffold
+box rect=-219,2.5,-218,3.5 top=4.5 mat=scaffold
+box rect=-232,-11.5,-218,3.5 base=4.5 top=5.0 mat=slate
+
+# The launch: a 5 m deck (its lift pad beside it, south), a 16 m roll-in
+# (17 deg), a steep kicker (59 deg at the lip) and a landing 5 m on.
+box rect=-196,10,-188,20 top=5 mat=scaffold
+slope rect=-188,10,-172,20 y=0,5 up=w mat=ramp
+qp rect=-172,10,-169,20 face=w r=2.6 h=1.25 mat=ramp
+slope rect=-166,10,-152,20 y=0,3 up=w mat=ramp
+floor rect=-193,21,-188,25 mat=yellow
+lift rect=-193,21,-188,25 spawn=launchtop
+
+# The arch pipe: a 60 m half pipe (5 m walls, 1 m of vert, 10 m of
+# flat), open at both ends, under three arches. Pump to get out.
+qp rect=-190,28,-130,34 face=s r=4 h=5 mat=ramp
+qp rect=-190,44,-130,50 face=n r=4 h=5 mat=ramp
+box rect=-181,26,-179,27.5 top=12 mat=brick
+box rect=-181,50.5,-179,52 top=12 mat=brick
+box rect=-181,26,-179,52 base=12 top=13 mat=brick
+box rect=-161,26,-159,27.5 top=12 mat=brick
+box rect=-161,50.5,-159,52 top=12 mat=brick
+box rect=-161,26,-159,52 base=12 top=13 mat=brick
+box rect=-141,26,-139,27.5 top=12 mat=brick
+box rect=-141,50.5,-139,52 top=12 mat=brick
+box rect=-141,26,-139,52 base=12 top=13 mat=brick
+
+# Stands along the mega ramp, trees round the open floor.
+stairs rect=-262,-48,-222,-42 top=2.4 steps=4 down=s mat=slate
+stairs rect=-214,-48,-184,-42 top=2.4 steps=4 down=s mat=slate
+tree at=-280,20
+tree at=-270,44
+tree at=-250,30
+tree at=-125,-30
+tree at=-120,0
+bush at=-284,8
+bush at=-262,48
+bush at=-118,-40
 
 # ------------------------------------------------------------ skatepark
 # Behind a low fence, gate on the street side (z -10..10).
@@ -210,9 +367,31 @@ rail name=boxrail a=150,1.25,-3.6 b=150,1.25,3.6 mat=yellow
 rail name=longrail a=122,0.55,6 b=142,0.55,6 posts=5 mat=yellow
 box rect=124,16,140,16.8 top=0.45 mat=granite grind=all
 
-# The small jump: a kicker and a landing ramp, a 4.7 m gap.
-qp rect=158,18,161,22 face=w r=3.5 h=0.9 mat=ramp
-slope rect=165,18,171,22 y=0,0.9 up=w mat=ramp
+# The small jump, ridden west on the way back from the east quarter: a
+# kicker and a landing ramp, a 4.7 m gap.
+qp rect=168,18,171,22 face=e r=3.5 h=0.9 mat=ramp
+slope rect=158,18,164,22 y=0,0.9 up=e mat=ramp
+
+# Lines. Eastbound: the long rail, then the RAIL GAP: a kicker, a 2.5 m
+# table whose two long edges are grindable ledges (grind the middle of
+# the gap; come up short and you land on it), a landing; at full pushing
+# speed you clear the table. Then into the
+# east quarter. Back west: the pyramid or the small jump, the ledge,
+# the bowls. North: the big jump's run-out to a manual pad and the
+# corner bank.
+qp rect=158,9,161,13 face=w r=2.5 h=0.8 mat=ramp
+box rect=161,9,163.5,13 top=0.8 mat=granite grind=ns
+slope rect=163.5,9,169.5,13 y=0,0.8 up=w mat=ramp
+qp rect=186,-30,192,30 face=w r=2.5 h=3.0 mat=ramp
+box at=178,34 size=4,4 top=1.0 mat=parkconcrete grind=all
+slope rect=176,28,180,32 y=0,1.0 up=s mat=ramp
+slope rect=176,36,180,40 y=0,1.0 up=n mat=ramp
+slope rect=172,32,176,36 y=0,1.0 up=e mat=ramp
+slope rect=180,32,184,36 y=0,1.0 up=w mat=ramp
+box rect=168,-12,178,-8 top=0.2 mat=darkgranite grind=all
+slope rect=179,-45.6,187,-38 y=0,1.5 up=n mat=parkconcrete
+bench at=176,4 size=2.6,0.6 grind=ns
+bench at=140,-6 size=2.6,0.6 grind=ns
 
 # Bowls (south), sunk into the floor: each sits in a pit 2 m deep, its
 # decks flush with the ground, so you roll straight up to the coping and
@@ -236,6 +415,9 @@ lamp at=114,12
 tree at=190,-40
 tree at=190,40
 tree at=142,40
+tree at=196.8,-30
+tree at=196.8,0
+tree at=196.8,30
 
 spawn name=plaza at=-14,0,22 yaw=0
 spawn name=tier at=0,1.0,-28 yaw=180
@@ -248,6 +430,7 @@ spawn name=parkrail at=108,0,6 yaw=-90
 area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
 spawn name=megatop at=-276,20,-30 yaw=-90
+spawn name=launchtop at=-193,5,15 yaw=-90
 spawn name=bigbowl at=-215,0,16.8 yaw=180
 area id=mega name="MEGA RAMP TOP" spawn=megatop
 area id=bigbowl name="BIG BOWL" spawn=bigbowl
@@ -257,11 +440,13 @@ gap name="TIER DROP" from=-24,-14,24,-12 to=-24,-11.5,24,6
 gap name="BIG WEST SET" from=-38,-34,-28,-25 to=-39,-16,-27,-2
 gap name="TERRACE STAIRS" from=12,-40,22,-29 to=11,-24,23,-14
 gap name="BIG JUMP" from=141,-22,145.4,-12 to=149.3,-22,163,-12
-gap name="SMALL JUMP" from=157,17,161.2,23 to=163,17,173,23
+gap name="SMALL JUMP" from=167.8,17,173,23 to=155,17,165,23
+gap name="RAIL GAP" from=157,8,160.9,14 to=163.4,8,170.5,14
 gap name="PARK STAIRS" from=156,-40,168,-33.5 to=155,-29.6,169,-18
 gap name="ROUND BOWL" from=153.5,28.5,166.5,41.5 to=153.5,28.5,166.5,41.5 hidden=1
 gap name="MEGA GAP" from=-224,-37,-215.5,-23 to=-205,-37,-176,-23
 gap name="GIANT QUARTER" from=-172,-41,-161,-19 to=-172,-41,-161,-19 hidden=1
+gap name="LAUNCH" from=-173,9,-169,21 to=-166.5,9,-150,21
 gap name="BIG BOWL" from=-229.5,15.5,-200.5,44.5 to=-229.5,15.5,-200.5,44.5 hidden=1
 
 challenge name="PLAZA WARM-UP" area=plaza type=score target=5000 time=90 spawn=plaza at=-4,0,22 intro="SCORE 5,000 POINTS|BEFORE THE CLOCK RUNS OUT."
@@ -290,26 +475,51 @@ fly eye=27,3,-12 look=10,0,4
 fly eye=12,3,14 look=-6,0,18
 fly eye=0,3,24 look=0,1,4
 fly eye=36,3,0 look=60,1,0
-fly eye=100,3.5,0 look=130,1,0
+fly eye=70,3,0 look=78,1,-20
+fly eye=77,4,-18 look=77,3,-46
+fly eye=79,5.5,-46 look=104,3,-46
+fly eye=104,5.5,-43 look=104,1,-20
+fly eye=104,3,-14 look=120,1,0
 fly eye=118,8,-16 look=150,1,-17
 fly eye=146,5,-26 look=126,1,-37
 fly eye=165,3,-26 look=162,1,-40
+fly eye=184,4,-12 look=170,1,-10
 fly eye=186,4,-5 look=160,1,0
 fly eye=176,3,14 look=150,1,20
 fly eye=142,4,22 look=127,0,33
 fly eye=150,5,28 look=160,0,35
 fly eye=166,4,44 look=150,1,30
-fly eye=118,3,4 look=100,1,0
+fly eye=184,4,40 look=178,1,30
+fly eye=180,4,12 look=150,1,11
+fly eye=150,3,10 look=120,1,6
+fly eye=116,3,2 look=104,1,-10
+fly eye=104,4,-26 look=104,3,-46
+fly eye=100,5.5,-46 look=77,3,-46
+fly eye=77,5.5,-44 look=77,1,-10
+fly eye=77,3,-6 look=50,1,0
 fly eye=40,3,0 look=0,1,0
-fly eye=-40,3,0 look=-80,1,0
-fly eye=-110,4,-2 look=-145,3,-30
+fly eye=-40,3,0 look=-77,1,0
+fly eye=-72,3,0 look=-77,2,30
+fly eye=-77,5,20 look=-77,5,46
+fly eye=-80,7,46 look=-104,5,46
+fly eye=-104,7.5,43 look=-104,1,20
+fly eye=-104,4,22 look=-104,1,0
+fly eye=-108,3,4 look=-145,3,-30
 fly eye=-140,10,-30 look=-180,2,-30
 fly eye=-200,10,-14 look=-230,2,-30
 fly eye=-268,24,-30 look=-200,4,-30
 fly eye=-262,22,-30 look=-150,6,-30
 fly eye=-232,6,-30 look=-180,2,-30
+fly eye=-250,4,-14 look=-200,-1,-4
 fly eye=-190,10,-10 look=-215,0,30
 fly eye=-215,6,8 look=-215,-3,30
 fly eye=-190,8,40 look=-225,0,25
-fly eye=-140,4,10 look=-100,1,0
+fly eye=-192,7,15 look=-150,2,15
+fly eye=-150,6,40 look=-185,1,39
+fly eye=-140,4,10 look=-112,1,1
+fly eye=-112,3,1 look=-104,1,30
+fly eye=-104,6,30 look=-104,5,46
+fly eye=-100,7.5,46 look=-77,5,46
+fly eye=-77,7,44 look=-77,1,10
+fly eye=-77,3,4 look=-50,1,0
 fly eye=-60,3,0 look=0,1,0

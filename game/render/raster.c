@@ -554,6 +554,23 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
 
 const r_stats_t *r_stats(void) { return &s_stats; }
 
+bool r_project(vec3_t p, float *sx, float *sy, float *iw) {
+  vec4_t c = m4_mul_point(&s_vp, p);
+  if (c.w < s_cam.near || c.w > s_cam.fog_end) return false;
+  float k = 1.0f / c.w;
+  *sx = (c.x * k + 1.0f) * (0.5f * FB_W);
+  *sy = (1.0f - c.y * k) * (0.5f * FB_H);
+  *iw = k;
+  return true;
+}
+
+bool r_band_hidden(const surface_t *band, int x, int y, float iw) {
+  if (x < 0 || x >= FB_W || y < band->y0 || y >= band->y0 + band->h)
+    return false;
+  int d = (int)(iw * s_depth_scale);
+  return s_band_z[(y - band->y0) * FB_W + x] > d;
+}
+
 void r_fill_test_triangle(const float xy[3][2], const float iw[3],
                           color_t color) {
   int32_t X[3], Y[3];

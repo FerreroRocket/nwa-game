@@ -129,7 +129,7 @@ int main(int argc, char **argv) {
   game_init(0);
   game_debug_fly(level);
   FILE *out = csv ? fopen(csv, "w") : NULL;
-  if (out) fprintf(out, "frame,est_ms,tris,queued,scanned,covered,tests\n");
+  if (out) fprintf(out, "frame,est_ms,tris,queued,scanned,covered,tests,eye_x,eye_z\n");
   double worst = 0, sum = 0;
   int worst_f = 0, n = 0;
   uint32_t max_queued = 0, dropped = 0;
@@ -146,9 +146,13 @@ int main(int argc, char **argv) {
       worst_w = w;
     }
     sum += ms;
-    if (out)
-      fprintf(out, "%d,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f\n", n, ms, w.tris,
-              w.queued, w.scanned, w.covered, w.tests);
+    if (out) {
+      float eye[3], look[3];
+      game_debug_fly_view(eye, look);
+      fprintf(out, "%d,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.1f,%.1f\n", n, ms,
+              w.tris, w.queued, w.scanned, w.covered, w.tests, eye[0],
+              eye[2]);
+    }
     n++;
   }
   if (out) fclose(out);

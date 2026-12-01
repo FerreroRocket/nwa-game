@@ -1894,7 +1894,7 @@ static void test_title_and_pause(void) {
   (game_init)(0);
   game_debug_fly("city");
   int frames = 0;
-  while (!game_debug_fly_done() && frames < 5000) {
+  while (!game_debug_fly_done() && frames < 12000) {
     game_frame(0);
     frames++;
   }
@@ -2053,6 +2053,9 @@ static void test_city_fuzz(void) {
         }
       }
     }
+    if (getenv("SIM_TRACE") && (m.cam_bad || m.below_ground))
+      printf("city fuzz run %d from %s: camera %d, below %d\n", run,
+             sp->name, m.cam_bad, m.below_ground);
     cam_bad += m.cam_bad;
     below += m.below_ground;
     landings += m.sk.landings;
@@ -2526,6 +2529,144 @@ static void test_park_challenges(void) {
   park_set_level(&k_level_lab);
 }
 
+/* ------------------------------------------------- roads and jumps ---- */
+
+static int city_gap(const char *name) {
+  for (int i = 0; i < k_level_city.n_gaps; i++)
+    if (!strcmp(k_level_city.gaps[i].name, name)) return i;
+  return -1;
+}
+
+/* A straight ride from (x, y, z) facing yaw (radians; no steering): `pushes`
+ * pushes (all of them if < 0: OK held throughout) while push(sk) allows,
+ * until done(sk) or `frames`. Reports the frames taken, the speed then,
+ * the first landing after an air (*land: x and z), the bails and whether
+ * the gap `gap` was cleared. */
+typedef bool (*where_fn)(const skater_t *sk);
+typedef struct {
+  int frames, bails, grinds;
+  float speed, top_speed, land_x, land_z, air_y;
+  bool gap;
+} ride_t;
+static ride_t ride_line(float x, float y, float z, float yaw, int pushes,
+                        where_fn push, where_fn done, int frames, int gap) {
+  ride_t r = {0};
+  s_save_len = 0;
+  (game_init)(0);
+  game_start_level("city");
+  game_debug_place(x, y, z, yaw);
+  int started = 0;
+  bool was_pushing = false, flew = false, landed = false;
+  int f;
+  for (f = 0; f < frames; f++) {
+    const skater_t *sk = game_skater();
+    bool pushing = sk->push_t >= 0.0f;
+    if (pushing && !was_pushing) started++;
+    was_pushing = pushing;
+    buttons_t held = 0;
+    if ((pushes < 0 || (started < pushes && !pushing)) && push(sk))
+      held = BTN_OK;
+    game_frame(held);
+    if (getenv("RIDE_TRACE") && f % 10 == 0)
+      printf("  %d: %.1f %.1f %.1f v %.1f g%d grind %d bails %u\n", f,
+             sk->pos.x, sk->pos.y, sk->pos.z, skater_speed(sk), sk->grounded,
+             sk->grind, sk->bails);
+    float sp = skater_speed(sk);
+    if (sp > r.top_speed) r.top_speed = sp;
+    if (!sk->grounded && sk->grind < 0) {
+      flew = true;
+      if (sk->pos.y > r.air_y) r.air_y = sk->pos.y;
+    }
+    if (flew && !landed && (sk->grounded || sk->grind >= 0)) {
+      landed = true;
+      r.land_x = sk->pos.x;
+      r.land_z = sk->pos.z;
+    }
+    if (gap >= 0 && game_chal()->last_gap == gap) r.gap = true;
+    if (done(sk)) break;
+  }
+  r.frames = f;
+  r.speed = skater_speed(game_skater());
+  r.bails = (int)game_skater()->bails;
+  r.grinds = (int)game_skater()->grinds;
+  return r;
+}
+
+static bool always(const skater_t *sk) { (void)sk; return true; }
+static bool east_hilltop(const skater_t *sk) { return sk->pos.z < -42.0f; }
+static bool west_hilltop(const skater_t *sk) { return sk->pos.z > 42.0f; }
+static bool east_hill_foot(const skater_t *sk) { return sk->pos.z > -19.0f; }
+static bool west_on_top(const skater_t *sk) { return sk->pos.z > 40.0f; }
+static bool west_run_out(const skater_t *sk) { return sk->pos.z < 2.0f; }
+static bool on_launch_deck(const skater_t *sk) { return sk->pos.x < -188.0f; }
+static bool launch_done(const skater_t *sk) { return sk->pos.x > -140.0f; }
+static bool before_rail_gap(const skater_t *sk) { return sk->pos.x < 156.0f; }
+static bool rail_gap_done(const skater_t *sk) { return sk->pos.x > 180.0f; }
+
+/* The roads' hills feel right: pushing (OK held) gets up each climb in
+ * a few seconds; rolling from a stop at the top of each descent arrives
+ * fast. The jumps: HILL GAP (west road) and the LAUNCH (mega area) are
+ * cleared from a standing start at the top, with a push or two; the
+ * RAIL GAP (skatepark) at pushing speed. No bails anywhere. */
+static void test_city_roads(void) {
+  ride_t up = ride_line(77.0f, 0.0f, -6.0f, 0.0f, -1, always, east_hilltop,
+                        900, -1);
+  printf("roads: east climb (2.5 m, 4.8 deg) pushing %.1f s, %.1f m/s at the "
+         "top", up.frames / 30.0f, up.speed);
+  CHECK(up.frames < 300 && up.bails == 0 && up.speed > 4.0f);
+  ride_t upw = ride_line(-77.0f, 0.0f, 6.0f, M_PI_F, -1, always,
+                         west_hilltop, 900, -1);
+  printf("; west climb (4 m, 7.6 deg) %.1f s, %.1f m/s", upw.frames / 30.0f,
+         upw.speed);
+  CHECK(upw.frames < 300 && upw.bails == 0 && upw.speed > 4.0f);
+  ride_t down = ride_line(104.5f, 2.5f, -44.0f, M_PI_F, 1, always,
+                          east_hill_foot, 600, -1);
+  printf("; east descent (7.1 deg) after one push on top: %.1f m/s at the "
+         "foot\n", down.speed);
+  CHECK(down.bails == 0 && down.speed > 5.5f);
+
+  int hg = city_gap("HILL GAP");
+  CHECK(hg >= 0);
+  printf("roads: HILL GAP");
+  for (int pushes = 1; pushes <= 3; pushes++) {
+    ride_t r = ride_line(-104.5f, 4.0f, 47.0f, 0.0f, pushes, west_on_top,
+                         west_run_out, 600, hg);
+    printf(" %d push%s: %.1f m/s, lands z %.1f, %.1f m up%s;", pushes,
+           pushes == 1 ? "" : "es", r.top_speed, r.land_z, r.air_y,
+           r.gap ? "" : " (short)");
+    CHECK(r.bails == 0);
+    CHECK(r.gap);
+  }
+  printf("\n");
+
+  int lg = city_gap("LAUNCH");
+  CHECK(lg >= 0);
+  printf("mega: LAUNCH");
+  for (int pushes = 1; pushes <= 3; pushes++) {
+    ride_t r = ride_line(-195.0f, 5.0f, 15.0f, -0.5f * M_PI_F, pushes,
+                         on_launch_deck, launch_done, 600, lg);
+    printf(" %d push%s: %.1f m/s, lands x %.1f, %.1f m up%s;", pushes,
+           pushes == 1 ? "" : "es", r.top_speed, r.land_x, r.air_y,
+           r.gap ? "" : " (short)");
+    CHECK(r.bails == 0 && r.gap);
+  }
+  printf("\n");
+
+  int rg = city_gap("RAIL GAP");
+  CHECK(rg >= 0);
+  printf("park: RAIL GAP");
+  for (int pushes = 2; pushes <= 5; pushes++) {
+    ride_t r = ride_line(130.0f, 0.0f, 11.0f, -0.5f * M_PI_F, pushes, before_rail_gap,
+                         rail_gap_done, 600, rg);
+    printf(" %d pushes: %.1f m/s, lands x %.1f%s;", pushes, r.top_speed,
+           r.land_x, r.gap ? "" : " (on the table)");
+    CHECK(r.bails == 0);
+    if (pushes >= 4) CHECK(r.gap); /* full pushing speed */
+  }
+  printf("\n");
+  park_set_level(&k_level_lab);
+}
+
 /* The mega ramp: MEGA GAP straight down the run; GIANT GRAB with an indy
  * held over the giant quarter pipe's coping. */
 static void test_mega_challenges(void) {
@@ -2684,31 +2825,38 @@ static void test_play_queue_headroom(void) {
   CHECK(s_play_queue_peak <= R_TRIS_HEADROOM * R_MAX_TRIS);
 }
 
-/* The lift: stopping on its pad carries you to the top of the tower; the
- * pause menu's TELEPORT TO TOP goes there at once. */
+/* The lifts: stopping on a pad carries you to the top of its tower; the
+ * pause menu's TELEPORT TO TOP goes to the first one's at once. */
 static void test_lift_and_teleport(void) {
   const level_t *lv = &k_level_city;
-  CHECK(lv->n_lifts == 1);
-  const lvl_lift_t *l = &lv->lifts[0];
-  const lvl_spawn_t *top = &lv->spawns[l->spawn];
-  s_save_len = 0;
-  (game_init)(0);
-  game_start_level("city");
-  game_debug_place((l->x0 + l->x1) * 0.5f, 0.0f, (l->z0 + l->z1) * 0.5f, 0);
-  game_frame(0);
-  CHECK(game_on_lift());
-  int frames = 0;
-  while (game_on_lift() && frames < 400) {
-    game_frame(BTN_OK); /* no effect while lifted */
-    frames++;
+  CHECK(lv->n_lifts == 2); /* the mega ramp's tower, the launch's deck */
+  for (int li = 0; li < lv->n_lifts; li++) {
+    const lvl_lift_t *l = &lv->lifts[li];
+    const lvl_spawn_t *top = &lv->spawns[l->spawn];
+    s_save_len = 0;
+    (game_init)(0);
+    game_start_level("city");
+    game_debug_place((l->x0 + l->x1) * 0.5f, 0.0f, (l->z0 + l->z1) * 0.5f, 0);
+    game_frame(0);
+    CHECK(game_on_lift());
+    int frames = 0;
+    while (game_on_lift() && frames < 400) {
+      game_frame(BTN_OK); /* no effect while lifted */
+      frames++;
+    }
+    const skater_t *sk = game_skater();
+    CHECK(!game_on_lift() && near_eq(sk->pos.y, top->y, 1e-3f) &&
+          near_eq(sk->pos.x, top->x, 1e-3f) &&
+          near_eq(sk->pos.z, top->z, 1e-3f));
+    printf("%slift %d: %.1f s up to %.0f m", li ? ", " : "", li,
+           frames / 30.0f, top->y);
+    /* It stands on the deck (and isn't instantly lifted again). */
+    for (int i = 0; i < 10; i++) game_frame(0);
+    CHECK(sk->grounded && near_eq(sk->pos.y, top->y, 1e-3f) &&
+          !game_on_lift());
   }
-  const skater_t *sk = game_skater();
-  CHECK(!game_on_lift() && near_eq(sk->pos.y, top->y, 1e-3f) &&
-        near_eq(sk->pos.x, top->x, 1e-3f) && near_eq(sk->pos.z, top->z, 1e-3f));
-  printf("lift: %.1f s up to %.0f m\n", frames / 30.0f, top->y);
-  /* It stands on the tower's deck (and isn't instantly lifted again). */
-  for (int i = 0; i < 10; i++) game_frame(0);
-  CHECK(sk->grounded && near_eq(sk->pos.y, top->y, 1e-3f) && !game_on_lift());
+  printf("\n");
+  const lvl_spawn_t *top = &lv->spawns[lv->lifts[0].spawn];
   /* Teleport: from the plaza, pause, down to TELEPORT TO TOP. */
   (game_init)(0);
   game_start_level("city");
@@ -2822,7 +2970,7 @@ static void test_city_no_cracks(void) {
   int cracks = 0, frames = 0;
   (game_init)(0);
   game_debug_fly("city");
-  while (!game_debug_fly_done() && frames < 6000) {
+  while (!game_debug_fly_done() && frames < 12000) {
     game_frame(0);
     if (frames++ % 20) continue;
     CHECK(render_game(fb));
@@ -2834,16 +2982,22 @@ static void test_city_no_cracks(void) {
             fb[y][x + 1] != sky) {
           cracks++;
           if (getenv("CRACK_TRACE"))
-            printf("crack frame %d at %d,%d  around %04x %04x %04x %04x sky %04x\n",
-                   frames - 1, x, y, fb[y - 1][x], fb[y + 1][x], fb[y][x - 1],
-                   fb[y][x + 1], sky);
+          {
+            float e[3], l[3];
+            game_debug_fly_view(e, l);
+            printf("crack frame %d at %d,%d eye %.0f %.0f %.0f look %.0f %.0f %.0f\n",
+                   frames - 1, x, y, e[0], e[1], e[2], l[0], l[1], l[2]);
+          }
         }
   }
   printf("city cracks: %d isolated sky pixels in %d frames\n", cracks,
          frames / 20);
   /* A few remain where neighbouring solids meet without shared vertices
-   * (NOTES.md); this keeps it from growing. */
-  CHECK(cracks <= 12);
+   * (NOTES.md); this keeps it from growing. The test also counts real
+   * one-pixel openings far away (under an arch's lintel, between a tree's
+   * crown and trunk), more of them since the roads and the mega area's
+   * arches and channel (checked by eye: none is a hole in the ground). */
+  CHECK(cracks <= 20);
   park_set_level(&k_level_lab);
 }
 
@@ -3136,6 +3290,7 @@ int main(void) {
   test_poles_block();
   test_park_challenges();
   test_mega_challenges();
+  test_city_roads();
   test_plaza_challenges();
   test_play_queue_headroom();
   test_all_challenges_proved();

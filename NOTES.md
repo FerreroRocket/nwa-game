@@ -404,20 +404,57 @@
   one has none); PLAZA WARM-UP 2,500/120 s -> 5,000/90 s (single
   kickflips reach 2,250). Estimated worst frame still 23.0 ms; binary
   260.0 KB (4 sectors, ~2.1 KB left).
+- 2026-12-01: **Winding roads, map edges, more in the park and mega
+  area** (top-down plan approved first). The straight streets are gone:
+  each road climbs a hill out of the plaza and comes down into its
+  destination, round a block that hides the next part. East: planter
+  ledge, bank, 2.5 m hill (4.8 deg up, sloped red curb), ledge and rail on
+  top, 7.1 deg descent, bank, the gate. West: 4 m hill (7.6 deg) with a
+  curb and a rail on top, then HILL GAP (16 deg roll-in, 48 deg kicker, a
+  3 m table, a landing; 1-3 pushes on top clear it 2.3-3.3 m up).
+  Pushing up either climb takes ~6 s. Curved road paint (`road` kind),
+  trees, bushes and 8 signposts (PLAZA / PARK / MEGA, the name over the
+  board within 28 m, hidden behind scenery) share one mesh per kind,
+  placed as instances. Edges: plaza gaps closed, buildings beyond the
+  park's east fence (bounds x 200 -> 210), grass hills round the park's
+  south and the mega area; the level bounds are now soft (no bounce,
+  never a bail). Park: RAIL GAP (kicker, a table with grindable edges,
+  landing; full pushing speed clears it), a 60 m east quarter to turn
+  on, a pyramid, the small jump turned to ride west (a loop: long rail ->
+  rail gap -> east quarter -> pyramid / small jump -> ledge), a manual
+  pad, a corner bank, benches. Mega: the channel (88 m snake run sunk
+  2.5 m, round ends, a roofed stretch), the LAUNCH (5 m deck with its
+  own lift, 17 deg roll-in, 59 deg kicker, landing; 1-3 pushes clear
+  it), the arch pipe (60 m half pipe, 5 m walls, under three arches),
+  stands along the mega ramp. No full pipe: still needs ceiling physics.
+  Draw distance: roads 26-80 m (was 14-46), plaza and park 20-64 m,
+  distant buildings drop their windows (LOD) past 40-48 m; the fog fades
+  to the flat sky colour. Fixed: the big bowl's pit was 0.5 m wider than
+  its deck (a fall-through strip; invisible ground now covers it). Tests:
+  climbs, descent and the three jumps (`test_city_roads`), both lifts,
+  converter tests for road/bush/sign/sag. Before -> after: worst
+  estimated frame 23.0 -> 25.4 ms (limit 33; plaza 24.1, east road 25.4,
+  park 24.8, west road 24.5, mega 25.0); triangle queue peak 690 -> 951
+  of 1280 on the fly-through (74%), 529 -> 893 in play; static RAM
+  64,284 -> 64,368 B; binary 260.0 -> 343.1 KB (4 -> 6 sectors, budget
+  1 MiB). All 11 challenges still completed by tests; goldens re-recorded
+  for the three city replays (same runs, more scenery in the distance).
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
 Frame times are estimates (`tests/bench.c`, calibrated on one N0120
 measurement), along the city fly-through; RAM and flash are for the
 whole app (at the audit: static RAM 45.8 KB of 100 KiB; binary ~257 KB =
-4 flash sectors; triangle queue peak 690 of 768. Now: 64.3 KB; 260.0 KB,
-~2.1 KB from a 5th sector; 690 of 1280).
+4 flash sectors; triangle queue peak 690 of 768. Now, after the roads:
+64.4 KB; 343.1 KB, 6 sectors; 951 of 1280).
 
 | Area | Worst frame (est.) | Challenges |
 |------|-------------------|------------|
-| Plaza | 23.0 ms (overall worst) | 4: warm-up, stair kickflip, west rail, combo starter |
-| Skatepark | 22.2 ms | 4: park session, big jump, bowl grab, long rail |
-| Mega ramp area | 20.1 ms (21.2 at its entrance) | 3: mega gap, giant grab, big bowl session |
+| Plaza | 24.1 ms (23.0 at the audit) | 4: warm-up, stair kickflip, west rail, combo starter |
+| East road | 25.4 ms (overall worst) | - (HILL GAP is on the west road) |
+| Skatepark | 24.8 ms | 4: park session, big jump, bowl grab, long rail |
+| West road | 24.5 ms | - |
+| Mega ramp area | 25.0 ms (queue peak 951) | 3: mega gap, giant grab, big bowl session |
 | Full pipe (7d) | not built | - |
 
 Fixed since the audit: all three bowls sunk into the ground; bowl airs no
@@ -436,11 +473,17 @@ To do:
   their times are a floor (WARM-UP 13 s of 90, COMBO STARTER 13 s, PARK
   SESSION 34 s of 120, BIG BOWL SESSION 48 s of 90). Play them on the
   calculator.
-- Flash: ~2.1 KB left in the 4th sector (the next change likely takes a
-  5th); measure the real free flash.
+- Flash: 343 KB = 6 sectors of the 1 MiB budget; measure the real free
+  flash.
+- Play-test the roads on the calculator: climb and descent feel, HILL
+  GAP, LAUNCH, RAIL GAP (only tested by straight scripted rides), sign
+  labels. The mega area's queue peak (951, 74%) is the closest to the
+  75% gate: add little more there without trimming something.
 - Saves: unchecked after a reset or firmware update, and after adding
   Python scripts once the save exists.
-- Smaller: 3 one-pixel cracks remain (city fly-through); `make test`
+- Smaller: up to 20 isolated sky pixels over the (longer) city
+  fly-through, most of them real one-pixel openings far away (under the
+  arches, between a tree's crown and trunk), not holes; `make test`
   reports frame time but not RAM (`make bench` does); 7d full pipe needs
   wall/ceiling physics; CI actions use deprecated Node 20;
   `tools/__pycache__/*.pyc` is tracked in git and changes on every build
@@ -473,8 +516,18 @@ To do:
 - Poles and trunks are square colliders (the board's radius makes them
   ~0.8 m wide); a pole between the camera and the rider pulls the camera
   in.
-- About 3 one-pixel cracks remain over the city fly-through, where
-  neighbouring solids meet without shared vertices.
+- A few one-pixel cracks remain over the city fly-through, where
+  neighbouring solids meet without shared vertices; the crack test also
+  counts real one-pixel openings (cap 20).
+- Hills run straight (colliders are axis-aligned); the bends are flat and
+  only look curved (paint, banks, trees). A rider placed at a dead stop
+  on a slope stays put (the board's up starts flat); riding onto one is
+  fine.
+- Kickers whose lip is under ~45 deg don't launch onto a flat table
+  behind them (the board snaps across: SNAP_MAX_TURN 40 deg), so the
+  HILL GAP and RAIL GAP kickers are 47-48 deg.
+- RAIL GAP is small (3 m): with no roll-in, the park's top speed (8.5
+  m/s) carries ~4 m off a kicker.
 - "End to end" grinds allow 1.5 m of slack at each end (the lock-on needs
   the board coming down, so a lock right at the end is hard).
 - The big jump: one push lands 1.2 m onto the table, three (the most

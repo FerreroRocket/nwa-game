@@ -731,6 +731,10 @@ bool game_on_lift(void) { return s.lift >= 0; }
 int game_marker(void) { return s.marker_in; }
 int game_state(void) { return (int)s.state; }
 void game_debug_fly(const char *level) { start_fly(level_by_name(level)); }
+void game_debug_fly_view(float eye[3], float look[3]) {
+  eye[0] = s.fly_eye.x, eye[1] = s.fly_eye.y, eye[2] = s.fly_eye.z;
+  look[0] = s.fly_look.x, look[1] = s.fly_look.y, look[2] = s.fly_look.z;
+}
 bool game_debug_fly_done(void) { return s.fly_done; }
 void game_debug_place(float x, float y, float z, float yaw) {
   skater_reset(&s.sk, x, z, yaw);
@@ -881,6 +885,55 @@ static void draw_markers(const level_t *lv) {
   }
 }
 
+/* Signpost labels this frame: the nearest few signs in view, each written
+ * over its board unless the scene in front of the anchor hides it
+ * (decided in the band holding the anchor; bands run top to bottom). */
+#define SIGN_LABEL_DIST 28.0f
+#define MAX_SIGN_LABELS 4
+static struct {
+  const char *text;
+  int x, y;  /* anchor: the label's top centre */
+  float iw;
+  int8_t shown; /* -1: not decided yet, 0: hidden, 1: drawn */
+} s_labels[MAX_SIGN_LABELS];
+static int s_n_labels;
+
+static void find_sign_labels(const level_t *lv, vec3_t eye) {
+  s_n_labels = 0;
+  for (int i = 0; i < lv->n_signs && s_n_labels < MAX_SIGN_LABELS; i++) {
+    const lvl_sign_t *sg = &lv->signs[i];
+    float dx = sg->x - eye.x, dz = sg->z - eye.z;
+    if (dx * dx + dz * dz > SIGN_LABEL_DIST * SIGN_LABEL_DIST) continue;
+    float sx, sy, iw;
+    if (!r_project(v3(sg->x, sg->y, sg->z), &sx, &sy, &iw)) continue;
+    if (sx < 0.0f || sx >= (float)FB_W || sy < 0.0f || sy >= (float)FB_H)
+      continue;
+    s_labels[s_n_labels].text = sg->text;
+    s_labels[s_n_labels].x = (int)sx;
+    s_labels[s_n_labels].y = (int)sy;
+    s_labels[s_n_labels].iw = iw;
+    s_labels[s_n_labels].shown = -1;
+    s_n_labels++;
+  }
+}
+
+static void draw_sign_labels(const surface_t *sf) {
+  for (int i = 0; i < s_n_labels; i++) {
+    if (s_labels[i].shown < 0) {
+      if (s_labels[i].y < sf->y0 || s_labels[i].y >= sf->y0 + sf->h) continue;
+      s_labels[i].shown =
+          !r_band_hidden(sf, s_labels[i].x, s_labels[i].y, s_labels[i].iw);
+    }
+    if (!s_labels[i].shown) continue;
+    int w = text_width(s_labels[i].text);
+    int x = s_labels[i].x - w / 2, y = s_labels[i].y - 7;
+    if (x < 3) x = 3;
+    if (x > FB_W - 3 - w) x = FB_W - 3 - w;
+    fill_rect(sf, x - 2, y - 2, w + 4, TEXT_GLYPH_H + 4, RGB565(24, 64, 40));
+    text_draw(sf, x, y, s_labels[i].text, RGB565(240, 240, 230));
+  }
+}
+
 static void render_scene(void) {
   r_camera_t cam;
   bool skater = true;
@@ -912,6 +965,8 @@ static void render_scene(void) {
   cam.sky = SKY;
   r_begin(&cam);
   draw_level(s.lv, cam.eye, lod);
+  s_n_labels = 0;
+  if (s.state == ST_PLAY) find_sign_labels(s.lv, cam.eye);
   draw_markers(s.lv);
   if (skater) draw_skater(&s.sk, &s.tricks, &s.rig);
 }
@@ -1438,6 +1493,7 @@ static void emit_band(const surface_t *band, void *ctx) {
       if (s.fly_done) draw_card(band);
       break;
     case ST_PLAY:
+      draw_sign_labels(band);
       draw_hud(band);
       if (s.chal.active >= 0) draw_challenge_hud(band);
       if (s.marker_in >= 0 && s.chal.active < 0 && s.banner_t <= 0.0f &&

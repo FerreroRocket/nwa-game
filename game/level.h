@@ -149,6 +149,12 @@ typedef struct {
   float ex, ey, ez, tx, ty, tz;
 } lvl_fly_t;
 
+/* A signpost's label: drawn over the board when you're near. */
+typedef struct {
+  const char *text;
+  float x, y, z;
+} lvl_sign_t;
+
 typedef struct {
   const char *name;
   float x0, z0, x1, z1; /* bounds: the world ends here (walls) */
@@ -183,6 +189,8 @@ typedef struct {
   uint8_t n_holes;
   const lvl_fly_t *fly;
   uint16_t n_fly;
+  const lvl_sign_t *signs;
+  uint8_t n_signs;
 } level_t;
 
 extern const level_t k_level_lab;  /* the test park (tests, replays) */

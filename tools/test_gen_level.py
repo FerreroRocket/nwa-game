@@ -232,5 +232,49 @@ class Output(unittest.TestCase):
         self.assertEqual(text, cur, "game/level_data.c is stale: run make")
 
 
+
+class Scenery(unittest.TestCase):
+    def test_road_paint(self):
+        # an L: east along z 0, then north; 4 m wide, corner radius 3,
+        # a 1 m edge; square ends (nothing west of x -10)
+        lv = level("road path=-10,0,8,0,8,-14 width=4 r=3 edge=1 mat=asphalt edgemat=sidewalk\n")
+        cells = lv.floors[0][1]
+        self.assertEqual(cells[(0, 0)], 'asphalt')
+        self.assertEqual(cells[(0, 2)], 'sidewalk')
+        self.assertNotIn((0, 4), cells)
+        self.assertNotIn((-11, 0), cells)
+        self.assertIn((-10, 0), cells)
+        self.assertEqual(cells[(8, -10)], 'asphalt')
+        # rounded: the corner's outside (east of x 10, south of z 2) is bare
+        self.assertNotIn((10, 2), cells)
+        self.err_road("road path=0,0,4 width=2\n", "x,z pairs")
+
+    def err_road(self, body, text):
+        with self.assertRaises(gl.LevelError) as cm:
+            level(body)
+        self.assertIn(text, str(cm.exception))
+
+    def test_shared_meshes(self):
+        # trees and bushes: one mesh each, placed as instances; solid
+        lv = level("tree at=1,1\ntree at=5,1\nbush at=3,3\nsign at=-5,0 to=PARK dir=n\n")
+        self.assertEqual(sorted(lv.shared), ['bush100', 'sign_park', 'tree100'])
+        self.assertEqual(len(lv.props), 4)
+        self.assertEqual(len(lv.cols), 4)
+        self.assertEqual(lv.signs, [('PARK', 0.0 - 5.0, gl.f32(2.75), 0.0)])
+        text = "\n".join(emit(lv))
+        self.assertEqual(text.count("static const mesh_t k_t_s_tree100 ="), 1)
+        self.assertEqual(text.count("&k_t_s_tree100,"), 2)
+        self.assertIn('{"PARK",', text)
+        self.err_road("sign at=0,0 to=NOWHERE dir=n\n", "no sign colour")
+        self.err_road("sign at=0,0 to=PARK dir=up\n", "dir= must be")
+
+    def test_sag(self):
+        # a coarser transition mesh, the same collider
+        fine = level("qp rect=0,0,4,3 face=s r=3\n")
+        coarse = level("qp rect=0,0,4,3 face=s r=3 sag=0.2\n")
+        self.assertLess(len(coarse.meshes[0][0].tris), len(fine.meshes[0][0].tris))
+        self.assertEqual(fine.cols, coarse.cols)
+
+
 if __name__ == '__main__':
     unittest.main()
