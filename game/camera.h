@@ -11,6 +11,8 @@ typedef struct {
   float yaw;      /* heading the camera looks along (0 = -z, + = left) */
   float ride_y;   /* rider height, lagged */
   float air;      /* 0 grounded .. 1 airborne, eased */
+  float vert;     /* 0 .. 1, eased: in an air off the vertical */
+  float vert_side; /* +1 / -1: which way the camera swings for it */
   vec3_t focus;   /* point looked at, lagged */
   vec3_t ideal;   /* lagged position, before collision */
   vec3_t eye;     /* final position: ideal, moved out of geometry */

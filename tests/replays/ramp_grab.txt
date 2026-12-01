@@ -1,13 +1,14 @@
 # Push up the quarter pipe, out over the coping, and grab an indy (0 + 6)
-# in the air; let go in time and land clean back in the transition. In the
-# air the rider is drawn turning upright, so the grab reads from the
-# chase camera. Golden images: tests/golden/ramp_grab/, a shot every 6
+# in the air; let go in time and land clean back in the transition. The
+# board stays perpendicular to the ground, as it left the vertical, and
+# the camera swings round to see the rider in profile.
+# Golden images: tests/golden/ramp_grab/, a shot every 6
 # frames.
 seed 1
 2 OK down
 92 OK up
-125 0 down
-125 6 down
-141 6 up
-141 0 up
-170 end
+122 0 down
+122 6 down
+144 6 up
+144 0 up
+175 end

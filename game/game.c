@@ -172,32 +172,9 @@ static void draw_park(void) {
  * board (grabs); a flip trick turns the board on top of that
  * (tricks_board_pose); the body leans into carves and tucks up over a
  * flip. */
-/* Visual only: in the air, the drawn board and rider turn from the
- * takeoff surface's normal toward upright, fully at the top of the air
- * (no vertical speed) and back by the landing. Off the quarter pipe's
- * vertical the physics keeps the board's up horizontal (so it lands back
- * in the transition); drawn that way, the rider would lie end-on to the
- * camera and no pose or grab could be seen. */
-static void air_upright(const skater_t *sk, vec3_t *up, vec3_t *fwd) {
-  if (sk->grounded || sk->takeoff_speed < 0.5f) return;
-  float vy = sk->vel.y < 0.0f ? -sk->vel.y : sk->vel.y;
-  float w = 1.0f - vy / sk->takeoff_speed;
-  if (w <= 0.0f) return;
-  if (w > 1.0f) w = 1.0f;
-  vec3_t axis = v3_cross(*up, v3(0.0f, 1.0f, 0.0f));
-  float sn = v3_length(axis);
-  if (sn < 1e-4f) return;
-  float a = m_atan2f(sn, up->y) * w;
-  axis = v3_scale(axis, 1.0f / sn);
-  *up = v3_rotate(*up, axis, a);
-  *fwd = v3_rotate(*fwd, axis, a);
-}
-
 static void draw_skater(const skater_t *sk, const tricks_t *tr,
                         const rig_t *rig) {
-  vec3_t up = sk->up, fwd = sk->fwd;
-  air_upright(sk, &up, &fwd);
-  vec3_t back = v3_scale(fwd, -1.0f);
+  vec3_t up = sk->up, back = v3_scale(sk->fwd, -1.0f);
   vec3_t right = v3_cross(up, back);
   mat4_t frame = m4_from_basis(right, up, back, sk->pos);
   static rig_out_t pose; /* ~850 B: kept off Epsilon's shared stack */

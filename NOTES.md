@@ -196,6 +196,21 @@
   turning upright toward the top of the air and back by the landing
   (visual only). New replay `ramp_grab` (indy off the coping, clean, +118);
   push3 now 84 frames. Goldens re-recorded and checked by eye.
+- 2026-12-01: Quarter-pipe airs. Drawing the rider upright in the air
+  (last change) was wrong: the board should stay perpendicular to the
+  ground off the vertical; removed. "Grabs don't always work off the
+  quarter pipe": swept speed, approach angle and press timing; whenever
+  the skater is airborne the grab starts and counts. The failures were
+  runs reaching the ramp below ~7 m/s: they stall at 1.5-1.8 m on the 2 m
+  wall, still grounded (looks like air, board vertical), so no grab. Fix
+  (chosen by the user): `PUSH_MAX_SPEED` 7.6 -> 8.5 m/s, so a full
+  run-up clears the coping with 1.1-1.6 s of air (was 0.8-1.4). And in
+  such airs the camera now swings `CAM_VERT_SWING` (60 deg) to the side
+  the rider faces (`chase_cam_t.vert`), so the rider and grab are seen in
+  profile; it swings back after landing. New test: airs at 7.5/8/8.5 m/s,
+  -15/0/15 deg: grab starts and counts, camera swings and stays clear,
+  clean landing (or, at 8.5 m/s and 15 deg, past the ramp's end).
+  `ramp_grab` retimed (+138, clean). Goldens re-recorded, checked by eye.
 
 ## Known issues / open questions
 
@@ -237,9 +252,16 @@
   the quarter pipe. A quick ollie pops 0.69 m, above the ledge (0.5 m;
   landing on it not tested yet) but not the rail (0.7 m). The rail collides
   as a solid box.
-- Airs off the vertical are drawn turning upright (visual only; physics
-  keeps the board's up as at takeoff). The camera's raise/swing fallbacks
-  (behind walls) can still move it quickly, though eased.
+- Airs off the vertical keep the board perpendicular to the ground (as it
+  left the wall); the camera swings 60 degrees to the side for them. Its
+  raise/swing fallbacks (behind walls) can still move it quickly, eased.
+- Angled airs at top speed (8.5 m/s, ~10+ degrees) carry the skater past
+  the end of the 6 m wide quarter pipe; they come down on the flat with
+  the board vertical: a bail (tested). A wider ramp, or easing the speed
+  along the coping in the air, would fix it.
+- Below ~7 m/s at the ramp the skater stalls high on the wall, grounded,
+  and rolls back: no air, so no grab. It needs about four pushes of
+  run-up.
 - The ramp collider is a true arc; the mesh has 6 flat segments (≤ 2 cm
   off), so the board can float or sink that much.
 

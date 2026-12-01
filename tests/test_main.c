@@ -1284,6 +1284,57 @@ static void test_push_cycle(void) {
   CHECK(a.foot[1].y > 0.12f && b.foot[1].y > 0.12f);
 }
 
+/* Off the quarter pipe: at full push speed, straight or at an angle, the
+ * skater gets air; a grab pressed on the way up starts and counts, and the
+ * camera swings round to the side (and stays out of the geometry). */
+static void test_qp_air_grabs(void) {
+  static const float k_deg[] = {-15.0f, 0.0f, 15.0f};
+  static const float k_speed[] = {7.5f, 8.0f, PUSH_MAX_SPEED};
+  for (int a = 0; a < 3; a++) {
+    for (int v = 0; v < 3; v++) {
+      skater_t sk;
+      tricks_t tr;
+      chase_cam_t cam;
+      skater_reset(&sk, 0.0f, -2.5f, DEG2RAD(k_deg[a]));
+      sk.vel = v3_scale(sk.fwd, k_speed[v]);
+      tricks_reset(&tr, &sk);
+      cam_reset(&cam, &sk);
+      int air = 0, cam_bad = 0;
+      bool grabbed = false, counted = false;
+      float swing = 0.0f;
+      for (int t = 0; t < 5 * TICK_HZ; t++) {
+        buttons_t h = !sk.grounded && sk.vel.y > 0.0f
+                          ? (buttons_t)(BTN_NUM(0) | BTN_NUM(6))
+                          : 0;
+        skater_input_t in = {0};
+        tricks_input(&tr, &sk, h, &in);
+        skater_step(&sk, in);
+        tricks_after_step(&tr, &sk);
+        cam_update(&cam, &sk);
+        cam_bad += park_solid(cam.eye, CAM_MARGIN - 0.01f);
+        air += !sk.grounded;
+        grabbed |= tr.grabbing;
+        counted |= tr.combo_n > 0;
+        if (cam.vert > swing) swing = cam.vert;
+        if (air && sk.grounded) break;
+      }
+      CHECK(air > 30 && grabbed && counted);
+      CHECK(swing > 0.8f && cam_bad == 0);
+      /* Back into the transition: clean. At top speed and an angle the
+       * air carries the skater past the end of the 6 m wide ramp, down
+       * onto the flat with the board vertical: a bail. */
+      bool side_exit = sk.surface == SURF_GROUND;
+      if (side_exit)
+        printf("qp air %.0f deg %.1f m/s: past the ramp's end (x %.1f)\n",
+               k_deg[a], k_speed[v], sk.pos.x);
+      CHECK(sk.grounded);
+      CHECK(side_exit ? sk.pos.x > PARK_QP_HALF_W || sk.pos.x < -PARK_QP_HALF_W
+                      : sk.land_quality == LAND_CLEAN);
+      CHECK(!side_exit || (k_deg[a] != 0.0f && k_speed[v] > 8.0f));
+    }
+  }
+}
+
 /* tests/replays/ollie_indy.txt, kickflip_grab.txt, push3.txt. */
 static void test_replay_grabs_and_pushes(void) {
   CHECK(run_replay("tests/replays/ollie_indy.txt") == 90);
@@ -1298,7 +1349,7 @@ static void test_replay_grabs_and_pushes(void) {
   CHECK(game_skater()->land_quality == LAND_CLEAN);
   printf("kickflip_grab: %u points\n", (unsigned)tr->total);
   /* A grab in the air off the quarter pipe (not just off an ollie). */
-  CHECK(run_replay("tests/replays/ramp_grab.txt") == 170);
+  CHECK(run_replay("tests/replays/ramp_grab.txt") == 175);
   CHECK(tr->combo_n == 1 && tr->combo[0] == TRICK_INDY);
   CHECK(game_skater()->landings == 1 &&
         game_skater()->land_quality == LAND_CLEAN && tr->total > 80u);
@@ -1362,6 +1413,7 @@ int main(void) {
   test_rig_poses();
   test_push_cycle();
   test_replay_grabs_and_pushes();
+  test_qp_air_grabs();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

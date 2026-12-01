@@ -24,7 +24,7 @@
 #define PUSH_STEP_TIME 0.22f
 #define PUSH_TIME 0.28f
 #define PUSH_CYCLE 0.84f
-#define PUSH_MAX_SPEED 7.6f
+#define PUSH_MAX_SPEED 8.5f
 #define PUSH_MIN_UP 0.9f
 
 /* Wheels. Velocity and board heading are separate. Each grounded tick the
@@ -178,6 +178,11 @@
 #define CAM_RAY_MARGIN 0.1f
 #define CAM_MIN_DIST 1.5f
 #define CAM_EYE_LAG 0.15f
+/* In an air off the quarter pipe's vertical (board up near horizontal) the
+ * camera swings CAM_VERT_SWING round to the side the rider faces, eased
+ * over CAM_VERT_LAG, so the rider is seen in profile; back after landing. */
+#define CAM_VERT_SWING DEG2RAD(60.0f)
+#define CAM_VERT_LAG 0.25f
 #define CAM_FOVY_DEG 60.0f
 #define CAM_NEAR 0.3f
 
