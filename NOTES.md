@@ -540,6 +540,23 @@
   there at speed is touchy (a long carve runs off its south edge).
   Play queue peak 897 -> 926 of 1280; estimated worst frame 26.1 ms
   (unchanged); binary 351.7 KB.
+- 2026-12-01: **Road drops into the park and the mega area.** Each
+  road's hilltop (east 2.5 m, west 4 m) now ends, straight on past its
+  bend, in a kicker (r 3.5, 1 m) through a gap in the hedge, over a
+  16 m landing ramp whose top is flush with the hilltop: PARK DROP (z
+  -48..-44, down beside the half pipe's back wall) and MEGA DROP (z
+  41..45, rolling out into the arch pipe's bottom end). Both are gaps.
+  From three pushes along the top it flies 0.7-1.3 s and lands on the
+  ramp; one or two don't get over the kicker (the road's bend carries
+  on south as before). The west hilltop's MEGA sign moved out of the
+  line (to the road's north edge). Test spawns `parkhill`, `megahill`;
+  test `test_road_drops` (1-5 pushes: no bails; 3+ land on the ramp
+  and score); replays `park_drop`, `mega_drop` (goldens checked by
+  eye). Other goldens changed only by the new ramps in the distance.
+  Fly-through queue peak 933 -> 956 of 1280: **the 75% gate is 960**,
+  so the mega side has no room left for more geometry without trimming
+  (LOD, fewer pieces) or raising R_MAX_TRIS (34 B a slot). Play peak
+  940; worst estimated frame 26.1 ms (unchanged); binary 354.8 KB.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 

@@ -2610,6 +2610,78 @@ static bool rail_gap_done(const skater_t *sk) { return sk->pos.x > 180.0f; }
  * fast. The jumps: HILL GAP (west road) and the LAUNCH (mega area) are
  * cleared from a standing start at the top, with a push or two; the
  * RAIL GAP (skatepark) at pushing speed. No bails anywhere. */
+/* The road drops: from a hilltop's straight, `pushes` pushes then coast
+ * off its end over the kicker and down the landing ramp, until past
+ * `end_x` (or 15 s). Reports where it first landed (0: never flew), the
+ * longest air, whether it got past end_x, the bails, the gap scored. */
+static void road_drop(float x, float y, float z, float yaw, int pushes,
+                      float end_x, float *land_x, float *air_s, bool *past,
+                      int *bails, const char **gap) {
+  s_save_len = 0;
+  (game_init)(0);
+  game_start_level("city");
+  game_debug_place(x, y, z, yaw);
+  int air_t = 0, best = 0;
+  float dir = end_x > x ? 1.0f : -1.0f;
+  *land_x = 0.0f;
+  *gap = "-";
+  *past = false;
+  for (int f = 0; f < 30 * 15 && !*past; f++) {
+    const skater_t *sk = game_skater();
+    bool air = !sk->grounded && sk->grind < 0 && !skater_bailing(sk);
+    buttons_t held = 0;
+    if (air) {
+      air_t++;
+    } else {
+      if (air_t > 3 && *land_x == 0.0f) *land_x = sk->pos.x;
+      if (air_t > best) best = air_t;
+      air_t = 0;
+      if ((int)sk->pushes < pushes && sk->push_t < 0.0f) held = BTN_OK;
+    }
+    game_frame(held);
+    if (game_chal()->last_gap >= 0)
+      *gap = k_level_city.gaps[game_chal()->last_gap].name;
+    *past = (game_skater()->pos.x - end_x) * dir > 0.0f;
+  }
+  *air_s = (float)best / 30.0f;
+  *bails = (int)game_skater()->bails;
+}
+
+/* PARK DROP and MEGA DROP: off the end of each road's hilltop, through
+ * the hedge, down a landing ramp into the area below. No run-up bails
+ * (one or two pushes don't get over the kicker); from three it flies,
+ * lands on the ramp, rolls on into the area and scores the gap. */
+static void test_road_drops(void) {
+  static const struct {
+    const char *name;
+    float x, y, z, yaw, ramp0, ramp1; /* ramp: its x range */
+  } k_drops[] = {
+      {"PARK DROP", 80.0f, 2.5f, -46.0f, -0.5f * M_PI_F, 111.0f, 127.0f},
+      {"MEGA DROP", -80.0f, 4.0f, 43.0f, 0.5f * M_PI_F, -127.0f, -111.0f},
+  };
+  for (int d = 0; d < 2; d++) {
+    printf("%s:", k_drops[d].name);
+    float end_x = d == 0 ? 130.0f : -128.0f;
+    for (int pushes = 1; pushes <= 5; pushes++) {
+      float land_x, air;
+      int bails;
+      bool past;
+      const char *gap;
+      road_drop(k_drops[d].x, k_drops[d].y, k_drops[d].z, k_drops[d].yaw,
+                pushes, end_x, &land_x, &air, &past, &bails, &gap);
+      printf(" %d: %.1f s air, lands x %.1f, %s%s;", pushes, air, land_x,
+             gap, bails ? ", BAIL" : "");
+      CHECK(bails == 0);
+      if (pushes >= 3) {
+        CHECK(past && !strcmp(gap, k_drops[d].name));
+        CHECK(land_x >= k_drops[d].ramp0 && land_x <= k_drops[d].ramp1);
+      }
+    }
+    printf("\n");
+  }
+  park_set_level(&k_level_lab);
+}
+
 static void test_city_roads(void) {
   ride_t up = ride_line(77.0f, 0.0f, -6.0f, 0.0f, -1, always, east_hilltop,
                         900, -1);
@@ -3866,6 +3938,7 @@ int main(int argc, char **argv) {
   RUN(test_park_challenges);
   RUN(test_mega_challenges);
   RUN(test_city_roads);
+  RUN(test_road_drops);
   RUN(test_big_ramps_session);
   RUN(test_plaza_challenges);
   RUN(test_play_queue_headroom);

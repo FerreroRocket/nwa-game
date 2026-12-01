@@ -1,0 +1,9 @@
+# The PARK DROP: from the road's hilltop, four pushes along the top,
+# straight on past the bend over the kicker at its end, through the gap in
+# the hedge and down onto the landing ramp into the area below.
+# Golden images: tests/golden/park_drop/, a shot every 6 frames.
+start city:parkhill
+seed 1
+2 OK down
+100 OK up
+210 end

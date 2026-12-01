@@ -9,6 +9,8 @@ rides a city with a chase camera, drawn by the software 3D renderer in
 curbs), a street east to a skatepark (half pipe, two bowls, jumps, funbox,
 stairs, rails) and a street west to a mega ramp (20 m tower, 18 m gap,
 giant quarter pipe, a yellow line back to the lift) with a big bowl.
+Each road climbs a hill; carry on straight off the top for a kicker
+that drops you into the park or the mega area (PARK DROP, MEGA DROP).
 Lamp posts and tree trunks are solid. Physics runs at 60 Hz,
 rendering at 30 fps.
 

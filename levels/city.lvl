@@ -102,8 +102,16 @@ box rect=84,-49.6,96,-49 top=2.95 base=2.5 grind=all mat=granite
 rail name=hillrail a=86,3.05,-43.5 b=96,3.05,-43.5 posts=3 mat=yellow
 slope rect=98,-40,111,-20 y=0,2.5 up=n mat=asphalt
 slope rect=98,0,101,12 y=0,1.0 up=w mat=darkgranite
-# a hedge along the park fence: the hill is higher than the fence
-box rect=111,-52,112,-10 top=3.6 mat=hedge
+# a hedge along the park fence: the hill is higher than the fence. Where
+# the top runs out (z -48..-44, straight on past the bend), a gap in it:
+# the PARK DROP, a kicker at the hilltop's end over a landing ramp down
+# into the park (north of the half pipe's back wall), its top flush with
+# the hilltop. Road speed (3+ pushes) clears the kicker; slower, you
+# roll back off it (the road bends south before it).
+box rect=111,-52,112,-48 top=3.6 mat=hedge
+box rect=111,-44,112,-10 top=3.6 mat=hedge
+qp rect=108,-48,111,-44 face=w r=3.5 h=1.0 base=2.5 mat=ramp
+slope rect=111,-48,127,-44 y=0,2.5 up=w mat=ramp
 building rect=84,-40,98,14 h=10 mat=bldg2 floors=2
 building rect=70,-60,112,-52 h=16 mat=bldg1 floors=4
 building rect=70,14,90,60 h=16 mat=bldg3 floors=4
@@ -114,7 +122,6 @@ tree at=72,-50 base=2.5
 bush at=72.5,-46 base=2.5
 bush at=76.5,-50.5 base=2.5
 tree at=109,-50 base=2.5
-bush at=108.5,-46 base=2.5
 bush at=104.5,-50.5 base=2.5
 bush at=86,8
 tree at=83,11
@@ -154,7 +161,14 @@ slope rect=-111,26,-98,40 y=0,4 up=s mat=asphalt
 qp rect=-108,23,-101,26 face=s r=3 h=1.0 mat=ramp
 box rect=-108,20,-101,23 top=1.0 mat=parkconcrete grind=ew
 slope rect=-108,12,-101,20 y=0,1.0 up=s mat=ramp
-box rect=-112,12,-111,52 top=5.1 mat=hedge
+# A gap in the hedge where the top runs out (z 41..45, cutting the bend):
+# the MEGA DROP, a kicker at the hilltop's end over a landing ramp down
+# into the mega area (its top flush with the hilltop; road speed clears
+# the kicker), rolling out into the arch pipe's bottom end.
+box rect=-112,12,-111,41 top=5.1 mat=hedge
+box rect=-112,45,-111,52 top=5.1 mat=hedge
+qp rect=-111,41,-108,45 face=e r=3.5 h=1.0 base=4 mat=ramp
+slope rect=-127,41,-111,45 y=0,4 up=e mat=ramp
 building rect=-98,-14,-84,40 h=10 mat=bldg4 floors=2
 building rect=-112,52,-70,60 h=14 mat=bldg2 floors=3
 building rect=-112,-60,-84,-14 h=18 mat=bldg3 floors=4
@@ -173,9 +187,11 @@ bush at=-96,-12.5
 lamp at=-68,8.5
 sign at=-44,9 to=MEGA dir=w
 sign at=-72,8.5 to=MEGA dir=s
-sign at=-100,42 base=4 to=MEGA dir=n
+sign at=-96,50.5 base=4 to=MEGA dir=n
 sign at=-114,-9 to=PLAZA dir=e
 gap name="HILL GAP" from=-109,22.5,-100,26.5 to=-109,10,-100,20.2
+gap name="MEGA DROP" from=-111.5,40.5,-107.5,45.5 to=-140,39,-111.6,47
+gap name="PARK DROP" from=107.5,-48.5,111.5,-43.5 to=111.6,-50,145,-42
 
 # ========================================================== map edges
 # Natural edges all round: buildings, walls, hedges, grass hills. The
@@ -441,10 +457,13 @@ spawn name=rollin at=122,5.0,-17 yaw=-90
 spawn name=bowl at=160,0,29.3 yaw=180
 spawn name=parkrail at=108,0,6 yaw=-90
 # Test spawns (replays: start city:NAME): the half pipe's north deck, a
-# run-up to the round bowl, the small jump's run-up.
+# run-up to the round bowl, the small jump's run-up ...
 spawn name=hpdeck at=126,3.0,-43.6 yaw=180
 spawn name=bowlrun at=160,0,21 yaw=180
 spawn name=smalljump at=184,0,20 yaw=90
+# ... and the two hilltops, 30 m before the PARK DROP and MEGA DROP.
+spawn name=parkhill at=80,2.5,-46 yaw=-90
+spawn name=megahill at=-80,4,43 yaw=90
 area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
 spawn name=megatop at=-276,20,-30 yaw=-90
