@@ -5,18 +5,35 @@ in C with EADK, with an SDL2 desktop build of the same code.
 
 Runs on a real N0120 (installed from `build/device/app.nwa`). A skater
 rides a small park (quarter pipe, box ledge, rail) with a chase camera,
-drawn by the software 3D renderer in `game/render/`. OK pushes (hold to
-keep pushing), Left/Right carve (spin in the air), Down brakes into a
-powerslide (the board swings square across and skids to a stop). The number pad is a trick stick: flick 2->8 ollie, 8->2
-nollie, 2->7 kickflip, 2->9 heelflip, 2->1 pop shove-it, 2->3 frontside
-shove-it, 8->1 nollie kickflip, 8->3 nollie heelflip (a quicker flick pops higher; mirrored when riding fakie); in the
-air, hold 0 and press a direction to grab (8 nose, 2 tail, 6 indy, 4
-melon, 9 mute, 1 stalefish). Catch the board before you land. Ride up the quarter
-pipe fast enough and you leave the coping. Shift toggles a readout (ms per
-frame, split into render and display push; speed and grounded/airborne;
-keys held; triangles; band height; RAM on the calculator), Alpha cycles the
-render band height (8/15/20 rows). Physics runs at 60 Hz, rendering at
-30 fps.
+drawn by the software 3D renderer in `game/render/`. Physics runs at
+60 Hz, rendering at 30 fps.
+
+- **OK** pushes (hold to keep pushing). **Left/Right** carve (spin in the
+  air). **Down** brakes into a powerslide (the board swings square across
+  and skids to a stop).
+- **Number pad = trick stick:** flick 2->8 ollie, 8->2 nollie, 2->7
+  kickflip, 2->9 heelflip, 2->1 pop shove-it, 2->3 frontside shove-it,
+  8->1 nollie kickflip, 8->3 nollie heelflip. A quicker flick pops
+  higher; mirrored when riding fakie. Ride up the quarter pipe fast
+  enough and you leave the coping.
+- **Grabs:** in the air, hold 0 and press a direction (8 nose, 2 tail,
+  6 indy, 4 melon, 9 mute, 1 stalefish). Let go before you land.
+- **Grinds and slides:** come down on the rail or a ledge edge moving
+  along it. Board in line = grind (hold 2 for a 5-0, 8 for a nosegrind,
+  else 50-50); spun across it in the air = slide (2 for a lipslide, else
+  boardslide). Left/Right keep the balance meter centred; flick to pop
+  off, or roll off the end.
+- **Manuals:** hold 2 (manual) or 8 (nose manual) on the ground, or land
+  holding it. Left/Right balance; let go to finish, or flick out of it.
+  The camera swings round to the side.
+- **Combos** run across airs, grinds and manuals until you roll away.
+- **Bails:** landing tilted, sideways, with the board not caught or still
+  grabbed, losing your balance, or hitting a wall head-on. The combo is
+  lost and you respawn after 1.5 s. **EXE** resets at once.
+- **Shift** toggles a readout (ms per frame, split into render and
+  display push; speed and state; keys held; triangles; band height; RAM
+  on the calculator). **Alpha** cycles the render band height (8/15/20
+  rows).
 
 ```sh
 make device    # build/device/app.nwa: upload at https://my.numworks.com/apps
