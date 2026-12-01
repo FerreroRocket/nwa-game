@@ -9,10 +9,10 @@ seed 1
 1 SHIFT up
 2 OK down
 45 OK up
-155 0 down
-155 6 down
-156 DOWN down
-158 DOWN up
-162 6 up
-162 0 up
+159 0 down
+159 6 down
+160 DOWN down
+162 DOWN up
+165 6 up
+165 0 up
 230 end

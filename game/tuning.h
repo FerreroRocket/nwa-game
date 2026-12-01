@@ -136,13 +136,12 @@
  * (head back over the tail for a backflip, over the nose for a
  * frontflip; the leading end when fakie) at BODY_FLIP_RATE rad/s, pivoting
  * BODY_FLIP_PIVOT above the board, until one full turn is done; held, it
- * keeps going round, a turn at a time, the rider tucked tighter from the
- * second turn on (BODY_FLIP_TUCK_RATE) (double, triple, quad: no limit,
+ * keeps going round at the same rate, a turn at a time (double, triple,
+ * quad: no limit,
  * each turn past four scores FLIP_EXTRA_SCORE more). Landing with the
  * flip unfinished by more than LAND_FLIP_SLACK is a bail; less is
  * SKETCHY. */
-#define BODY_FLIP_RATE 9.0f
-#define BODY_FLIP_TUCK_RATE 13.0f /* turns after the first (tucked) */
+#define BODY_FLIP_RATE 11.0f
 #define BODY_FLIP_PIVOT 0.8f
 #define FLIP_EXTRA_SCORE 1000.0f
 #define LAND_FLIP_SLACK DEG2RAD(30.0f)

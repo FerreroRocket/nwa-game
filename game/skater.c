@@ -761,9 +761,8 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
   /* Body flip: start one (if none is turning); held, add a turn as each
    * one ends, so it keeps going round (no limit); turn toward the end. */
   {
-    /* from the second turn on the rider tucks tighter: faster */
-    float rate = sk->flip_turns > 1 ? BODY_FLIP_TUCK_RATE : BODY_FLIP_RATE;
-    float rem = sk->body_flip_to - sk->body_flip, step = rate * dt;
+    float rem = sk->body_flip_to - sk->body_flip;
+    float step = BODY_FLIP_RATE * dt;
     int dir = in.flip > 0 ? 1 : in.flip < 0 ? -1 : 0;
     bool idle = rem == 0.0f;
     if (dir && (idle || (dir == sk->flip_dir && rem * dir <= step))) {
@@ -776,8 +775,6 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
       sk->body_flip_to += (float)dir * 2.0f * M_PI_F;
       sk->flip_turns++;
       rem = sk->body_flip_to - sk->body_flip;
-      rate = sk->flip_turns > 1 ? BODY_FLIP_TUCK_RATE : BODY_FLIP_RATE;
-      step = rate * dt;
     }
     sk->body_flip = rem > step ? sk->body_flip + step
                     : rem < -step ? sk->body_flip - step

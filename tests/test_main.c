@@ -3345,21 +3345,21 @@ static buttons_t keys_frontflip(int t, const skater_t *sk) {
 /* The same, started too late in the air to get round. */
 static buttons_t keys_late_backflip(int t, const skater_t *sk) {
   (void)sk;
-  if (t < 10) return 0;
+  if (t < 15) return 0;
   buttons_t b = BTN_NUM(0) | BTN_NUM(6);
-  if (t == 11) b |= BTN_DOWN;
-  return t < 14 ? b : 0;
+  if (t == 16) b |= BTN_DOWN;
+  return t < 19 ? b : 0;
 }
 
 /* Grab (indy) and hold DOWN until s_flips turns have started, then let
  * go of DOWN; let go of the grab once the flip is round. */
 static int s_flips;
 static buttons_t keys_multi_backflip(int t, const skater_t *sk) {
-  if (t < 2) return 0;
+  if (t < 1) return 0;
   bool turning = sk->body_flip != sk->body_flip_to;
-  if (t > 4 && !turning) return 0;
+  if (t > 2 && !turning) return 0;
   buttons_t b = BTN_NUM(0) | BTN_NUM(6);
-  if (t >= 3 && sk->flip_turns < s_flips) b |= BTN_DOWN;
+  if (sk->flip_turns < s_flips) b |= BTN_DOWN;
   return b;
 }
 

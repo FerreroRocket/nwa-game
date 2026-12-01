@@ -471,8 +471,8 @@
   (LEFT/RIGHT in the air, now 6 rad/s, was 5) score FS/BS 180/360/540
   (within 30 degrees of each 180; frontside = chest first). **Body
   flips:** grabbing, UP frontflip / DOWN backflip, rider and board turn
-  about the board's axle axis at 9 rad/s (0.7 s; held: more turns, see
-  below) pivoting 0.8 m above
+  about the board's axle axis at 9 rad/s (0.7 s; now 11 rad/s and held
+  for more turns, see below) pivoting 0.8 m above
   the board (drawn only: physics keeps the unflipped frame, so camera,
   flow and lip guide are untouched). **Landing:** CLEAN needs tilt and
   yaw within 30 degrees (was 20 tilt / any yaw up to 60), board caught,
@@ -512,16 +512,19 @@
   swing reached in the air, back within 10 degrees after, camera clear.
   Goldens `backflip`, `flip_bail` re-recorded and checked by eye.
 - 2026-12-01: **Multiple flips.** UP/DOWN held keeps a body flip going
-  round with no limit: each turn starts as the last ends, the first at 9
-  rad/s, later ones tucked at 13 (`BODY_FLIP_TUCK_RATE`), so a double
-  takes 1.2 s and a triple 1.7 s (the mega ramp gives ~2 s of air). A tap
+  round with no limit: each turn starts as the last ends, all at the same
+  rate. `BODY_FLIP_RATE` 9 -> 11 rad/s (a briefly tried faster tuck
+  after the first turn was removed: the user wants it constant), so a
+  flip takes 0.57 s, a double 1.14 s, a triple 1.71 s (the mega ramp
+  gives ~2 s of air: grab and hold DOWN straight off the lip). A tap
   is still one flip. Named FRONTFLIP/BACKFLIP, DOUBLE (1,200), TRIPLE
   (2,000), QUAD (3,000) + 1,000 a turn beyond. Once flipping, holding the
   key continues without the grab. Tests: double and triple off the mega
   ramp clean, five turns from a 60 m drop = QUAD + 1,000. Replay
   `triple_backflip` (indy + triple, 4,477; golden checked by eye, no
   readout so the trick name shows). Fixed: gap popups said "MEGA GAP
-  GAP!" (names ending in GAP no longer get another).
+  GAP!" (names ending in GAP no longer get another). `flip_bail` now
+  starts its flip 4 frames later (at 11 rad/s it was nearly round).
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
