@@ -103,9 +103,17 @@ assets/          icon.png (55×56) and other original assets
   worst N0120 frame from counted work (cost model and its calibration in
   `tests/bench.c`). On the calculator, the title menu's FLY-THROUGH TEST
   times the same path with the real clock: the ground truth.
-- Saves: EADK 1.0.0 has no storage API, so on the calculator the save
-  lasts only while the app runs; desktop writes `save.dat` (`--save`),
-  replays never touch a file.
+- Saves: EADK has no storage API. On the calculator the save goes into
+  Epsilon's file storage through the vendored community library
+  NumWorks Extapp Storage (`platform/eadk/extapp_storage/`, unmodified;
+  see its README) as two generation-numbered records, `proto.a.sav` and
+  `proto.b.sav` (`platform/eadk/save_store.c`: only the older one is ever
+  replaced). Every address the library uses is sanity-checked first; if
+  the storage can't be found safely, saving is session-only and the title
+  says so. Desktop writes `save.dat` (`--save`); replays never touch a
+  file. The game's record (`game/save.c`) is versioned and CRC-checked: a
+  missing or corrupt one loads fresh, one from a newer version loads
+  fresh and is never overwritten.
 - If the game needs a new capability (e.g. save data), add it to
   `platform/platform.h` and implement it in **both** backends.
 

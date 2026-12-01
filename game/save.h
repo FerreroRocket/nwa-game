@@ -1,11 +1,12 @@
 /* The save record: completed challenges and best scores, kept through
  * platform_save_read/write (platform.h).
  *
- * Stored as a fixed little-endian layout with a magic number, a version,
- * the payload size and a CRC-32 over everything before it. Anything that
- * doesn't check out (missing, short, wrong magic/version/size, bad CRC)
- * loads as a fresh save, so a corrupt record can never crash the game or
- * give it nonsense. */
+ * Stored as a fixed little-endian layout with a magic number, a version
+ * (SAVE_VERSION), the payload size and a CRC-32 over everything before
+ * it. Anything that doesn't check out loads as a fresh save, so a missing
+ * or corrupt record can never crash the game or give it nonsense. A
+ * record from a newer version of the game (a higher version, otherwise
+ * intact) also loads fresh, and is never overwritten. */
 #ifndef GAME_SAVE_H
 #define GAME_SAVE_H
 
@@ -22,17 +23,28 @@ typedef struct {
   uint32_t best_session;           /* best free-skate score */
 } save_t;
 
+#define SAVE_VERSION 1
+
+typedef enum {
+  SAVE_OK,      /* loaded */
+  SAVE_MISSING, /* nothing stored: fresh */
+  SAVE_CORRUPT, /* damaged or not ours: fresh (overwritten on next save) */
+  SAVE_NEWER,   /* from a newer version: fresh, and left as it is */
+} save_status_t;
+
 /* Fresh: nothing done. */
 void save_clear(save_t *sv);
-/* Loads the stored record; false (and a fresh save) if there was none or
- * it was invalid. */
-bool save_load(save_t *sv);
+/* Loads the stored record into sv (fresh unless SAVE_OK). */
+save_status_t save_load(save_t *sv);
+/* Stores sv; false if the platform couldn't. */
 bool save_store(const save_t *sv);
 
 /* Encoding, exposed for tests. buf needs SAVE_BYTES. */
 #define SAVE_BYTES (4 + 2 + 2 + 4 * (1 + SAVE_CHALLENGES + 2) + 4)
 void save_encode(const save_t *sv, uint8_t buf[SAVE_BYTES]);
 bool save_decode(save_t *sv, const uint8_t *buf, uint32_t len);
+/* What a stored buffer is (save_decode is SAVE_OK only). */
+save_status_t save_check(const uint8_t *buf, uint32_t len);
 uint32_t save_crc32(const uint8_t *p, uint32_t n);
 
 #endif

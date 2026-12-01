@@ -77,6 +77,7 @@ uint32_t platform_save_read(void *buf, uint32_t max) {
   (void)buf, (void)max;
   return 0;
 }
+const char *platform_save_where(void) { return "TESTS"; }
 bool platform_save_write(const void *buf, uint32_t len) {
   (void)buf, (void)len;
   return true;

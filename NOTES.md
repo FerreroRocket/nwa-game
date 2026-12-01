@@ -365,13 +365,40 @@
   lip ollies 5.5 m. Tests: 108 bowl airs (3 bowls, 0-75 degrees, 6-11 m/s)
   with no bails; pump/ollie heights; one lip ollie per climb. Lab goldens
   and all replays unchanged.
+- 2026-12-01: **Calculator saves** through the community NumWorks Extapp
+  Storage library (vendored unmodified at commit 47cef11, BSD/MIT, in
+  `platform/eadk/extapp_storage/`), replacing the RAM-only save. Records
+  `proto.a.sav` / `proto.b.sav` in Epsilon's file storage, each a
+  generation byte + the game's record; reads take the newer, saves
+  replace the older, so a full storage or an interrupted save keeps the
+  last good one (`platform/eadk/save_store.c`). The library appends
+  duplicates and only checks the storage magic on the N0120, so before
+  any access the userland header address must be in flash with magic
+  0xFEEDC0DE and the storage in RAM with magic 0xBADD0BEE and a sane
+  size (rechecked before every write); otherwise session-only, and the
+  title screen's new bottom line says where saves go. Game record:
+  `save_load` now reports OK / MISSING / CORRUPT / NEWER; a newer
+  version's save is kept untouched. Tests: a fake Epsilon storage (append,
+  duplicates, erase moves later records, full) runs 300 saves (generation
+  wrap), a full storage, leftover duplicates, another app's script left
+  intact; a newer-version save survives a completed challenge. Device
+  build: static RAM 45,848 B, binary 257.6 KB (4 sectors, ~4.5 KB left).
+  **Device test still to do (by hand):** install, check the title says
+  SAVES ON THE CALCULATOR, complete PLAZA WARM-UP, leave the app, turn
+  the calculator off and on, reopen: CHALLENGES must show it done (+).
 
 ## Known issues / open questions
 
-- **No saving on the calculator:** EADK (nwlink 1.0.0) has no file or
-  storage API (only read-only `eadk_external_data`), so the save lasts
-  until the app exits. The record and game side are done; a backend with
-  storage would only need `platform_save_read/write`.
+- **Calculator saves are untested on the device** (no USB here). They
+  rely on the community NumWorks Extapp Storage library, which finds
+  Epsilon's storage at fixed, firmware-dependent addresses (checked
+  before use: otherwise the title says "NO STORAGE" and saves last only
+  this session). The records live in Epsilon's RAM storage like Python
+  scripts: they should survive off/on (standby), but not a reset or a
+  firmware update, and the library writes behind Epsilon's back (if the
+  user adds scripts after our records, saving moves those scripts'
+  bytes; Epsilon's record cache isn't told). To check: see the device
+  test in the 2026-12-01 entry.
 - The frame-time numbers are estimates (cost model, one calibration
   point). Run FLY-THROUGH TEST on the calculator for real ones.
 - **No full pipe (7d skipped):** riding past vertical onto a ceiling

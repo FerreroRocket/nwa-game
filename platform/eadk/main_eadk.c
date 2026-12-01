@@ -3,6 +3,12 @@
 
 #include "../../game/game.h"
 #include "../common/upscale.h"
+/* (its header has const-qualified return types) */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wignored-qualifiers"
+#include "extapp_storage/storage.h"
+#pragma GCC diagnostic pop
+#include "save_store.h"
 
 const char eadk_app_name[] __attribute__((section(".rodata.eadk_app_name"))) =
     GAME_TITLE;
@@ -22,11 +28,57 @@ void platform_ram_info(uint32_t *static_bytes, uint32_t *window_bytes) {
   *window_bytes = (uint32_t)(_heap_end - _data_section_start_ram);
 }
 
-/* No storage API in EADK: the save lives in RAM until the app exits. */
+/* Saves go into Epsilon's file storage through NumWorks Extapp Storage
+ * (extapp_storage/, README there), as two records (save_store.c). The
+ * library finds the storage through the userland header at fixed
+ * addresses, so before trusting it each address and magic is checked;
+ * if anything looks wrong (an unknown model or firmware), saving falls
+ * back to RAM for this session only and the title screen says so. */
+
+/* Byte-swapped magics, as the library compares them. */
+#define USERLAND_MAGIC 0xDEC0EDFEu /* 0xFEEDC0DE */
+#define STORAGE_MAGIC 0xEE0BDDBAu  /* 0xBADD0BEE */
+
+static bool in_flash(uint32_t a) {
+  return (a >= 0x08000000u && a < 0x08200000u) || /* internal */
+         (a >= 0x90000000u && a < 0x90800000u);   /* external */
+}
+
+static bool in_ram(uint32_t a) {
+  return (a >= 0x20000000u && a < 0x20080000u) ||
+         (a >= 0x24000000u && a < 0x24080000u);
+}
+
+static bool storage_usable(void) {
+  uint8_t model = extapp_calculatorModel();
+  if (model != 1 && model != 2) return false;
+  uint32_t hdr = extapp_userlandAddress();
+  if (!in_flash(hdr) || (hdr & 3u)) return false;
+  if (*(const uint32_t *)hdr != USERLAND_MAGIC) return false;
+  uint32_t addr = extapp_address(), size = extapp_size();
+  if (!in_ram(addr) || (addr & 3u) || size < 1024u || size > 0x40000u ||
+      !in_ram(addr + size - 1u))
+    return false;
+  return *(const uint32_t *)addr == STORAGE_MAGIC;
+}
+
+static bool ext_erase(const char *n) { return extapp_fileErase(n); }
+static bool ext_exists(const char *n) { return extapp_fileExists(n); }
+static const store_ops_t k_ext_ops = {extapp_fileRead, extapp_fileWrite,
+                                      ext_erase, ext_exists};
+
+/* Session copy: used when the storage can't be (and kept in step). */
 static uint8_t s_save[PLATFORM_SAVE_MAX];
 static uint32_t s_save_len;
+static int s_storage = -1; /* -1 not checked yet, 0 unusable, 1 usable */
+
+static bool storage(void) {
+  if (s_storage < 0) s_storage = storage_usable() ? 1 : 0;
+  return s_storage == 1;
+}
 
 uint32_t platform_save_read(void *buf, uint32_t max) {
+  if (storage()) return save_store_read(&k_ext_ops, buf, max);
   uint32_t n = s_save_len < max ? s_save_len : max;
   for (uint32_t i = 0; i < n; i++) ((uint8_t *)buf)[i] = s_save[i];
   return n;
@@ -36,7 +88,15 @@ bool platform_save_write(const void *buf, uint32_t len) {
   if (len > PLATFORM_SAVE_MAX) return false;
   for (uint32_t i = 0; i < len; i++) s_save[i] = ((const uint8_t *)buf)[i];
   s_save_len = len;
-  return true;
+  /* Checked again before every write: nothing gets written through
+   * stale addresses. */
+  if (!storage() || !storage_usable()) return false;
+  return save_store_write(&k_ext_ops, buf, len);
+}
+
+const char *platform_save_where(void) {
+  return storage() ? "SAVES ON THE CALCULATOR"
+                   : "NO STORAGE: SAVES UNTIL YOU EXIT";
 }
 
 uint32_t platform_perf_micros(void) {

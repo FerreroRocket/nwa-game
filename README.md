@@ -18,8 +18,9 @@ rendering at 30 fps.
 - **Challenges:** 11, in all three areas (score in time, a trick at a
   spot, grind a rail end to end, a minimum combo, clear a gap). Pick one
   from the list or ride into a floating diamond; completed ones turn
-  green and are saved (on the desktop in `save.dat`; EADK has no storage
-  API, so on the calculator only until you leave the app).
+  green and are saved (desktop: `save.dat`; calculator: in its file
+  storage, through the community NumWorks Extapp Storage library; the
+  title screen's bottom line says where).
 
 - **OK** pushes (hold to keep pushing). **Left/Right** carve (spin in the
   air). **Down** brakes into a powerslide (the board swings square across

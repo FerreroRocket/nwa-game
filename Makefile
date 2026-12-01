@@ -27,7 +27,7 @@ BAND_CFLAGS := $(if $(BAND_H),-DR_BAND_H_MAX=$(BAND_H) -DBAND_H_DEFAULT=$(BAND_H
 GAME_SRC := $(sort $(wildcard game/*.c game/*/*.c) game/level_data.c)
 LEVELS := $(sort $(wildcard levels/*.lvl))
 COMMON_SRC := $(wildcard platform/common/*.c)
-EADK_SRC := $(wildcard platform/eadk/*.c)
+EADK_SRC := $(wildcard platform/eadk/*.c) platform/eadk/extapp_storage/storage.c
 SDL_SRC := $(wildcard platform/sdl/*.c)
 TEST_SRC := $(filter-out tests/bench.c,$(wildcard tests/*.c))
 
@@ -80,6 +80,10 @@ $(DEVICE_DIR)/%.elf: $(DEVICE_DIR)/%.nwa
 $(DEVICE_DIR)/%.bin: $(DEVICE_DIR)/%.nwa
 	@echo "BIN     $@"
 	$(Q)$(NWLINK) nwa-bin $< $@
+
+# The vendored storage library, unmodified: C89 inline semantics for its
+# `inline` helper, and its warnings aren't ours to fix.
+$(DEVICE_DIR)/platform/eadk/extapp_storage/storage.o: DEVICE_CFLAGS += -fgnu89-inline -w
 
 $(DEVICE_DIR)/%.o: %.c
 	@mkdir -p $(@D)
@@ -153,7 +157,7 @@ TEST_DIR := $(BUILD)/test
 TEST_BIN := $(TEST_DIR)/run_tests$(EXE)
 # Everything except the SDL main(): tests link game/ and the pure-C helpers.
 TEST_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(TEST_SRC) $(GAME_SRC) $(COMMON_SRC) \
-  $(filter-out %/main_sdl.c,$(SDL_SRC)))
+  $(filter-out %/main_sdl.c,$(SDL_SRC)) platform/eadk/save_store.c)
 
 # Golden screenshots: each replay tests/replays/NAME.txt must reproduce
 # tests/golden/NAME/ byte for byte. REPLAYS lists NAME:N, a screenshot every

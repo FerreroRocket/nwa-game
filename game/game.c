@@ -120,6 +120,7 @@ static struct {
   rig_t rig;
   chal_t chal;
   save_t save;
+  bool save_locked;   /* the stored save is from a newer version */
   uint32_t respawns_seen;
   uint32_t airs_seen;
   uint32_t seed;
@@ -193,8 +194,9 @@ void game_init(uint32_t seed) {
   /* The skater's random state (balance wobble, bail scatter) comes only
    * from the seed. */
   s.sk.rng = 0x2545F491u ^ (seed * 2654435761u);
-  /* A missing or corrupt save just starts fresh. */
-  save_load(&s.save);
+  /* A missing or corrupt save just starts fresh; one from a newer version
+   * of the game starts fresh too, and is left alone. */
+  s.save_locked = save_load(&s.save) == SAVE_NEWER;
   /* The title screen shows the city behind it. */
   start_session(&k_level_city, 0);
   s.state = ST_TITLE;
@@ -274,13 +276,17 @@ static void open_card(card_t c, int ch, state_t back) {
   s.card_back = back;
 }
 
+static void store_save(void) {
+  if (!s.save_locked) save_store(&s.save);
+}
+
 static void remember_bests(void) {
   bool changed = false;
   if (s.tricks.total > s.save.best_session && s.chal.active < 0) {
     s.save.best_session = s.tricks.total;
     changed = true;
   }
-  if (changed) save_store(&s.save);
+  if (changed) store_save();
 }
 
 /* Starts challenge i: at its spawn, the clock running. */
@@ -474,7 +480,7 @@ static void challenge_event(chal_event_t ev) {
       s.save.done |= 1u << i;
       if (s.chal.result > s.save.best[i]) s.save.best[i] = s.chal.result;
     }
-    save_store(&s.save);
+    store_save();
     s.banner_t = BANNER_TIME;
     s.banner_ch = i;
     s.banner_result = s.chal.result;
@@ -581,7 +587,7 @@ static void update_play(buttons_t held, buttons_t pressed) {
     s.airs_seen = s.tricks.airs_landed;
     if (s.tricks.last_award > s.save.best_combo) {
       s.save.best_combo = s.tricks.last_award;
-      save_store(&s.save);
+      store_save();
     }
   }
   chal_event_t ev = chal_step(&s.chal, &s.sk, &s.tricks);
@@ -1297,6 +1303,10 @@ static void draw_title(const surface_t *sf) {
   text_draw_scaled(sf, x + 2, y + 2, name, UI_BG, scale);
   text_draw_scaled(sf, x, y, name, UI_HI, scale);
   centred_text(sf, y + 5 * scale + 5, "A SKATEBOARDING GAME", UI_TEXT);
+  centred_text(sf, FB_H - 9,
+               s.save_locked ? "NEWER VERSION'S SAVE: NOT CHANGED"
+                             : platform_save_where(),
+               UI_DIM);
   draw_menu(sf);
 }
 

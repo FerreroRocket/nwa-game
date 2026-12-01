@@ -94,6 +94,10 @@ bool platform_save_write(const void *buf, uint32_t len) {
   return ok;
 }
 
+const char *platform_save_where(void) {
+  return s_save_path ? "SAVES TO A FILE" : "REPLAY: SAVES NOT KEPT";
+}
+
 /* Real clock only with a window; headless runs read 0 so replays (and
  * screenshots of the debug readout) are deterministic. */
 static bool s_perf_clock;

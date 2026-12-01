@@ -21,6 +21,7 @@
 #include "../platform/common/upscale.h"
 #include "../platform/sdl/png.h"
 #include "../platform/sdl/replay.h"
+#include "../platform/eadk/save_store.h"
 
 /* Surfaces of the lab level (levels/lab.lvl): its colliders are the
  * quarter pipe, the ledge and the rail, in that order. */
@@ -53,6 +54,7 @@ uint32_t platform_save_read(void *buf, uint32_t max) {
   return n;
 }
 
+const char *platform_save_where(void) { return "TESTS"; }
 bool platform_save_write(const void *buf, uint32_t len) {
   if (len > PLATFORM_SAVE_MAX) return false;
   memcpy(s_save_store, buf, len);
@@ -1847,12 +1849,12 @@ static void test_save(void) {
   CHECK(!save_decode(&b, buf, 0));
   /* Through the platform: missing, garbage, then a real one. */
   s_save_len = 0;
-  CHECK(!save_load(&b) && b.done == 0);
+  CHECK(save_load(&b) == SAVE_MISSING && b.done == 0);
   memset(s_save_store, 0xA5, sizeof s_save_store);
   s_save_len = PLATFORM_SAVE_MAX;
-  CHECK(!save_load(&b) && b.done == 0);
+  CHECK(save_load(&b) == SAVE_CORRUPT && b.done == 0);
   CHECK(save_store(&a) && s_save_len == SAVE_BYTES);
-  CHECK(save_load(&b) && b.done == 0x5u && b.best[0] == 3120);
+  CHECK(save_load(&b) == SAVE_OK && b.done == 0x5u && b.best[0] == 3120);
   /* The game starts fine on a corrupt save. */
   s_save_store[10] ^= 1;
   (game_init)(0);
@@ -1915,7 +1917,8 @@ static void test_replay_challenge(void) {
   CHECK(game_chal()->active == -1); /* over */
   CHECK(game_tricks()->total == 150 && game_skater()->bails == 0);
   save_t sv;
-  CHECK(s_save_writes >= 1 && save_load(&sv) && sv.done == 1u << ch);
+  CHECK(s_save_writes >= 1 && save_load(&sv) == SAVE_OK &&
+        sv.done == 1u << ch);
   /* It was on (with the clock running) until the landing. */
   int on = 0;
   for (uint32_t f = 0; f < n; f++) on += s_replay_sk[f].pos.y > 0.5f;
@@ -2396,6 +2399,147 @@ static void test_pump_and_lip_ollie(void) {
   park_set_level(&k_level_lab);
 }
 
+/* ------------------------------------------------- calculator storage ---- */
+
+/* A fake of Epsilon's record storage as NumWorks Extapp Storage sees it:
+ * records [u16 size][name\0][data] packed from the start; write appends
+ * (even if the name exists), erase removes the first match and moves the
+ * rest down, read finds the first match. `fail_writes` makes writes fail
+ * (storage full). */
+static struct {
+  uint8_t mem[2048];
+  uint32_t cap, used;
+  bool fail_writes;
+} s_fs;
+
+static uint8_t *fs_find(const char *name) {
+  uint32_t o = 0;
+  while (o < s_fs.used) {
+    uint16_t size = (uint16_t)(s_fs.mem[o] | s_fs.mem[o + 1] << 8);
+    if (!strcmp((const char *)s_fs.mem + o + 2, name)) return s_fs.mem + o;
+    o += size;
+  }
+  return NULL;
+}
+static const char *fs_read(const char *name, size_t *len) {
+  uint8_t *r = fs_find(name);
+  if (!r) return NULL;
+  uint16_t size = (uint16_t)(r[0] | r[1] << 8);
+  size_t nl = strlen((const char *)r + 2) + 1;
+  *len = size - 2 - nl;
+  return (const char *)r + 2 + nl;
+}
+static bool fs_write(const char *name, const char *data, size_t len) {
+  size_t nl = strlen(name) + 1, size = 2 + nl + len;
+  if (s_fs.fail_writes || s_fs.used + size > s_fs.cap) return false;
+  uint8_t *r = s_fs.mem + s_fs.used;
+  r[0] = (uint8_t)size;
+  r[1] = (uint8_t)(size >> 8);
+  memcpy(r + 2, name, nl);
+  memcpy(r + 2 + nl, data, len);
+  s_fs.used += (uint32_t)size;
+  return true;
+}
+static bool fs_erase(const char *name) {
+  uint8_t *r = fs_find(name);
+  if (!r) return false;
+  uint16_t size = (uint16_t)(r[0] | r[1] << 8);
+  uint32_t o = (uint32_t)(r - s_fs.mem);
+  memmove(r, r + size, s_fs.used - o - size);
+  s_fs.used -= size;
+  return true;
+}
+static bool fs_exists(const char *name) { return fs_find(name) != NULL; }
+static const store_ops_t k_fs_ops = {fs_read, fs_write, fs_erase, fs_exists};
+
+static int fs_count(const char *name) {
+  int n = 0;
+  uint32_t o = 0;
+  while (o < s_fs.used) {
+    n += !strcmp((const char *)s_fs.mem + o + 2, name);
+    o += (uint16_t)(s_fs.mem[o] | s_fs.mem[o + 1] << 8);
+  }
+  return n;
+}
+
+/* The calculator's save (platform/eadk/save_store.c): two generation-
+ * numbered records, the older one replaced each time, so neither a full
+ * storage nor a save cut short ever loses the last good record; and
+ * nothing else in the storage is disturbed. */
+static void test_calculator_save_store(void) {
+  memset(&s_fs, 0, sizeof s_fs);
+  s_fs.cap = sizeof s_fs.mem;
+  /* Someone's Python scripts are already there. */
+  CHECK(fs_write("hello.py", "\0print(1)", 9));
+  uint8_t buf[SAVE_STORE_MAX], rec[SAVE_BYTES];
+  save_t a, b;
+  CHECK(save_store_read(&k_fs_ops, buf, sizeof buf) == 0); /* missing */
+  /* 300 saves: each reads back; they alternate between the two records
+   * (generation wraps past 255); never more than one of each. */
+  bool ok = true;
+  for (uint32_t i = 1; i <= 300; i++) {
+    save_clear(&a);
+    a.best_session = i;
+    save_encode(&a, rec);
+    ok &= save_store_write(&k_fs_ops, rec, SAVE_BYTES);
+    uint32_t n = save_store_read(&k_fs_ops, buf, sizeof buf);
+    ok &= n == SAVE_BYTES && save_decode(&b, buf, n) && b.best_session == i;
+    ok &= fs_count(SAVE_STORE_A) <= 1 && fs_count(SAVE_STORE_B) <= 1;
+  }
+  CHECK(ok);
+  CHECK(fs_count(SAVE_STORE_A) == 1 && fs_count(SAVE_STORE_B) == 1);
+  size_t len;
+  const char *py = fs_read("hello.py", &len);
+  CHECK(py && len == 9 && !memcmp(py, "\0print(1)", 9));
+  /* Storage full: the save fails and the last good one stays. */
+  s_fs.fail_writes = true;
+  save_clear(&a);
+  a.best_session = 999;
+  save_encode(&a, rec);
+  CHECK(!save_store_write(&k_fs_ops, rec, SAVE_BYTES));
+  s_fs.fail_writes = false;
+  uint32_t n = save_store_read(&k_fs_ops, buf, sizeof buf);
+  CHECK(n && save_decode(&b, buf, n) && b.best_session == 300);
+  /* Damage to the newest record: it reads back, and the game's own
+   * checks (version, size, CRC) turn it away: a fresh save, no crash. */
+  n = save_store_read(&k_fs_ops, buf, sizeof buf);
+  buf[20] ^= 0x10;
+  CHECK(save_check(buf, n) == SAVE_CORRUPT);
+  /* Duplicates (the library appends): left over, they're all cleared. */
+  CHECK(fs_write(SAVE_STORE_A, "\x05garbage", 8));
+  CHECK(fs_write(SAVE_STORE_B, "\x06garbage", 8));
+  for (int i = 0; i < 2; i++) {
+    save_encode(&a, rec);
+    CHECK(save_store_write(&k_fs_ops, rec, SAVE_BYTES));
+  }
+  CHECK(fs_count(SAVE_STORE_A) == 1 && fs_count(SAVE_STORE_B) == 1);
+  n = save_store_read(&k_fs_ops, buf, sizeof buf);
+  CHECK(n == SAVE_BYTES && save_decode(&b, buf, n) && b.best_session == 999);
+}
+
+/* A save from a newer version of the game: the game starts fresh and
+ * never overwrites it, even when a challenge is completed. */
+static void test_newer_save_kept(void) {
+  save_t a;
+  save_clear(&a);
+  a.done = 0x7u;
+  uint8_t rec[SAVE_BYTES];
+  save_encode(&a, rec);
+  rec[4] = SAVE_VERSION + 1; /* version, then a valid CRC over it */
+  uint32_t crc = save_crc32(rec, SAVE_BYTES - 4);
+  for (int i = 0; i < 4; i++) rec[SAVE_BYTES - 4 + i] = (uint8_t)(crc >> 8 * i);
+  CHECK(save_check(rec, SAVE_BYTES) == SAVE_NEWER);
+  memcpy(s_save_store, rec, SAVE_BYTES);
+  s_save_len = SAVE_BYTES;
+  s_save_writes = 0;
+  run_replay("tests/replays/challenge_stairs.txt"); /* completes one */
+  CHECK(game_save()->done != 0);         /* in this session ... */
+  CHECK(s_save_writes == 0);             /* ... but nothing written */
+  CHECK(!memcmp(s_save_store, rec, SAVE_BYTES));
+  s_save_len = 0;
+  park_set_level(&k_level_lab);
+}
+
 int main(void) {
   test_upscale();
   test_png_checksums();
@@ -2440,6 +2584,8 @@ int main(void) {
   test_quick_reset();
   test_replay_grinds_bails();
   test_save();
+  test_calculator_save_store();
+  test_newer_save_kept();
   test_title_and_pause();
   test_replay_challenge();
   test_challenge_kinds();

@@ -3,7 +3,6 @@
 #include "../platform/platform.h"
 
 #define SAVE_MAGIC 0x53384B53u /* "SK8S" */
-#define SAVE_VERSION 1
 #define PAYLOAD (4 * (1 + SAVE_CHALLENGES + 2))
 
 void save_clear(save_t *sv) {
@@ -67,10 +66,25 @@ bool save_decode(save_t *sv, const uint8_t *buf, uint32_t len) {
   return true;
 }
 
-bool save_load(save_t *sv) {
+save_status_t save_check(const uint8_t *buf, uint32_t len) {
+  if (len == 0) return SAVE_MISSING;
+  if (len < 12 || get32(buf) != SAVE_MAGIC) return SAVE_CORRUPT;
+  /* A newer version may be laid out differently: only its header, and
+   * a CRC over all of it but the last 4 bytes, are trusted. */
+  uint32_t version = (uint32_t)(buf[4] | buf[5] << 8);
+  if (get32(buf + len - 4) != save_crc32(buf, len - 4)) return SAVE_CORRUPT;
+  if (version > SAVE_VERSION) return SAVE_NEWER;
+  save_t tmp;
+  return save_decode(&tmp, buf, len) ? SAVE_OK : SAVE_CORRUPT;
+}
+
+save_status_t save_load(save_t *sv) {
   static uint8_t buf[PLATFORM_SAVE_MAX]; /* off Epsilon's shared stack */
   uint32_t n = platform_save_read(buf, sizeof buf);
-  return save_decode(sv, buf, n);
+  save_status_t st = save_check(buf, n);
+  if (st == SAVE_OK) save_decode(sv, buf, n);
+  else save_clear(sv);
+  return st;
 }
 
 bool save_store(const save_t *sv) {
