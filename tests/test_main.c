@@ -2014,6 +2014,20 @@ static void test_city_bank(void) {
   park_set_level(&k_level_lab);
 }
 
+/* Triangle queue in play: the challenge riders render every few frames
+ * (the chase camera sees views the fly-through doesn't) and keep the peak. */
+static uint32_t s_play_queue_peak, s_play_frames_drawn;
+static void play_frame(buttons_t held, int f) {
+  static color_t fb[FB_H][FB_W];
+  game_frame(held);
+  if (f % 3) return;
+  render_game(fb);
+  const r_stats_t *st = r_stats();
+  CHECK(st->tris_dropped == 0);
+  if (st->tris_queued > s_play_queue_peak) s_play_queue_peak = st->tris_queued;
+  s_play_frames_drawn++;
+}
+
 /* City challenge index by name, or -1. */
 static int city_challenge(const char *name) {
   for (int i = 0; i < k_level_city.n_challenges; i++)
@@ -2058,7 +2072,7 @@ static int drive_challenge(const drive_t *d) {
       if (sk->bal.x > 0.05f) held |= BTN_LEFT;
       if (sk->bal.x < -0.05f) held |= BTN_RIGHT;
     }
-    game_frame(held);
+    play_frame(held, f);
     if (getenv("DRIVE_TRACE"))
       printf("%d: x %.2f y %.2f z %.2f v %.2f g%d grind %d bal %.2f bails %u "
              "keys %x\n", f, sk->pos.x, sk->pos.y, sk->pos.z,
@@ -2104,7 +2118,7 @@ static void test_park_challenges(void) {
       held |= BTN_NUM(0) | BTN_NUM(6);
     if (sk->pos.y > max_y) max_y = sk->pos.y;
     if (getenv("DRIVE_DUMP")) printf("held %d %u\n", i, held);
-    game_frame(held);
+    play_frame(held, i);
     if (game_save()->done >> ch & 1u) f = i;
   }
   CHECK(f > 0);
@@ -2135,12 +2149,22 @@ static void test_mega_challenges(void) {
         sk->vel.y > -2.0f)
       held |= BTN_NUM(0) | BTN_NUM(6);
     if (sk->pos.x > -172.0f && sk->pos.y > top) top = sk->pos.y;
-    game_frame(held);
+    play_frame(held, i);
     if (game_save()->done >> ch & 1u) f = i;
   }
   CHECK(f > 0);
   printf(", GIANT GRAB at %d (%.1f m up)\n", f, top);
   park_set_level(&k_level_lab);
+}
+
+/* After the challenge riders: the triangle queue's peak in play stays
+ * inside the headroom make bench keeps for the fly-through. */
+static void test_play_queue_headroom(void) {
+  printf("play: triangle queue peak %lu of R_MAX_TRIS %d over %lu frames\n",
+         (unsigned long)s_play_queue_peak, R_MAX_TRIS,
+         (unsigned long)s_play_frames_drawn);
+  CHECK(s_play_frames_drawn > 200);
+  CHECK(s_play_queue_peak <= R_TRIS_HEADROOM * R_MAX_TRIS);
 }
 
 /* The lift: stopping on its pad carries you to the top of the tower; the
@@ -2593,6 +2617,7 @@ int main(void) {
   test_city_bank();
   test_park_challenges();
   test_mega_challenges();
+  test_play_queue_headroom();
   test_sunken_bowls();
   test_city_no_cracks();
   test_bowl_airs();

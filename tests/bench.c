@@ -17,7 +17,8 @@
  *
  * It's an estimate. The real number is the calculator's own fly-through
  * (title menu, FLY-THROUGH TEST), which times every frame with its clock.
- * Exits 1 if the worst frame is over BENCH_LIMIT_MS or a triangle was
+ * Exits 1 if the worst frame is over BENCH_LIMIT_MS, the queue peaks above
+ * R_TRIS_HEADROOM of R_MAX_TRIS, or a triangle was
  * dropped. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -164,7 +165,11 @@ int main(int argc, char **argv) {
          "%.0f k cycles = %.1f ms, i.e. %.0f effective MHz)\n", lab.tris,
          lab.covered, lab_cycles / 1e3, LAB_REN_MS,
          lab_cycles / (LAB_REN_MS * 1e3));
-  int bad = worst > BENCH_LIMIT_MS || dropped;
-  if (bad) printf("FAIL: over the frame-time limit or triangles dropped\n");
+  int bad = worst > BENCH_LIMIT_MS || dropped ||
+            max_queued > R_TRIS_HEADROOM * R_MAX_TRIS;
+  if (bad)
+    printf("FAIL: over the frame-time limit, triangles dropped, or the "
+           "queue's peak above %.0f%% of R_MAX_TRIS\n",
+           R_TRIS_HEADROOM * 100.0f);
   return bad;
 }

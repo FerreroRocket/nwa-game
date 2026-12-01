@@ -39,11 +39,15 @@
 #define R_MAX_VERTS 64
 
 /* Screen triangles queued per frame (after clipping and fanning); more are
- * dropped and counted in r_stats()->tris_dropped. 28 B each + 6 B of sort
- * and band lists. The city's fly-through peaks at ~600 (make bench). */
+ * dropped and counted in r_stats()->tris_dropped. 28 B each + 8 B of row
+ * bounds, sort and band lists: 36 B a slot, 45 KB for 1280. The city's
+ * fly-through peaks at ~700, the challenge riders (tests) at ~530;
+ * make bench fails above R_TRIS_HEADROOM of the cap, to keep room for
+ * views the fly path misses. */
 #ifndef R_MAX_TRIS
-#define R_MAX_TRIS 768
+#define R_MAX_TRIS 1280
 #endif
+#define R_TRIS_HEADROOM 0.75f
 
 /* Tallest band r_render accepts; sizes the band colour and z buffers
  * (FB_W * 4 B per row). */
