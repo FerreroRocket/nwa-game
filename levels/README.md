@@ -13,7 +13,7 @@ errors.
 | kind | keys | what |
 |------|------|------|
 | `level` | `name bounds=x0,z0,x1,z1 fog=start,end lod= cell=8 chunk=16 ground=mat` | first line. The world ends at `bounds` (walls). `ground=none` draws no floor. |
-| `box` | rect, `top base=0 mat grind= walls= draw=1` | solid with a flat top. `grind=nesw`/`all`: grindable top edges. `walls=`: sides that block (default all). |
+| `box` | rect, `top base=0 mat grind= walls= draw=1` | solid with a flat top. `grind=nesw`/`all`: grindable top edges. `walls=`: sides that block (default all). Where a slope's top edge lies on a side at the box's top height, that stretch is no wall (you ride up onto it); the generator does this. |
 | `slope` | rect, `y=low,high up=dir mat grind= walls=` | planar wedge rising toward `up`: banks, kickers, hubbas (`grind=` edges follow the slope). |
 | `qp` | rect, `face=dir r= h=r base=0 mat deckmat walls= sides=1` | quarter pipe whose riding surface faces `face`; foot on that edge of the rect, deck behind. `h<r`: part of the arc (a kicker); `h>r`: adds vert. Its coping is a lip segment. |
 | `corner` | `at=cx,cz r0= r= h= quad=ne/se/sw/nw/all base deck=1 mat` | bowl corner: the transition swept round a vertical axis, flat inside radius `r0`, with a deck out to the square. |

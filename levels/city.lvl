@@ -131,12 +131,10 @@ lamp at=-104,-10
 # chunks are drawn simplified (LOD), so the landing shows from the top.
 zone rect=-300,-60,-112,60 fog=40,150 lod=50 blend=25
 floor rect=-292,-50,-112,58 mat=parkconcrete
-# The return lane, marked, from the run-out back to the lift.
-floor rect=-190,-18,-186,-17 mat=lane
-floor rect=-210,-18,-206,-17 mat=lane
-floor rect=-230,-18,-226,-17 mat=lane
-floor rect=-250,-18,-246,-17 mat=lane
-floor rect=-268,-18,-264,-17 mat=lane
+# The way back to the lift: a yellow line from the run-out (south off
+# the ramp, then west) to the lift's yellow pad.
+floor rect=-177,-24,-176,-18 mat=yellow
+floor rect=-272,-18,-176,-17 mat=yellow
 
 # The mega ramp, west to east along z -36..-24: a 20 m start tower, a
 # 34 m roll-in (30 degrees), a 2.4 m kicker (45 degrees), an 18 m gap to
@@ -146,6 +144,10 @@ box rect=-282,-36,-270,-24 top=20 mat=scaffold
 slope rect=-270,-36,-236,-24 y=0,20 up=w mat=ramp
 qp rect=-222,-36,-216,-24 face=w r=8 h=2.4 mat=ramp
 box rect=-204,-36,-198,-24 top=6 mat=ramp
+# A backstop on the deck's far edge: rolling back up the landing you ride
+# up it and come back down (its top is vertical, so it never throws you
+# into the gap). Airs over the gap pass 0.7 m or more above its coping.
+qp rect=-204,-36,-203,-24 face=e r=1.0 h=1.3 base=6 mat=ramp
 slope rect=-198,-36,-180,-24 y=0,6 up=w mat=ramp
 qp rect=-170,-40,-162,-20 face=w r=6 h=7 mat=ramp
 # The lift: an elevator beside the tower. Stop on the yellow pad.
@@ -271,8 +273,8 @@ challenge name="PARK SESSION" area=park type=score target=6000 time=120 spawn=pa
 challenge name="BIG JUMP" area=park type=gap gap="BIG JUMP" time=60 spawn=rollin at=124,5.0,-14 intro="DROP IN AND CLEAR THE BIG JUMP|TO THE TABLE OR ITS LANDING."
 challenge name="BOWL GRAB" area=park type=trick trick=ANY_GRAB gap="ROUND BOWL" time=90 spawn=bowl at=156,0,30 intro="LAND ANY GRAB IN THE ROUND BOWL.|HOLD 0 AND A DIRECTION IN THE AIR."
 challenge name="LONG RAIL" area=park type=grind rail=longrail time=60 spawn=parkrail at=110,0,3 intro="GRIND THE 20 M FLAT RAIL|FROM ONE END TO THE OTHER."
-challenge name="MEGA GAP" area=mega type=gap gap="MEGA GAP" time=60 spawn=megatop at=-279,20,-33 intro="DROP IN FROM THE TOWER AND|CLEAR THE MEGA GAP."
-challenge name="GIANT GRAB" area=mega type=trick trick=ANY_GRAB gap="GIANT QUARTER" time=90 spawn=megatop at=-279,20,-27 intro="RIDE THE MEGA RAMP, THEN GRAB|OVER THE GIANT QUARTER PIPE."
+challenge name="MEGA GAP" area=mega type=gap gap="MEGA GAP" time=60 spawn=megatop at=-279,20,-33 intro="DROP IN FROM THE TOWER AND|CLEAR THE MEGA GAP.|YELLOW LINE: BACK TO THE LIFT."
+challenge name="GIANT GRAB" area=mega type=trick trick=ANY_GRAB gap="GIANT QUARTER" time=90 spawn=megatop at=-279,20,-27 intro="RIDE THE MEGA RAMP, THEN GRAB|OVER THE GIANT QUARTER PIPE.|YELLOW LINE: BACK TO THE LIFT."
 challenge name="BIG BOWL SESSION" area=bigbowl type=score target=4000 time=90 spawn=bigbowl at=-211,0,17 intro="SCORE 4,000 POINTS|IN THE BIG BOWL."
 
 # The benchmark's fly path: eye and look-at points, flown at 9 m/s.

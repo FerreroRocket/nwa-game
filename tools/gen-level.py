@@ -385,12 +385,60 @@ class Level:
             it.check_unused()
         if not self.spawns:
             raise LevelError("a level needs at least one spawn")
+        self.open_slope_seams()
         # Segment order: rails, then edges, then copings (file order within).
         self.segs.sort(key=lambda s: s[3])
         for i, s in enumerate(self.segs):
             if s[4]:
                 self.rails[s[4]] = i
         self.resolve_game()
+
+    def open_slope_seams(self):
+        """A slope whose top edge lies on a box's face at the box's top
+        height runs straight onto it: that stretch of the face is no wall.
+        (The board's wall test grows a box by its radius, where a slope
+        steeper than ~15 degrees is still more than STEP_HEIGHT below the
+        top: riding up onto the box would be a head-on crash.) The rest of
+        the face stays a wall, as thin colliders along it."""
+        # slope up-dir -> (box side it meets, slope edge coord key, box face key)
+        meet = {'n': ('s', 'z0', 'z1'), 's': ('n', 'z1', 'z0'),
+                'e': ('w', 'x1', 'x0'), 'w': ('e', 'x0', 'x1')}
+        slopes = [c for c in self.cols if c['kind'] == COL_SLOPE]
+        for box in [c for c in self.cols if c['kind'] == COL_BOX]:
+            for up, (side, se, bf) in meet.items():
+                if not box['walls'] & SIDE_BIT[side]:
+                    continue
+                along = ('x0', 'x1') if side in 'ns' else ('z0', 'z1')
+                a0, a1 = box[along[0]], box[along[1]]
+                covered = []
+                for sl in slopes:
+                    if ('nesw'[sl['dir']] != up or abs(sl[se] - box[bf]) > 1e-3
+                            or abs(sl['y1'] - box['y1']) > 1e-3):
+                        continue
+                    lo, hi = max(a0, sl[along[0]]), min(a1, sl[along[1]])
+                    if hi > lo:
+                        covered.append((lo, hi))
+                if not covered:
+                    continue
+                box['walls'] &= ~SIDE_BIT[side]
+                covered.sort()
+                gaps, at = [], a0
+                for lo, hi in covered:
+                    if lo > at + 1e-3:
+                        gaps.append((at, lo))
+                    at = max(at, hi)
+                if a1 > at + 1e-3:
+                    gaps.append((at, a1))
+                f, t = box[bf], 0.02
+                inward = t if side in 'wn' else -t
+                for lo, hi in gaps:
+                    q0, q1 = sorted((f, f + inward))
+                    if side in 'ns':
+                        r = dict(x0=lo, x1=hi, z0=q0, z1=q1)
+                    else:
+                        r = dict(x0=q0, x1=q1, z0=lo, z1=hi)
+                    self.add_col(kind=COL_BOX, dir=0, walls=SIDE_BIT[side],
+                                 y0=box['y0'], y1=box['y1'], **r)
 
     def k_level(self, it):
         self.name = it.get('name', required=True)

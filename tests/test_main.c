@@ -2232,6 +2232,66 @@ static void test_mega_challenges(void) {
   park_set_level(&k_level_lab);
 }
 
+/* The mega ramp ridden from the tower with `pushes` pushes and no
+ * steering, for `seconds`: after turning round on the giant quarter, how
+ * far back west the rider gets (min x), the bails, and minus the lowest
+ * height while back over the deck or the gap. */
+static void mega_rollback(int pushes, bool pump, float seconds,
+                          float *min_back_x, int *bails, float *max_back_y) {
+  s_save_len = 0;
+  (game_init)(0);
+  game_start_level("city");
+  const lvl_spawn_t *top = &k_level_city.spawns[k_level_city.lifts[0].spawn];
+  game_debug_place(top->x, top->y, top->z, top->yaw);
+  int started = 0;
+  bool was_pushing = false, turned = false;
+  *min_back_x = 1e9f;
+  *max_back_y = -1e9f;
+  for (int f = 0; f < (int)(seconds * 30.0f); f++) {
+    const skater_t *sk = game_skater();
+    bool pushing = sk->push_t >= 0.0f;
+    if (pushing && !was_pushing) started++;
+    was_pushing = pushing;
+    buttons_t held = started < pushes && !pushing && sk->pos.x < -270.0f
+                         ? BTN_OK : 0;
+    if (pump && sk->pos.x > -200.0f) held |= BTN_UP;
+    game_frame(held);
+    if (sk->pos.x > -175.0f && sk->vel.x < 0.0f) turned = true;
+    if (turned && sk->pos.x < *min_back_x) *min_back_x = sk->pos.x;
+    /* lowest point while back over the deck or the gap (x < -199) */
+    if (turned && sk->pos.x < -199.0f && -sk->pos.y > *max_back_y)
+      *max_back_y = -sk->pos.y;
+    if (getenv("MEGA_TRACE") && f % 6 == 0)
+      printf("%d: x %.1f y %.1f z %.1f vx %.1f vy %.1f g%d bails %u\n", f,
+             sk->pos.x, sk->pos.y, sk->pos.z, sk->vel.x, sk->vel.y,
+             sk->grounded, sk->bails);
+  }
+  *bails = (int)game_skater()->bails;
+  park_set_level(&k_level_lab);
+}
+
+/* Coming back from the giant quarter without steering never takes the
+ * rider off the landing deck into the gap: the backstop on the deck's far
+ * edge (x -204) sends them back down, even pumping all the way (UP). No
+ * bails: not at the knuckle (the deck's face was a wall there), not on
+ * the backstop. */
+static void test_mega_rollback(void) {
+  printf("mega rollback, furthest back west:");
+  for (int run = 0; run < 6; run++) {
+    int pushes = 1 + run % 3;
+    bool pump = run >= 3;
+    float min_x, max_y;
+    int bails;
+    mega_rollback(pushes, pump, 40.0f, &min_x, &bails, &max_y);
+    printf(" %d%s %.1f%s", pushes, pump ? "+pump" : "", min_x,
+           run < 5 ? "," : "\n");
+    CHECK(min_x < -190.0f); /* it did come back up the landing */
+    /* never past the backstop's coping, never down into the gap */
+    CHECK(min_x > -204.0f - BOARD_RADIUS && -max_y > 5.5f);
+    CHECK(bails == 0);
+  }
+}
+
 /* After the challenge riders: the triangle queue's peak in play stays
  * inside the headroom make bench keeps for the fly-through. */
 static void test_play_queue_headroom(void) {
@@ -2694,6 +2754,7 @@ int main(void) {
   test_park_challenges();
   test_mega_challenges();
   test_play_queue_headroom();
+  test_mega_rollback();
   test_sunken_bowls();
   test_city_no_cracks();
   test_bowl_airs();
