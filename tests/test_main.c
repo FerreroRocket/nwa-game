@@ -1995,6 +1995,39 @@ static void test_city_fuzz(void) {
   park_set_level(&k_level_lab);
 }
 
+/* Lamp poles and tree trunks are solid: riding into one head-on bails
+ * (never through it), brushing its side only deflects. */
+static void test_poles_block(void) {
+  const struct { float px, pz, sx, sz, offset; bool head_on; } k[] = {
+      {-22.0f, 22.0f, -15.0f, 22.0f, 0.0f, true},  /* plaza lamp */
+      {-22.0f, 22.0f, -15.0f, 22.0f, 0.35f, false},
+      {-34.0f, -4.0f, -28.0f, -4.0f, 0.0f, true},  /* plaza tree */
+      {-34.0f, -4.0f, -28.0f, -4.0f, -0.42f, false},
+  };
+  for (int i = 0; i < (int)(sizeof k / sizeof k[0]); i++) {
+    sim_t m;
+    sim_reset(&m, 0, 0, 0);
+    park_set_level(&k_level_city);
+    /* heading west (yaw +90 degrees), pushing */
+    skater_reset(&m.sk, k[i].sx, k[i].sz + k[i].offset, M_PI_F * 0.5f);
+    cam_reset(&m.cam, &m.sk);
+    float min_x = 1e9f;
+    for (int t = 0; t < 4 * TICK_HZ && !skater_bailing(&m.sk); t++) {
+      sim_run(&m, TICK_DT, inp(true, false, false, false));
+      if (m.sk.pos.x < min_x) min_x = m.sk.pos.x;
+    }
+    CHECK(m.sk.wall_hits > 0);
+    if (k[i].head_on) {
+      CHECK(m.sk.bails == 1 && m.sk.bail_reason == BAIL_WALL);
+      CHECK(min_x > k[i].px); /* stopped on the near side */
+    } else {
+      CHECK(m.sk.bails == 0 && min_x < k[i].px - 3.0f); /* rode past */
+    }
+    CHECK(m.cam_bad == 0);
+  }
+  park_set_level(&k_level_lab);
+}
+
 /* Riding up the west bank onto the upper tier and off its edge. */
 static void test_city_bank(void) {
   sim_t m;
@@ -2615,6 +2648,7 @@ int main(void) {
   test_challenge_kinds();
   test_city_fuzz();
   test_city_bank();
+  test_poles_block();
   test_park_challenges();
   test_mega_challenges();
   test_play_queue_headroom();

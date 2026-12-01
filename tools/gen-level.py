@@ -694,6 +694,9 @@ class Level:
         box_mesh(m, x - 0.07, x + 0.07, 0, 4.2, z - 0.07, z + 0.07, c, c, skip=('-y', '+y'))
         box_mesh(m, x - 0.25, x + 0.25, 4.2, 4.4, z - 0.25, z + 0.25, MATS['light'][0], c)
         self.add_mesh(m)
+        # The pole blocks (a little wider than drawn); nothing to land on.
+        self.add_col(kind=COL_BOX, dir=0, walls=15, x0=x - 0.1, z0=z - 0.1,
+                     x1=x + 0.1, z1=z + 0.1, y0=0.0, y1=4.4)
 
     def k_tree(self, it):
         x, z = it.nums('at', 2, required=True)
@@ -713,6 +716,9 @@ class Level:
             m.tri(a, b, topp, (mx, 0.6, mz), lt)
             m.tri(a, b, bot, (mx, -0.6, mz), ls)
         self.add_mesh(m)
+        # The trunk blocks, up to the crown's top (nothing to land on).
+        self.add_col(kind=COL_BOX, dir=0, walls=15, x0=x - 0.15, z0=z - 0.15,
+                     x1=x + 0.15, z1=z + 0.15, y0=base, y1=cy + hh)
 
     def k_bench(self, it):
         x0, z0, x1, z1 = it.rect()
