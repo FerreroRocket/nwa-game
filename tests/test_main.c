@@ -1590,6 +1590,23 @@ static void test_manuals(void) {
   CHECK(m.tr.combo_n == 3 && m.tr.combo[2] == TRICK_OLLIE &&
         !m.tr.combo_open);
   CHECK(near_eq((float)m.tr.total, 3.0f * tricks_combo_base(&m.tr), 1.0f));
+  /* The camera swings round to the rider's front in a manual (toe side,
+   * +x here, facing -z), and back after it, staying clear. */
+  trick_sim_reset(&m, 3.0f, false);
+  chase_cam_t cam;
+  cam_reset(&cam, &m.sk);
+  float most = 0.0f;
+  for (int i = 0; i < 90; i++) {
+    trick_sim_frames(&m, i < 45 ? BTN_NUM(2) : 0, 1);
+    for (int t = 0; t < TICKS_PER_FRAME; t++) cam_update(&cam, &m.sk);
+    CHECK(!park_solid(cam.eye, CAM_MARGIN - 0.01f));
+    if (i == 44) {
+      most = cam.manual;
+      /* Off to the +x side by about sin(35 deg) of the distance. */
+      CHECK(cam.eye.x - m.sk.pos.x > 0.4f * CAM_DIST);
+    }
+  }
+  CHECK(most > 0.9f && cam.manual < 0.05f && cam.manual_side > 0.0f);
   /* Another key ends a manual at once (4 is no gesture from 2). */
   trick_sim_reset(&m, 3.0f, false);
   trick_sim_frames(&m, BTN_NUM(2), 12);

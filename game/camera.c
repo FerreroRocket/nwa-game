@@ -72,7 +72,8 @@ static vec3_t focus_target(const chase_cam_t *c, const skater_t *sk) {
 }
 
 static vec3_t ideal_target(const chase_cam_t *c) {
-  float yaw = c->yaw + c->vert * c->vert_side * CAM_VERT_SWING;
+  float yaw = c->yaw + c->vert * c->vert_side * CAM_VERT_SWING +
+              c->manual * c->manual_side * CAM_MANUAL_SWING;
   float dx = -m_sinf(yaw), dz = -m_cosf(yaw);
   return v3(c->focus.x - dx * CAM_DIST,
             c->ride_y + CAM_HEIGHT + c->air * CAM_AIR_RAISE,
@@ -85,6 +86,8 @@ void cam_reset(chase_cam_t *c, const skater_t *sk) {
   c->air = skater_on_surface(sk) ? 0.0f : 1.0f;
   c->vert = 0.0f;
   c->vert_side = 1.0f;
+  c->manual = 0.0f;
+  c->manual_side = 1.0f;
   c->focus = focus_target(c, sk);
   c->ideal = ideal_target(c);
   c->eye = clear_view(c->focus, c->ideal);
@@ -127,6 +130,16 @@ void cam_update(chase_cam_t *c, const skater_t *sk) {
         chest.x * cam_right_x + chest.z * cam_right_z >= 0.0f ? 1.0f : -1.0f;
   }
   c->vert += ((vert_air ? 1.0f : 0.0f) - c->vert) * lag_k(CAM_VERT_LAG);
+  /* A manual: swing a little round to the rider's front (chosen as the
+   * swing starts), to see the board's pitch side on. */
+  bool manual = sk->grounded && sk->manual != 0 && !skater_bailing(sk);
+  if (manual && c->manual < 0.01f) {
+    vec3_t chest = v3_cross(sk->up, v3_scale(sk->fwd, -1.0f));
+    float cam_right_x = m_cosf(c->yaw), cam_right_z = -m_sinf(c->yaw);
+    c->manual_side =
+        chest.x * cam_right_x + chest.z * cam_right_z >= 0.0f ? 1.0f : -1.0f;
+  }
+  c->manual += ((manual ? 1.0f : 0.0f) - c->manual) * lag_k(CAM_MANUAL_LAG);
   c->ride_y += (sk->pos.y - c->ride_y) * lag_k(CAM_HEIGHT_LAG);
   c->focus = v3_lerp(c->focus, focus_target(c, sk), lag_k(CAM_FOCUS_LAG));
   c->ideal = v3_lerp(c->ideal, ideal_target(c), lag_k(CAM_POS_LAG));

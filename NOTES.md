@@ -256,6 +256,11 @@
   0.42 s catch: always a bail). Static RAM 29,480 B; binary 40.8 KB; host
   update+render cost unchanged (+-2%).
 
+- 2026-12-01: In a manual or nose manual the camera swings 35 degrees
+  (`CAM_MANUAL_SWING`, eased over 0.3 s) round to the side the rider
+  faces, so the board's pitch is seen more side on; back after. Tested;
+  `manual_link` goldens re-recorded and checked by eye.
+
 ## Known issues / open questions
 
 - Milestone 6 untested on the calculator (balance feel, reset key).

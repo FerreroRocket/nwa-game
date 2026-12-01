@@ -259,6 +259,11 @@
  * over CAM_VERT_LAG, so the rider is seen in profile; back after landing. */
 #define CAM_VERT_SWING DEG2RAD(60.0f)
 #define CAM_VERT_LAG 0.25f
+/* In a manual or nose manual the camera swings CAM_MANUAL_SWING round to
+ * the side the rider faces, eased over CAM_MANUAL_LAG, so the board's
+ * raised nose or tail is seen more side on; back once it ends. */
+#define CAM_MANUAL_SWING DEG2RAD(35.0f)
+#define CAM_MANUAL_LAG 0.3f
 #define CAM_FOVY_DEG 60.0f
 #define CAM_NEAR 0.3f
 
