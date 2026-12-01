@@ -18,9 +18,19 @@ rendering at 30 fps.
 - **Challenges:** 11, in all three areas (score in time, a trick at a
   spot, grind a rail end to end, a minimum combo, clear a gap). Pick one
   from the list or ride into a floating diamond; completed ones turn
-  green and are saved (desktop: `save.dat`; calculator: in its file
-  storage, through the community NumWorks Extapp Storage library; the
-  title screen's bottom line says where).
+  green and are saved, along with your best scores. The title screen's
+  bottom line says where.
+- **Saving on the calculator:** EADK has no storage API, so the game uses
+  the community [NumWorks Extapp Storage](https://framagit.org/Yaya.Cout/numworks-extapp-storage)
+  library (vendored in `platform/eadk/extapp_storage/`) to keep its save
+  in the calculator's file storage, next to Python scripts, as
+  `proto.a.sav` and `proto.b.sav` (two copies: a save only ever replaces
+  the older one). Checked on an N0120: the save survives turning the
+  calculator off and on. It lives in Epsilon's RAM storage like scripts
+  do, so a reset or a firmware update may clear it. If the storage can't
+  be found safely (another model or firmware), the title says "NO
+  STORAGE" and saves last until you leave the app. On the desktop the
+  save is `save.dat` (`--save FILE`; replays never write one).
 
 - **OK** pushes (hold to keep pushing). **Left/Right** carve (spin in the
   air). **Down** brakes into a powerslide (the board swings square across
