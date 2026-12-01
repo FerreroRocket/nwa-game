@@ -330,6 +330,21 @@
   pipe) skipped: see known issues. Estimated worst frame **21.3 ms**
   (plaza; mega area 19.2), 4201-frame fly-through; static RAM 40,712 B;
   binary 217 KB (4 sectors).
+- 2026-12-01: **Sunken skatepark bowls.** The ground can have holes:
+  `pit` in the level format (no ground inside it, a floor below, a skirt
+  round its rim). Both skatepark bowls sit in 2 m pits with their decks
+  flush with the ground, so you roll straight up to the coping and drop
+  in; their banks are gone. (From outside the raised bowls showed a dark
+  block with see-through gaps: corners never drew their outer walls.)
+  Cracks fixed on the way: bowl corners now use the same profile as the
+  walls beside them (shared seam vertices); floor tiles take their
+  neighbours' corners into their edges (fan from the centre: no
+  T-junctions); the floor runs 1 m under each solid's edges. Isolated
+  sky pixels over the city fly-through: 301 -> 10. Tests: 24 approach
+  runs into the bowls (all drop in, none below the floor), zero cracks in
+  16 outside views of the bowls, a city crack count. R_MAX_TRIS 768 (peak
+  687). Estimated worst frame 23.0 ms (was 21.3: the extra floor);
+  static RAM 45,320 B; binary 253 KB (still 4 sectors).
 
 ## Known issues / open questions
 
@@ -350,6 +365,9 @@
 - After the giant quarter the rider rolls back west toward the landing
   and has to steer onto the return lane (south) to reach the lift.
 - Trees and lamps have no collision (the camera can pass through them).
+- About 10 one-pixel cracks remain over the city fly-through, where
+  neighbouring solids meet without shared vertices (e.g. the big bowl's
+  bank against its deck). The big bowl is still raised (not sunk).
 - "End to end" grinds allow 1.5 m of slack at each end (the lock-on needs
   the board coming down, so a lock right at the end is hard).
 - The big jump needs a run-up of about two pushes on its deck; one push

@@ -302,6 +302,7 @@ class Level:
         self.challenges = []
         self.zones = []
         self.lifts = []
+        self.holes = []
         self.fly = []
         self.meshes = []      # (Mesh, lod: bool, chunk key hint)
         self.name = None
@@ -768,6 +769,33 @@ class Level:
         self.zones.append((x0, z0, x1, z1, f0, f1, it.num('lod', 0.0),
                            it.num('blend', 10.0)))
 
+    def k_pit(self, it):
+        """A hole in the ground with a floor `floor` m down (negative).
+        Its rim must be covered by bowl decks or transitions: the pit
+        itself has no side walls."""
+        x0, z0, x1, z1 = it.rect()
+        fl = f32(it.num('floor', required=True))
+        if fl >= 0:
+            raise LevelError(f"line {it.line}: pit floor= must be below 0")
+        self.holes.append((x0, z0, x1, z1))
+        self.add_col(kind=COL_BOX, dir=0, walls=0, x0=x0, z0=z0, x1=x1,
+                     z1=z1, y0=fl - 1.0, y1=fl)
+        self.solid_floor.append((x0, z0, x1, z1))
+        t, side = it.mat('parkconcrete')
+        m = Mesh()
+        m.quad((x0, fl, z0), (x0, fl, z1), (x1, fl, z1), (x1, fl, z0), (0, 1, 0), t)
+        # A skirt round the rim, down to the floor, facing both ways: the
+        # ground and the bowl pieces meet along the rim without shared
+        # vertices, and any hairline gap there shows this, not the sky.
+        rim = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
+        for i in range(4):
+            (ax, az), (bx, bz) = rim[i], rim[(i + 1) % 4]
+            nx, nz = bz - az, ax - bx  # outward for this winding
+            for sgn in (1, -1):
+                m.quad((ax, fl, az), (bx, fl, bz), (bx, 0, bz), (ax, 0, az),
+                       (sgn * nx, 0, sgn * nz), side)
+        self.add_mesh(m, lod=True)
+
     def k_lift(self, it):
         x0, z0, x1, z1 = it.rect()
         self.lifts.append((x0, z0, x1, z1, it.get('spawn', required=True),
@@ -901,7 +929,9 @@ def corner_mesh(cx, cz, r0, r, h, base, R, mask, top, deck, side,
                 coarse=False):
     m = Mesh()
     ang = math.pi / 2 if h >= r else math.acos((r - h) / r)
-    segs = max(2, arc_segments(r, ang) * 2 // 3)
+    # The same profile as a quarter pipe of that radius, so a corner and
+    # the walls beside it share their seam vertices (no cracks).
+    segs = arc_segments(r, ang)
     prof = [(r0 + r * math.sin(a), r - r * math.cos(a))
             for a in (ang * i / segs for i in range(segs + 1))]
     if h > r:
@@ -1009,9 +1039,14 @@ def floor_rects(lv):
                         grid[j][i] = mat if k % 2 == 0 else mat2
                     else:
                         grid[j][i] = mat
+    # No floor under solids, except a 1 m margin inside their edges: a
+    # solid's base meets the floor without shared vertices, and a hairline
+    # gap there must show floor, not the sky. Pits are holes: all open.
+    holes = set(lv.holes)
     for sx0, sz0, sx1, sz1 in lv.solid_floor:
-        for j in range(max(0, int(math.ceil(sz0 - gz0))), min(H, int(math.floor(sz1 - gz0)))):
-            for i in range(max(0, int(math.ceil(sx0 - gx0))), min(W, int(math.floor(sx1 - gx0)))):
+        m = 0 if (sx0, sz0, sx1, sz1) in holes else 1
+        for j in range(max(0, int(math.ceil(sz0 - gz0)) + m), min(H, int(math.floor(sz1 - gz0)) - m)):
+            for i in range(max(0, int(math.ceil(sx0 - gx0)) + m), min(W, int(math.floor(sx1 - gx0)) - m)):
                 grid[j][i] = None
     rects = []
     ch = int(lv.chunk)
@@ -1149,11 +1184,31 @@ def emit_level(lv, out, mesh_names):
         czm = sum(q[2] for q in pts) / len(pts)
         by_chunk.setdefault(chunk_of(cxm, czm), []).append((mesh, lod))
     if lv.ground != 'none':
-        for fx0, fz0, fx1, fz1, mat in floor_rects(lv):
+        rects = floor_rects(lv)
+        # Every tile corner, indexed by the lines it lies on, so each tile
+        # can take its neighbours' corners into its own edges: no
+        # T-junctions, so no pixel cracks between tiles.
+        on_x, on_z = {}, {}
+        for fx0, fz0, fx1, fz1, _ in rects:
+            for x, z in ((fx0, fz0), (fx1, fz0), (fx1, fz1), (fx0, fz1)):
+                on_x.setdefault(x, set()).add(z)
+                on_z.setdefault(z, set()).add(x)
+        for fx0, fz0, fx1, fz1, mat in rects:
             m = Mesh()
             col = MATS[mat][0]
-            m.quad((fx0, 0, fz0), (fx0, 0, fz1), (fx1, 0, fz1), (fx1, 0, fz0),
-                   (0, 1, 0), col)
+            inner = lambda vals, a, b: sorted(v for v in vals if a < v < b)
+            ring = ([(fx0, z) for z in [fz0] + inner(on_x.get(fx0, ()), fz0, fz1)] +
+                    [(x, fz1) for x in [fx0] + inner(on_z.get(fz1, ()), fx0, fx1)] +
+                    [(fx1, z) for z in [fz1] + inner(on_x.get(fx1, ()), fz0, fz1)[::-1]] +
+                    [(x, fz0) for x in [fx1] + inner(on_z.get(fz0, ()), fx0, fx1)[::-1]])
+            if len(ring) == 4:
+                m.quad((fx0, 0, fz0), (fx0, 0, fz1), (fx1, 0, fz1),
+                       (fx1, 0, fz0), (0, 1, 0), col)
+            else:
+                c = ((fx0 + fx1) / 2, 0, (fz0 + fz1) / 2)
+                for i in range(len(ring)):
+                    a, b = ring[i], ring[(i + 1) % len(ring)]
+                    m.tri(c, (a[0], 0, a[1]), (b[0], 0, b[1]), (0, 1, 0), col)
             by_chunk.setdefault(chunk_of((fx0 + fx1) / 2, (fz0 + fz1) / 2),
                                 []).insert(0, (m, m))
     insts = []    # (mesh symbol, x, y, z, yaw)
@@ -1264,6 +1319,8 @@ def emit_level(lv, out, mesh_names):
     table(f"{p}_fly", 'lvl_fly_t',
           ["{%s}" % ", ".join(cfloat(v) for v in f) for f in lv.fly])
 
+    table(f"{p}_holes", 'lvl_hole_t',
+          ["{%s}" % ", ".join(cfloat(v) for v in h) for h in lv.holes])
     out.append(f"const level_t {p.replace('k_', 'k_level_', 1)} = {{")
     out.append(f"    {cstr(lv.name)}, {cfloat(x0)}, {cfloat(z0)}, {cfloat(x1)}, {cfloat(z1)},")
     out.append(f"    {cfloat(lv.fog[0])}, {cfloat(lv.fog[1])}, {cfloat(lv.lod)},")
@@ -1273,6 +1330,7 @@ def emit_level(lv, out, mesh_names):
     out.append(f"    {p}_spawns, {len(lv.spawns)}, {p}_areas, {len(lv.area_rows)},")
     out.append(f"    {p}_gaps, {len(lv.gaps)}, {p}_challenges, {len(lv.ch_rows)},")
     out.append(f"    {p}_zones, {len(lv.zones)}, {p}_lifts, {len(lv.lift_rows)},")
+    out.append(f"    {p}_holes, {len(lv.holes)},")
     out.append(f"    {p}_fly, {len(lv.fly)}}};")
 
 

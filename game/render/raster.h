@@ -40,9 +40,9 @@
 
 /* Screen triangles queued per frame (after clipping and fanning); more are
  * dropped and counted in r_stats()->tris_dropped. 28 B each + 6 B of sort
- * and band lists. The city's fly-through peaks at ~340 (make bench). */
+ * and band lists. The city's fly-through peaks at ~600 (make bench). */
 #ifndef R_MAX_TRIS
-#define R_MAX_TRIS 640
+#define R_MAX_TRIS 768
 #endif
 
 /* Tallest band r_render accepts; sizes the band colour and z buffers

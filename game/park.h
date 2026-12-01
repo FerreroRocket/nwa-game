@@ -35,7 +35,8 @@
 #define PARK_RAIL_Z 1.0f
 #define PARK_HALF 30.0f
 
-/* Surface ids: 0 is the ground (y = 0, everywhere); collider c's parts are
+/* Surface ids: 0 is the ground (y = 0, everywhere but the level's holes);
+ * collider c's parts are
  * park_surface_id(c, part). */
 #define SURF_NONE (-1)
 #define SURF_GROUND 0
@@ -79,6 +80,9 @@ bool park_surface(int id, vec3_t p, park_hit_t *hit);
  * colliders' parts in index order. Returns how many (at most max). */
 int park_surfaces(vec3_t p, park_hit_t *hits, int max);
 #define PARK_MAX_HITS 24
+
+/* True if p is over a hole in the ground (a pit: level.h). */
+bool park_in_hole(vec3_t p);
 
 /* Pushes p out of the solids' sides and keeps it inside the level, for a
  * circle of the given radius in the ground plane. Velocity into a wall is

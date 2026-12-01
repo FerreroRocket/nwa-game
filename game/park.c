@@ -123,6 +123,14 @@ static bool corner_local(const lvl_col_t *c, vec3_t p, qp_local_t *q,
   return true;
 }
 
+bool park_in_hole(vec3_t p) {
+  for (int i = 0; i < s_lv->n_holes; i++) {
+    const lvl_hole_t *h = &s_lv->holes[i];
+    if (p.x > h->x0 && p.x < h->x1 && p.z > h->z0 && p.z < h->z1) return true;
+  }
+  return false;
+}
+
 /* -------------------------------------------------------------- surfaces */
 
 static bool box_top(const lvl_col_t *b, int id, vec3_t p, park_hit_t *hit) {
@@ -255,6 +263,7 @@ static bool col_surface(int ci, int part, vec3_t p, park_hit_t *hit) {
 
 bool park_surface(int id, vec3_t p, park_hit_t *hit) {
   if (id == SURF_GROUND) {
+    if (park_in_hole(p)) return false;
     hit->id = id;
     hit->point = v3(p.x, 0.0f, p.z);
     hit->normal = v3(0.0f, 1.0f, 0.0f);
@@ -270,7 +279,7 @@ bool park_surface(int id, vec3_t p, park_hit_t *hit) {
 int park_surfaces(vec3_t p, park_hit_t *hits, int max) {
   int n = 0;
   if (max < 1) return 0;
-  park_surface(SURF_GROUND, p, &hits[n++]);
+  if (park_surface(SURF_GROUND, p, &hits[n])) n++;
   const uint16_t *idx;
   int k = cols_near(p, &idx);
   for (int i = 0; i < k; i++) {
@@ -547,7 +556,7 @@ static bool col_solid(const lvl_col_t *c, vec3_t p, float m) {
 }
 
 bool park_solid(vec3_t p, float m) {
-  if (p.y < m) return true;
+  if (p.y < m && !park_in_hole(p)) return true;
   const uint16_t *idx;
   int k = cols_near(p, &idx);
   for (int i = 0; i < k; i++)

@@ -606,7 +606,8 @@ static void sim_run(sim_t *m, float seconds, skater_input_t in) {
     cam_update(&m->cam, &m->sk);
     bool bad_eye = park_solid(m->cam.eye, CAM_MARGIN - 0.01f);
     bool bad_near = v3_length(v3_sub(m->cam.eye, m->cam.focus)) < 0.5f;
-    bool bad_y = m->sk.pos.y < -0.01f;
+    /* below the ground, unless over a pit (a sunken bowl) */
+    bool bad_y = m->sk.pos.y < -0.01f && !park_in_hole(m->sk.pos);
     /* SIM_TRACE=1 build/test/run_tests prints each failing tick. */
     if ((bad_eye || bad_near || bad_y) && getenv("SIM_TRACE"))
       printf("bad eye %d near %d y %d: pos %.3f %.3f %.3f vel %.2f %.2f %.2f "
@@ -2095,8 +2096,8 @@ static void test_park_challenges(void) {
     const skater_t *sk = game_skater();
     buttons_t held = 0;
     bool flat = sk->grounded && sk->up.y > 0.95f;
-    if (flat && (sk->pos.y > 1.5f || sk->vel.z > 0.0f)) held |= BTN_OK;
-    if (!sk->grounded && sk->grind < 0 && sk->pos.y > 2.2f && sk->vel.y > -3.0f)
+    if (flat && (sk->pos.y > -0.5f || sk->vel.z > 0.0f)) held |= BTN_OK;
+    if (!sk->grounded && sk->grind < 0 && sk->pos.y > 0.2f && sk->vel.y > -3.0f)
       held |= BTN_NUM(0) | BTN_NUM(6);
     if (sk->pos.y > max_y) max_y = sk->pos.y;
     if (getenv("DRIVE_DUMP")) printf("held %d %u\n", i, held);
@@ -2104,7 +2105,7 @@ static void test_park_challenges(void) {
     if (game_save()->done >> ch & 1u) f = i;
   }
   CHECK(f > 0);
-  printf(", BOWL GRAB at %d (%.1f m up)\n", f, max_y);
+  printf(", BOWL GRAB at %d (%.1f m above the ground)\n", f, max_y);
   park_set_level(&k_level_lab);
 }
 
@@ -2179,6 +2180,119 @@ static void test_lift_and_teleport(void) {
   park_set_level(&k_level_lab);
 }
 
+/* Isolated sky-coloured pixels (all four neighbours something else) in a
+ * frame: hairline cracks the sky shows through. */
+static int count_cracks(color_t fb[FB_H][FB_W]) {
+  const color_t sky = RGB565(150, 190, 230); /* game.c SKY */
+  int n = 0;
+  for (int y = 1; y < FB_H - 1; y++)
+    for (int x = 1; x < FB_W - 1; x++)
+      n += fb[y][x] == sky && fb[y - 1][x] != sky && fb[y + 1][x] != sky &&
+           fb[y][x - 1] != sky && fb[y][x + 1] != sky;
+  return n;
+}
+
+/* The skatepark's bowls are sunk 2 m into the floor: riding in from the
+ * open park at any speed and angle drops into them (down the wall when
+ * slow, through the air when fast), and nothing ever ends up below a pit's
+ * floor or with the camera in the ground. */
+static void test_sunken_bowls(void) {
+  static const struct {
+    float x, z, yaw; /* start, facing the bowl */
+  } k_runs[] = {
+      {146.0f, 35.0f, -0.5f * M_PI_F}, /* round bowl, from the west */
+      {160.0f, 22.0f, M_PI_F},         /* round bowl, from the north */
+      {170.0f, 44.0f, 0.84f},          /* round bowl, at an angle */
+      {127.0f, 21.0f, M_PI_F},         /* rectangle bowl, from the north */
+      {112.8f, 33.0f, -0.5f * M_PI_F}, /* rectangle bowl, from the west */
+      {141.0f, 45.0f, 0.6f},           /* rectangle bowl, at a corner */
+  };
+  int below = 0, cam_bad = 0, dropped = 0;
+  for (unsigned r = 0; r < sizeof k_runs / sizeof k_runs[0]; r++) {
+    for (int pushes = 1; pushes <= 4; pushes++) {
+      sim_t m;
+      sim_reset(&m, 0, 0, 0);
+      park_set_level(&k_level_city);
+      skater_reset(&m.sk, k_runs[r].x, k_runs[r].z, k_runs[r].yaw);
+      cam_reset(&m.cam, &m.sk);
+      float lowest = 0.0f;
+      for (int i = 0; i < 40; i++) {
+        sim_run(&m, 0.25f, inp(i < pushes * 4, false, false, false));
+        if (m.sk.pos.y < lowest) lowest = m.sk.pos.y;
+        below += m.sk.pos.y < -2.01f;
+      }
+      dropped += lowest < -1.9f;
+      if (getenv("SIM_TRACE") && lowest >= -1.9f)
+        printf("run %u pushes %d: ended %.1f %.1f %.1f v %.1f bails %u\n", r, pushes, m.sk.pos.x, m.sk.pos.y, m.sk.pos.z, v3_length(m.sk.vel), m.sk.bails);
+      cam_bad += m.cam_bad + m.below_ground;
+    }
+  }
+  printf("sunken bowls: %d of 24 runs reached the floor, %d below it, "
+         "%d camera/ground faults\n", dropped, below, cam_bad);
+  CHECK(below == 0 && cam_bad == 0 && dropped == 24);
+  /* The ground really is open over the pits, and only there. */
+  CHECK(park_in_hole(v3(160.0f, 0.0f, 35.0f)) &&
+        park_in_hole(v3(127.0f, 0.0f, 33.0f)) &&
+        !park_in_hole(v3(150.0f, 0.0f, 0.0f)));
+  park_hit_t h;
+  CHECK(!park_surface(SURF_GROUND, v3(160.0f, 0.0f, 35.0f), &h));
+  /* Seen from all round, from outside: not a single crack. */
+  static color_t fb[FB_H][FB_W];
+  static const float k_bowls[2][2] = {{160.0f, 35.0f}, {127.0f, 33.0f}};
+  int cracks = 0;
+  for (int b = 0; b < 2; b++) {
+    for (int k = 0; k < 8; k++) {
+      float a = (float)k * (M_PI_F / 4.0f);
+      float x = k_bowls[b][0] + 11.0f * m_sinf(a);
+      float z = k_bowls[b][1] + 11.0f * m_cosf(a);
+      if (z > 44.5f) z = 44.5f; /* inside the park's south fence */
+      (game_init)(0);
+      game_start_level("city");
+      game_debug_place(x, 0.0f, z, a); /* facing the bowl */
+      for (int f = 0; f < 30; f++) game_frame(0);
+      CHECK(render_game(fb));
+      cracks += count_cracks(fb);
+    }
+  }
+  printf("sunken bowls seen from outside: %d cracks in 16 views\n", cracks);
+  CHECK(cracks == 0);
+  park_set_level(&k_level_lab);
+}
+
+/* No pixel cracks in the city's ground (T-junctions between floor tiles,
+ * the sunken bowls' rims): from the fly path's points and beside each
+ * bowl, no sky-coloured pixel may sit alone below the horizon (all four
+ * neighbours non-sky). */
+static void test_city_no_cracks(void) {
+  static color_t fb[FB_H][FB_W];
+  int cracks = 0, frames = 0;
+  (game_init)(0);
+  game_debug_fly("city");
+  while (!game_debug_fly_done() && frames < 6000) {
+    game_frame(0);
+    if (frames++ % 20) continue;
+    CHECK(render_game(fb));
+    const color_t sky = RGB565(150, 190, 230); /* game.c SKY */
+    for (int y = 1; y < FB_H - 1; y++)
+      for (int x = 1; x < FB_W - 1; x++)
+        if (fb[y][x] == sky && fb[y - 1][x] != sky &&
+            fb[y + 1][x] != sky && fb[y][x - 1] != sky &&
+            fb[y][x + 1] != sky) {
+          cracks++;
+          if (getenv("CRACK_TRACE"))
+            printf("crack frame %d at %d,%d  around %04x %04x %04x %04x sky %04x\n",
+                   frames - 1, x, y, fb[y - 1][x], fb[y + 1][x], fb[y][x - 1],
+                   fb[y][x + 1], sky);
+        }
+  }
+  printf("city cracks: %d isolated sky pixels in %d frames\n", cracks,
+         frames / 20);
+  /* A few remain where neighbouring solids meet without shared vertices
+   * (NOTES.md); this keeps it from growing. */
+  CHECK(cracks <= 12);
+  park_set_level(&k_level_lab);
+}
+
 int main(void) {
   test_upscale();
   test_png_checksums();
@@ -2230,6 +2344,8 @@ int main(void) {
   test_city_bank();
   test_park_challenges();
   test_mega_challenges();
+  test_sunken_bowls();
+  test_city_no_cracks();
   test_lift_and_teleport();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;

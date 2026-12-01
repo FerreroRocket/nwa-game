@@ -211,20 +211,22 @@ box rect=124,16,140,16.8 top=0.45 mat=granite grind=all
 qp rect=158,18,161,22 face=w r=3.5 h=0.9 mat=ramp
 slope rect=165,18,171,22 y=0,0.9 up=w mat=ramp
 
-# Bowls (south). A rectangle bowl: 10 x 6 m flat, 2 m transitions, round
-# corners, a bank up to its deck.
-qp rect=122,27,132,30 face=s r=2 h=2 walls=n mat=ramp sides=0
-qp rect=122,36,132,39 face=n r=2 h=2 walls=s mat=ramp sides=0
-qp rect=119,30,122,36 face=e r=2 h=2 walls=w mat=ramp sides=0
-qp rect=132,30,135,36 face=w r=2 h=2 walls=e mat=ramp sides=0
-corner at=122,30 r0=0 r=2 h=2 quad=nw deck=1 walls=nw mat=ramp
-corner at=132,30 r0=0 r=2 h=2 quad=ne deck=1 walls=ne mat=ramp
-corner at=122,36 r0=0 r=2 h=2 quad=sw deck=1 walls=sw mat=ramp
-corner at=132,36 r0=0 r=2 h=2 quad=se deck=1 walls=se mat=ramp
-slope rect=112.4,30,119,36 y=0,2.0 up=e mat=parkconcrete
-# A round bowl, 6 m across the flat, and a bank up to it.
-corner at=160,35 r0=3 r=2 h=2 quad=all deck=1.5 walls=all mat=blue
-slope rect=146,32,153.5,38 y=0,2.0 up=e mat=parkconcrete
+# Bowls (south), sunk into the floor: each sits in a pit 2 m deep, its
+# decks flush with the ground, so you roll straight up to the coping and
+# drop in. A rectangle bowl: 10 x 6 m flat, 2 m transitions, round
+# corners.
+pit rect=119,27,135,39 floor=-2
+qp rect=122,27,132,30 face=s r=2 h=2 base=-2 walls=none mat=ramp sides=0
+qp rect=122,36,132,39 face=n r=2 h=2 base=-2 walls=none mat=ramp sides=0
+qp rect=119,30,122,36 face=e r=2 h=2 base=-2 walls=none mat=ramp sides=0
+qp rect=132,30,135,36 face=w r=2 h=2 base=-2 walls=none mat=ramp sides=0
+corner at=122,30 r0=0 r=2 h=2 base=-2 quad=nw deck=1 mat=ramp deckmat=parkconcrete
+corner at=132,30 r0=0 r=2 h=2 base=-2 quad=ne deck=1 mat=ramp deckmat=parkconcrete
+corner at=122,36 r0=0 r=2 h=2 base=-2 quad=sw deck=1 mat=ramp deckmat=parkconcrete
+corner at=132,36 r0=0 r=2 h=2 base=-2 quad=se deck=1 mat=ramp deckmat=parkconcrete
+# A round bowl, 6 m across the flat.
+pit rect=153.5,28.5,166.5,41.5 floor=-2
+corner at=160,35 r0=3 r=2 h=2 base=-2 quad=all deck=1.5 mat=blue deckmat=parkconcrete
 
 lamp at=114,-12
 lamp at=114,12
@@ -238,7 +240,7 @@ spawn name=westplat at=-31,2.0,-34 yaw=180
 spawn name=terrace at=16,2.2,-38 yaw=180
 spawn name=park at=116,0,0 yaw=-90
 spawn name=rollin at=122,5.0,-17 yaw=-90
-spawn name=bowl at=160,2.0,29.3 yaw=180
+spawn name=bowl at=160,0,29.3 yaw=180
 spawn name=parkrail at=108,0,6 yaw=-90
 area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
@@ -266,7 +268,7 @@ challenge name="COMBO STARTER" area=plaza type=combo target=1500 time=120 spawn=
 
 challenge name="PARK SESSION" area=park type=score target=6000 time=120 spawn=park at=118,0,-4 intro="SCORE 6,000 POINTS|IN THE SKATEPARK."
 challenge name="BIG JUMP" area=park type=gap gap="BIG JUMP" time=60 spawn=rollin at=124,5.0,-14 intro="DROP IN AND CLEAR THE BIG JUMP|TO THE TABLE OR ITS LANDING."
-challenge name="BOWL GRAB" area=park type=trick trick=ANY_GRAB gap="ROUND BOWL" time=90 spawn=bowl at=156,2.0,30 intro="LAND ANY GRAB IN THE ROUND BOWL.|HOLD 0 AND A DIRECTION IN THE AIR."
+challenge name="BOWL GRAB" area=park type=trick trick=ANY_GRAB gap="ROUND BOWL" time=90 spawn=bowl at=156,0,30 intro="LAND ANY GRAB IN THE ROUND BOWL.|HOLD 0 AND A DIRECTION IN THE AIR."
 challenge name="LONG RAIL" area=park type=grind rail=longrail time=60 spawn=parkrail at=110,0,3 intro="GRIND THE 20 M FLAT RAIL|FROM ONE END TO THE OTHER."
 challenge name="MEGA GAP" area=mega type=gap gap="MEGA GAP" time=60 spawn=megatop at=-279,20,-33 intro="DROP IN FROM THE TOWER AND|CLEAR THE MEGA GAP."
 challenge name="GIANT GRAB" area=mega type=trick trick=ANY_GRAB gap="GIANT QUARTER" time=90 spawn=megatop at=-279,20,-27 intro="RIDE THE MEGA RAMP, THEN GRAB|OVER THE GIANT QUARTER PIPE."

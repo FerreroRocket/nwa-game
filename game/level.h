@@ -138,6 +138,12 @@ typedef struct {
   uint8_t spawn;
 } lvl_lift_t;
 
+/* A hole in the ground (y = 0): no ground inside it. Something else must
+ * cover it (a pit's floor, a bowl's deck and transitions). */
+typedef struct {
+  float x0, z0, x1, z1;
+} lvl_hole_t;
+
 /* Fly path point for the benchmark: eye and look-at target. */
 typedef struct {
   float ex, ey, ez, tx, ty, tz;
@@ -173,6 +179,8 @@ typedef struct {
   uint8_t n_zones;
   const lvl_lift_t *lifts;
   uint8_t n_lifts;
+  const lvl_hole_t *holes;
+  uint8_t n_holes;
   const lvl_fly_t *fly;
   uint16_t n_fly;
 } level_t;

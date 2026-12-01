@@ -202,7 +202,14 @@ class Output(unittest.TestCase):
                     self.assertNotIn((x, z), cells)
                     cells.add((x, z))
         self.assertNotIn((0, 0), cells)  # under the box
+        self.assertIn((-4, -4), cells)   # ... but along its edges
         self.assertIn((10, 10), cells)
+        self.assertEqual(len(cells), 40 * 40 - 6 * 6)
+        # a pit is a hole: no floor at all inside it
+        lv = level("floor rect=-20,-20,20,20 mat=paving\npit rect=-4,-4,4,4 floor=-2\n")
+        cells = {(x, z) for x0, z0, x1, z1, _ in gl.floor_rects(lv)
+                 for x in range(int(x0), int(x1)) for z in range(int(z0), int(z1))}
+        self.assertNotIn((-4, -4), cells)
         self.assertEqual(len(cells), 40 * 40 - 8 * 8)
 
     def test_real_levels_convert(self):

@@ -22,6 +22,7 @@ errors.
 | `bench` | rect, `top=0.45 grind= mat` | solid bench, grindable edges. |
 | `building` | rect, `h floors= mat` | tall solid box with window bands. |
 | `floor` | rect, `mat mat2= checker=` | ground paint (1 m grid; later floors win; checker of `mat`/`mat2`). Not drawn under solids. |
+| `pit` | rect, `floor= mat` | a hole in the ground (no ground inside) with a floor `floor` m down (negative). Its rim must be covered by bowl decks or transitions (sunken bowls: put their `base` at the floor). |
 | `lamp`, `tree` | `at=x,z` (`tree`: `base size`) | decoration, no collision. |
 | `checker`, `prop` | `n size` / `mesh at=x,y,z yaw` | the lab only: instances of `game/meshes.c` meshes. |
 | `spawn` | `name at=x,y,z yaw=deg` | 0 = facing north; first spawn = start. |
