@@ -1,0 +1,18 @@
+# Push, kickflip (2 -> 7), and once the board is caught, a nose grab
+# (0 + 8) in the same air, let go just in time: KICKFLIP + NOSE GRAB x2.
+# Carves a little first so the camera sees the board from the side.
+# Golden images: tests/golden/kickflip_grab/, a shot every 5 frames.
+seed 1
+2 OK down
+26 LEFT down
+36 OK up
+40 LEFT up
+40 2 down
+42 2 up
+42 7 down
+45 7 up
+55 0 down
+55 8 down
+60 8 up
+60 0 up
+90 end

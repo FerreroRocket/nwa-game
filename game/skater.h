@@ -20,7 +20,7 @@
 #include "render/math3d.h"
 
 typedef struct {
-  bool push;  /* kick (held: keeps kicking, with a cooldown) */
+  bool push;  /* push (held: keeps pushing, one cycle after another) */
   bool left;  /* carve left (air: spin) */
   bool right; /* carve right */
   bool brake; /* brake / powerslide */
@@ -40,8 +40,7 @@ typedef struct {
   bool grounded;
   int surface;  /* SURF_* ridden (grounded), or last left (airborne) */
 
-  float push_left;     /* s left in the current kick (0: not kicking) */
-  float push_cooldown; /* s before the next kick may start */
+  float push_t;        /* s into the current push cycle, -1: none */
   bool fakie;          /* rolling tail first */
   float slide_dir;     /* +1 left / -1 right: DOWN alone pivots this way */
   float slip;          /* sideways speed across the wheels, m/s */
@@ -50,7 +49,7 @@ typedef struct {
   float catch_age;     /* s since the board was last loose; capped */
 
   /* For tests and the readout. */
-  uint32_t landings, bails, wall_hits, pops;
+  uint32_t landings, bails, wall_hits, pops, pushes;
   land_quality_t land_quality; /* of the last landing */
   float land_tilt;             /* rad between board up and the surface */
   float land_catch_age;        /* catch_age when it landed */

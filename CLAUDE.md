@@ -33,7 +33,9 @@ game/            all game code; platform-independent C11
   skater.c       board physics: push, carve, powerslide, friction, riding
                  the surfaces, pop, air, landing quality
   flick.c        number pad as a trick stick: history ring + gesture match
-  tricks.c       trick table, board flip/spin + catch, grab, combo, score
+  tricks.c       trick table, board flip/spin + catch, grabs, combo, score
+  rig.c          rider skeleton: const poses + push keyframes, cross-fade,
+                 two-bone IK, board held in the grabbing hand
   park.c         park layout + colliders (exact shapes matching the meshes)
   camera.c       chase camera, kept out of geometry
   render/        software 3D: math3d (vec/mat4), raster (clip, queue,

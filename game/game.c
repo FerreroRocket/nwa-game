@@ -9,7 +9,9 @@
  *          2->7 kickflip, 2->9 heelflip, 2->1 pop shove-it,
  *          2->3 frontside shove-it, 8->1 nollie kickflip,
  *          8->3 nollie heelflip; mirrored when riding fakie
- *   0      grab (hold, in the air)
+ *   0      grab: in the air, hold 0 and press a direction (8 nose,
+ *          2 tail, 6 indy, 4 melon, 9 mute, 1 stalefish); lasts while 0
+ *          is held
  *   UP     unused
  *   SHIFT  toggle the debug readout (ms per frame: render and display push;
  *          speed and grounded/airborne; triangles; band height; RAM)
@@ -28,6 +30,7 @@
 #include "meshes.h"
 #include "park.h"
 #include "render/raster.h"
+#include "rig.h"
 #include "render/text.h"
 #include "skater.h"
 #include "tricks.h"
@@ -62,6 +65,7 @@ static struct {
   skater_t sk;
   chase_cam_t cam;
   tricks_t tricks;
+  rig_t rig;
   int band_h;
   bool frame_open;     /* a tick ran since the last render */
   uint32_t perf_start; /* start of this frame's first game_update */
@@ -78,11 +82,33 @@ void game_init(uint32_t seed) {
   skater_reset(&s.sk, START_X, START_Z, 0.0f);
   cam_reset(&s.cam, &s.sk);
   tricks_reset(&s.tricks, &s.sk);
+  rig_reset(&s.rig);
   s.band_h = BAND_H_DEFAULT > R_BAND_H_MAX ? R_BAND_H_MAX : BAND_H_DEFAULT;
   for (int i = 0; i < PERF_FRAMES; i++) s.render_us[i] = s.push_us[i] = 0;
   s.perf_i = 0;
   s.frame_open = false;
   s.perf_start = platform_perf_micros();
+}
+
+/* The rider's pose: pushing, crouched on a pop key, riding; in the air a
+ * grab's pose or a tuck. */
+static void update_rig(void) {
+  const skater_t *sk = &s.sk;
+  const tricks_t *tr = &s.tricks;
+  int target = POSE_RIDE, stick = tr->flick.stick;
+  float blend = POSE_BLEND_TIME;
+  if (sk->grounded) {
+    if (sk->push_t >= 0.0f)
+      target = RIG_PUSH;
+    else if (stick == 2 || stick == 8)
+      target = POSE_CROUCH;
+  } else if (tr->grabbing) {
+    target = k_tricks[tr->grab_id].pose;
+    blend = POSE_GRAB_BLEND_TIME;
+  } else {
+    target = POSE_TUCK;
+  }
+  rig_update(&s.rig, target, sk->fakie, sk->push_t, blend);
 }
 
 bool game_update(buttons_t held) {
@@ -115,12 +141,14 @@ bool game_update(buttons_t held) {
   tricks_input(&s.tricks, &s.sk, held, &in);
   skater_step(&s.sk, in);
   tricks_after_step(&s.tricks, &s.sk);
+  update_rig();
   cam_update(&s.cam, &s.sk);
   return true;
 }
 
 const skater_t *game_skater(void) { return &s.sk; }
 const tricks_t *game_tricks(void) { return &s.tricks; }
+const rig_t *game_rig(void) { return &s.rig; }
 
 static void draw_park(void) {
   const float half = GROUND_BLOCKS * GROUND_BLOCK_M * 0.5f;
@@ -139,41 +167,45 @@ static void draw_park(void) {
   r_draw(&mesh_rail, &rail);
 }
 
-/* Height of the board's turning centre above its contact point. */
-#define BOARD_PIVOT_Y 0.06f
-
-/* Board and rider in the board's riding frame (x right, y up, z toward the
- * tail); the rider leans into carves and tucks up over a flip, and the
- * board turns on its own through a trick (tricks_board_pose). */
-static void draw_skater(const skater_t *sk, const tricks_t *tr) {
+/* The board and the rider's parts, in the board's riding frame (x right,
+ * y up, z toward the tail). The rig (rig.c) poses the rider and offsets the
+ * board (grabs); a flip trick turns the board on top of that
+ * (tricks_board_pose); the body leans into carves and tucks up over a
+ * flip. */
+static void draw_skater(const skater_t *sk, const tricks_t *tr,
+                        const rig_t *rig) {
   vec3_t up = sk->up, back = v3_scale(sk->fwd, -1.0f);
   vec3_t right = v3_cross(up, back);
   mat4_t frame = m4_from_basis(right, up, back, sk->pos);
+  static rig_out_t pose; /* ~850 B: kept off Epsilon's shared stack */
+  rig_build(rig, &pose);
   board_pose_t p = tricks_board_pose(tr);
-  mat4_t board = frame;
+  mat4_t board = m4_mul(&frame, &pose.board);
   if (p.flip != 0.0f || p.spin != 0.0f || p.pitch != 0.0f ||
-      p.roll != 0.0f || p.lift != 0.0f) {
-    /* frame * T(pivot + lift) * pitch * spin * (flip + roll) * T(-pivot) */
-    mat4_t m = m4_translate(v3(0.0f, BOARD_PIVOT_Y + p.lift, 0.0f));
+      p.lift != 0.0f) {
+    /* T(pivot + lift) * pitch * spin * flip * T(-pivot) */
+    mat4_t m = m4_translate(v3(0.0f, RIG_BOARD_PIVOT + p.lift, 0.0f));
     mat4_t r = m4_rotate_x(p.pitch);
     m = m4_mul(&m, &r);
     r = m4_rotate_y(2.0f * M_PI_F * p.spin);
     m = m4_mul(&m, &r);
-    r = m4_rotate_z(2.0f * M_PI_F * p.flip + p.roll);
+    r = m4_rotate_z(2.0f * M_PI_F * p.flip);
     m = m4_mul(&m, &r);
-    r = m4_translate(v3(0.0f, -BOARD_PIVOT_Y, 0.0f));
+    r = m4_translate(v3(0.0f, -RIG_BOARD_PIVOT, 0.0f));
     m = m4_mul(&m, &r);
-    board = m4_mul(&frame, &m);
+    board = m4_mul(&board, &m);
   }
   r_draw(&mesh_board, &board);
-  mat4_t rider = frame;
+  mat4_t body = m4_rotate_z(sk->lean * LEAN_ANGLE);
+  body = m4_mul(&frame, &body);
   if (p.tuck != 0.0f) {
     mat4_t t = m4_translate(v3(0.0f, p.tuck, 0.0f));
-    rider = m4_mul(&frame, &t);
+    body = m4_mul(&body, &t);
   }
-  mat4_t lean = m4_rotate_z(sk->lean * LEAN_ANGLE);
-  rider = m4_mul(&rider, &lean);
-  r_draw(&mesh_rider, &rider);
+  for (int i = 0; i < RIG_PARTS; i++) {
+    mat4_t m = m4_mul(&body, &pose.part[i]);
+    r_draw(k_rig_meshes[i], &m);
+  }
 }
 
 static void render_scene(void) {
@@ -189,7 +221,7 @@ static void render_scene(void) {
   cam.sky = SKY;
   r_begin(&cam);
   draw_park();
-  draw_skater(&s.sk, &s.tricks);
+  draw_skater(&s.sk, &s.tricks, &s.rig);
 }
 
 /* Writes v as decimal into buf; returns the end. */
@@ -312,6 +344,7 @@ static void centred_text(const surface_t *sf, int y, const char *str,
  * middle of the sky the tricks of the current (or just landed) air:
  *   KICKFLIP + GRAB          the tricks, in order (FAKIE if taken off fakie)
  *   400 X2                   in the air: their sum x their number
+ *   INDY 0.8S                a grab being held, and for how long
  *   CLEAN +800               landed: quality and points (SKETCHY halves,
  *                            BAD scores nothing) */
 #define HUD_POPUP_Y 30
@@ -352,6 +385,18 @@ static void draw_hud(const surface_t *sf) {
     p = put_uint(p, (uint32_t)tr->combo_n);
     *p = '\0';
     centred_text(sf, HUD_POPUP_Y + 8, buf, RGB565(255, 230, 120));
+    if (tr->grabbing && tr->grab_slot >= 0) {
+      /* The grab being held, and for how long: INDY 0.8S */
+      uint32_t tenths = (uint32_t)(tr->grab_t * 10.0f);
+      p = put_str(buf, k_tricks[tr->grab_id].name);
+      *p++ = ' ';
+      p = put_uint(p, tenths / 10);
+      *p++ = '.';
+      p = put_uint(p, tenths % 10);
+      p = put_str(p, "S");
+      *p = '\0';
+      centred_text(sf, HUD_POPUP_Y + 16, buf, RGB565(120, 220, 255));
+    }
     return;
   }
   static const char *const k_quality[] = {"CLEAN +", "SKETCHY +",

@@ -84,6 +84,7 @@ void skater_reset(skater_t *sk, float x, float z, float yaw) {
   sk->slide_dir = 1.0f;
   sk->fakie = false;
   sk->catch_age = CATCH_AGE_MAX;
+  sk->push_t = -1.0f;
 }
 
 float skater_speed(const skater_t *sk) { return v3_length(sk->vel); }
@@ -141,17 +142,22 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   /* Gravity along the surface (the normal force cancels the rest). */
   v = v3_add(v, v3_scale(tangent(k_gravity, n), dt));
 
-  /* Kick: starts when allowed, then accelerates for PUSH_TIME along the
-   * board, the way it's rolling (nose first, or tail first if fakie). */
-  if (in.push && !in.brake && sk->push_left <= 0.0f &&
-      sk->push_cooldown <= 0.0f && n.y >= PUSH_MIN_UP) {
-    sk->push_left = PUSH_TIME;
-    sk->push_cooldown = PUSH_TIME + PUSH_COOLDOWN;
+  /* Push: a cycle starts when the last one is over; the speed comes during
+   * its kick, along the board the way it's rolling (nose first, or tail
+   * first if fakie). */
+  if (in.push && !in.brake && sk->push_t < 0.0f && n.y >= PUSH_MIN_UP) {
+    sk->push_t = 0.0f;
+    sk->pushes++;
   }
-  if (in.brake) sk->push_left = 0.0f; /* sliding cancels a kick */
+  if (in.brake) sk->push_t = -1.0f; /* sliding cancels a push */
   vec3_t roll_dir = sk->fakie ? v3_scale(sk->fwd, -1.0f) : sk->fwd;
-  if (sk->push_left > 0.0f) {
-    sk->push_left -= dt;
+  bool kicking = sk->push_t >= PUSH_STEP_TIME &&
+                 sk->push_t < PUSH_STEP_TIME + PUSH_TIME - 1e-4f;
+  if (sk->push_t >= 0.0f) {
+    sk->push_t += dt;
+    if (sk->push_t >= PUSH_CYCLE - 1e-4f) sk->push_t = -1.0f;
+  }
+  if (kicking) {
     float along = v3_dot(v, roll_dir);
     if (along < PUSH_MAX_SPEED) {
       float dv = PUSH_ACCEL * dt;
@@ -177,7 +183,7 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   v = v3_add(v3_scale(sk->fwd, along), slip);
   float drag = 1.0f - AIR_DRAG * speed * dt;
   v = v3_scale(v, drag > 0.0f ? drag : 0.0f);
-  if (v3_length(v) < STOP_SPEED && sk->push_left <= 0.0f && n.y > 0.99f)
+  if (v3_length(v) < STOP_SPEED && !kicking && n.y > 0.99f)
     v = v3(0.0f, 0.0f, 0.0f);
   sk->slip = v3_length(slip);
   if (along > FAKIE_MIN_SPEED) sk->fakie = false;
@@ -210,7 +216,7 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     sk->vel = v;
     sk->grounded = false;
     sk->air_time = 0.0f;
-    sk->push_left = 0.0f;
+    sk->push_t = -1.0f;
     sk->takeoff_speed = v3_length(v);
   }
 }
@@ -262,7 +268,6 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
 
 void skater_step(skater_t *sk, skater_input_t in) {
   float steer = (in.left ? 1.0f : 0.0f) - (in.right ? 1.0f : 0.0f);
-  if (sk->push_cooldown > 0.0f) sk->push_cooldown -= TICK_DT;
   if (in.board_free)
     sk->catch_age = 0.0f;
   else if (sk->catch_age < CATCH_AGE_MAX)

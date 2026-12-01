@@ -150,7 +150,8 @@ TEST_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(TEST_SRC) $(GAME_SRC) $(COMM
 # tests/golden/NAME/ byte for byte. REPLAYS lists NAME:N, a screenshot every
 # N frames; all 1x shots are kept, plus the final 2x one (it checks the
 # upscaler path; 2x PNGs are ~230 KB, so not all are committed).
-REPLAYS := ramp:15 carve:30 slide:30 fakie180:12 slide90:12 ollie:5 kickflip:3
+REPLAYS := ramp:15 carve:30 slide:30 fakie180:12 slide90:12 ollie:5 kickflip:3 \
+  ollie_indy:5 kickflip_grab:5 push3:3
 GOLDEN_ROOT := tests/golden
 SHOTS = $(DESKTOP_BIN) --replay tests/replays/$(1).txt --shot-every $(2) \
   --out $(3) >/dev/null

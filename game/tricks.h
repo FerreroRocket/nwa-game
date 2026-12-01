@@ -17,6 +17,7 @@
 
 #include "../platform/platform.h"
 #include "flick.h"
+#include "rig.h"
 #include "skater.h"
 
 typedef enum {
@@ -32,7 +33,9 @@ typedef struct {
   float flips;        /* turns about flip_axis (sign: which way) */
   float spin;         /* turns about the board's up axis (+ = to the left) */
   float duration;     /* s from start to catch */
-  uint16_t score;
+  uint16_t score;     /* grabs: once held GRAB_MIN_TIME, then more per s */
+  uint8_t grab;       /* grabs: stick direction with 0 held (stance) */
+  uint8_t pose;       /* grabs: the rider's POSE_GRAB_* */
 } trick_def_t;
 
 enum {
@@ -44,7 +47,13 @@ enum {
   TRICK_NOLLIE_HEELFLIP,
   TRICK_POP_SHOVE,
   TRICK_FS_SHOVE,
-  TRICK_GRAB, /* no gesture: 0 held in the air */
+  /* Grabs: 0 + a direction, in the air. */
+  TRICK_NOSE_GRAB,
+  TRICK_TAIL_GRAB,
+  TRICK_INDY,
+  TRICK_MELON,
+  TRICK_MUTE,
+  TRICK_STALEFISH,
   TRICK_COUNT
 };
 extern const trick_def_t k_tricks[TRICK_COUNT];
@@ -57,9 +66,11 @@ typedef struct {
   int cur;
   float t;            /* s since it started */
   float pitch_sign;   /* popped it: +1 off the tail, -1 off the nose, else 0 */
-  /* Grab (0 held in the air). */
+  /* Grab (0 + a direction, held in the air). */
   bool grabbing;
-  float grab_t;
+  int grab_id;        /* TRICK_* of the grab */
+  float grab_t;       /* s held */
+  int grab_slot;      /* its combo entry once it counts, else -1 */
   /* This air. */
   bool in_air;
   bool fakie;         /* took off fakie */
@@ -83,11 +94,11 @@ void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
 /* After skater_step: starts/ends the air, scores a landing. */
 void tricks_after_step(tricks_t *tr, const skater_t *sk);
 
-/* Board pose relative to its riding frame, for drawing: turns of flip about
- * the long axis and of spin about up, pitch (rad, + nose up), roll (rad),
- * lift (m), and how far the rider tucks up (m). */
+/* A flip trick's board pose relative to the board's offset (rig.h), for
+ * drawing: turns of flip about the long axis and of spin about up, pitch
+ * (rad, + nose up), lift (m), and how far the rider tucks up (m). */
 typedef struct {
-  float flip, spin, pitch, roll, lift, tuck;
+  float flip, spin, pitch, lift, tuck;
 } board_pose_t;
 board_pose_t tricks_board_pose(const tricks_t *tr);
 

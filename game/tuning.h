@@ -13,13 +13,17 @@
 #define TICK_DT (1.0f / (float)TICK_HZ)
 #define GRAVITY 9.8f
 
-/* Pushing (UP). Each kick accelerates for PUSH_TIME, then the next can't
- * start for PUSH_COOLDOWN. Holding UP keeps kicking. A kick adds
+/* Pushing (OK). A push is a cycle of PUSH_CYCLE: the back foot steps off
+ * (PUSH_STEP_TIME), kicks along the ground (PUSH_TIME, accelerating at
+ * PUSH_ACCEL: this is when the speed comes), then returns to the board.
+ * Holding OK keeps pushing, one cycle after another. A kick adds
  * PUSH_ACCEL * PUSH_TIME (1.35 m/s), but never takes you past
- * PUSH_MAX_SPEED. Only on near-flat ground (normal.y >= PUSH_MIN_UP). */
+ * PUSH_MAX_SPEED. Only on near-flat ground (normal.y >= PUSH_MIN_UP);
+ * braking or leaving the ground cancels it. */
 #define PUSH_ACCEL 9.0f
+#define PUSH_STEP_TIME 0.12f
 #define PUSH_TIME 0.15f
-#define PUSH_COOLDOWN 0.33f
+#define PUSH_CYCLE 0.48f
 #define PUSH_MAX_SPEED 7.6f
 #define PUSH_MIN_UP 0.9f
 
@@ -111,12 +115,18 @@
 #define POP_SPEED_MIN 2.4f
 #define POP_SPEED_MAX 3.6f
 
-/* Grab (0 held in the air, board under the feet): counts as a trick after
- * GRAB_MIN_TIME, worth GRAB_SCORE plus GRAB_SCORE_PER_S for each second
- * held after that. The board is free while grabbed: let go before landing. */
+/* Grabs: in the air, with the board under the feet, hold 0 and press a
+ * stick direction (in the rider's stance) to start one; it lasts while 0
+ * is held. It counts as a trick after GRAB_MIN_TIME, worth its score in
+ * the trick table plus GRAB_SCORE_PER_S for each second held after that.
+ * The board is in the hand, not under the feet: landing still holding it
+ * is BAD. While 0 is held in the air, flicks are ignored. */
 #define GRAB_MIN_TIME 0.15f
-#define GRAB_SCORE 50.0f
 #define GRAB_SCORE_PER_S 100.0f
+
+/* Rider poses (rig.c): cross-fade times into a new pose. */
+#define POSE_BLEND_TIME 0.1f
+#define POSE_GRAB_BLEND_TIME 0.08f
 
 /* Trick scoring: a landed air scores the sum of its tricks times their
  * number (one trick x1, two x2, ...), times 1 (CLEAN), LAND_SKETCHY_SCORE
@@ -127,14 +137,11 @@
 /* Visual only. A pop pitches the board up to POP_PITCH (nose up off the
  * tail, down off the nose) and back over POP_PITCH_TIME. A flip or spin
  * lifts the board by up to FLIP_LIFT and the rider by FLIP_TUCK (clear of
- * the turning board). A grab lifts the board GRAB_LIFT and rolls it
- * GRAB_ROLL. */
+ * the turning board). */
 #define POP_PITCH DEG2RAD(22.0f)
 #define POP_PITCH_TIME 0.3f
 #define FLIP_LIFT 0.1f
 #define FLIP_TUCK 0.26f
-#define GRAB_LIFT 0.12f
-#define GRAB_ROLL DEG2RAD(20.0f)
 
 /* Visual only: the rider leans into carves (LEAN_ANGLE, LEAN_LAG). */
 #define LEAN_ANGLE DEG2RAD(14.0f)

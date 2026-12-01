@@ -2,23 +2,36 @@
 
 #include "tuning.h"
 
-/* Gestures are in the rider's stance: 2 = tail, 8 = nose. The flips and
- * shove-its start off the tail like an ollie; the nollie flips start off
+/* Gestures and grab directions are in the rider's stance: 2 = tail,
+ * 8 = nose. The flips and shove-its start off the tail like an ollie; the nollie flips start off
  * the nose like a nollie and flick back to the same side (kickflip left,
- * heelflip right). Flip sign: + = kickflip
+ * heelflip right). Grabs: 8 nose, 2 tail, 6 toe side (indy), 4 heel side
+ * (melon), 9 toe side by the nose (mute), 1 heel side by the tail
+ * (stalefish). Flip sign: + = kickflip
  * way. Spin sign: + = backside (pop shove-it). */
 const trick_def_t k_tricks[TRICK_COUNT] = {
     /* name            from to pop_only axis      flips  spin   dur   score */
-    {"OLLIE",          2, 8, true,  FLIP_NONE, 0.0f,  0.0f,  0.30f, 50},
-    {"NOLLIE",         8, 2, true,  FLIP_NONE, 0.0f,  0.0f,  0.30f, 80},
-    {"KICKFLIP",       2, 7, false, FLIP_ROLL, 1.0f,  0.0f,  0.42f, 150},
-    {"HEELFLIP",       2, 9, false, FLIP_ROLL, -1.0f, 0.0f,  0.42f, 150},
-    {"NOLLIE KICKFLIP", 8, 1, false, FLIP_ROLL, 1.0f, 0.0f, 0.42f, 180},
-    {"NOLLIE HEELFLIP", 8, 3, false, FLIP_ROLL, -1.0f, 0.0f, 0.42f, 180},
-    {"POP SHOVE-IT",   2, 1, false, FLIP_NONE, 0.0f,  0.5f,  0.36f, 100},
-    {"FS SHOVE-IT",    2, 3, false, FLIP_NONE, 0.0f,  -0.5f, 0.36f, 100},
-    {"GRAB",           0, 0, false, FLIP_NONE, 0.0f,  0.0f,  0.0f,
-     (uint16_t)GRAB_SCORE},
+    {"OLLIE",          2, 8, true,  FLIP_NONE, 0.0f,  0.0f,  0.30f, 50, 0, 0},
+    {"NOLLIE",         8, 2, true,  FLIP_NONE, 0.0f,  0.0f,  0.30f, 80, 0, 0},
+    {"KICKFLIP",       2, 7, false, FLIP_ROLL, 1.0f,  0.0f,  0.42f, 150, 0, 0},
+    {"HEELFLIP",       2, 9, false, FLIP_ROLL, -1.0f, 0.0f,  0.42f, 150, 0, 0},
+    {"NOLLIE KICKFLIP", 8, 1, false, FLIP_ROLL, 1.0f, 0.0f, 0.42f, 180, 0, 0},
+    {"NOLLIE HEELFLIP", 8, 3, false, FLIP_ROLL, -1.0f, 0.0f, 0.42f, 180, 0, 0},
+    {"POP SHOVE-IT",   2, 1, false, FLIP_NONE, 0.0f,  0.5f,  0.36f, 100, 0, 0},
+    {"FS SHOVE-IT",    2, 3, false, FLIP_NONE, 0.0f,  -0.5f, 0.36f, 100, 0, 0},
+    /* name          from to pop_only axis    flips spin  dur  score grab pose */
+    {"NOSE GRAB",      0, 0, false, FLIP_NONE, 0.0f, 0.0f, 0.0f, 60, 8,
+     POSE_GRAB_NOSE},
+    {"TAIL GRAB",      0, 0, false, FLIP_NONE, 0.0f, 0.0f, 0.0f, 60, 2,
+     POSE_GRAB_TAIL},
+    {"INDY",           0, 0, false, FLIP_NONE, 0.0f, 0.0f, 0.0f, 80, 6,
+     POSE_GRAB_INDY},
+    {"MELON",          0, 0, false, FLIP_NONE, 0.0f, 0.0f, 0.0f, 80, 4,
+     POSE_GRAB_MELON},
+    {"MUTE",           0, 0, false, FLIP_NONE, 0.0f, 0.0f, 0.0f, 90, 9,
+     POSE_GRAB_MUTE},
+    {"STALEFISH",      0, 0, false, FLIP_NONE, 0.0f, 0.0f, 0.0f, 100, 1,
+     POSE_GRAB_STALEFISH},
 };
 
 void tricks_reset(tricks_t *tr, const skater_t *sk) {
@@ -53,6 +66,12 @@ static void start_trick(tricks_t *tr, int id, float pitch_sign) {
   combo_add(tr, id);
 }
 
+/* The board is under the feet: no flip or spin turning it (an ollie's
+ * pitch doesn't count: the feet never leave it). */
+static bool board_caught(const tricks_t *tr) {
+  return tr->cur < 0 || k_tricks[tr->cur].pop_only;
+}
+
 void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
                   skater_input_t *in) {
   flick_push(&tr->flick, held);
@@ -63,9 +82,11 @@ void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
     if (tr->t >= k_tricks[tr->cur].duration) tr->cur = -1;
   }
 
-  /* Gestures, mirrored when riding (or having taken off) fakie. */
+  /* Gestures, mirrored when riding (or having taken off) fakie. Ignored
+   * while 0 is held in the air: that's for grabs. */
   bool fakie = sk->grounded ? sk->fakie : tr->fakie;
-  for (int id = 0; id < TRICK_COUNT; id++) {
+  bool grab_key = (held & BTN_NUM(0)) != 0;
+  for (int id = 0; id < TRICK_COUNT && !(grab_key && !sk->grounded); id++) {
     const trick_def_t *d = &k_tricks[id];
     if (!d->from) continue;
     int from = fakie ? flick_mirror(d->from) : d->from;
@@ -76,33 +97,44 @@ void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
       start_air(tr, sk);
       in->pop = flick_pop_speed(flick_s);
       start_trick(tr, id, d->from == 2 ? 1.0f : -1.0f);
-    } else if (tr->in_air && !d->pop_only && tr->cur < 0 && !tr->grabbing) {
+    } else if (tr->in_air && !d->pop_only && board_caught(tr) &&
+               !tr->grabbing) {
       start_trick(tr, id, 0.0f);
     }
     break; /* the stick arrived at one key: one gesture at most */
   }
 
-  /* Grab: 0 held in the air with the board under the feet. */
-  bool grab_key = (held & BTN_NUM(0)) != 0;
-  if (!sk->grounded && tr->in_air && grab_key &&
-      (tr->grabbing || tr->cur < 0)) {
-    if (!tr->grabbing) {
+  /* Grabs: 0 plus a direction, in the air, with the board under the feet;
+   * held as long as 0 is. */
+  if (tr->grabbing && (!grab_key || sk->grounded)) tr->grabbing = false;
+  if (!tr->grabbing && grab_key && !sk->grounded && tr->in_air &&
+      board_caught(tr) && tr->flick.stick) {
+    int dir = fakie ? flick_mirror(tr->flick.stick) : tr->flick.stick;
+    for (int id = 0; id < TRICK_COUNT; id++) {
+      if (k_tricks[id].grab != dir) continue;
       tr->grabbing = true;
+      tr->cur = -1; /* an ollie's pitch gives way to the grab */
+      tr->grab_id = id;
       tr->grab_t = 0.0f;
+      tr->grab_slot = -1;
+      break;
     }
+  }
+  if (tr->grabbing) {
     float before = tr->grab_t;
     tr->grab_t += TICK_DT;
-    if (before < GRAB_MIN_TIME && tr->grab_t >= GRAB_MIN_TIME)
-      combo_add(tr, TRICK_GRAB);
-    if (tr->grab_t >= GRAB_MIN_TIME && tr->combo_n &&
-        tr->combo[tr->combo_n - 1] == TRICK_GRAB)
-      tr->combo_score[tr->combo_n - 1] =
-          GRAB_SCORE + GRAB_SCORE_PER_S * (tr->grab_t - GRAB_MIN_TIME);
-  } else {
-    tr->grabbing = false;
+    if (before < GRAB_MIN_TIME && tr->grab_t >= GRAB_MIN_TIME &&
+        tr->combo_n < COMBO_MAX) {
+      tr->grab_slot = tr->combo_n;
+      combo_add(tr, tr->grab_id);
+    }
+    if (tr->grab_slot >= 0)
+      tr->combo_score[tr->grab_slot] =
+          (float)k_tricks[tr->grab_id].score +
+          GRAB_SCORE_PER_S * (tr->grab_t - GRAB_MIN_TIME);
   }
 
-  in->board_free = tr->cur >= 0 || tr->grabbing;
+  in->board_free = !board_caught(tr) || tr->grabbing;
 }
 
 float tricks_combo_base(const tricks_t *tr) {
@@ -149,11 +181,6 @@ board_pose_t tricks_board_pose(const tricks_t *tr) {
       p.lift = FLIP_LIFT * sin_hump(u);
       p.tuck = FLIP_TUCK * sin_hump(u);
     }
-  } else if (tr->grabbing) {
-    float k = tr->grab_t / 0.1f;
-    k = k > 1.0f ? 1.0f : k;
-    p.lift = GRAB_LIFT * k;
-    p.roll = GRAB_ROLL * k;
   }
   return p;
 }

@@ -14,6 +14,14 @@ extern const mesh_t mesh_rail;         /* flat bar on two posts, along z */
 /* The skater, in the board's frame: +y up, nose toward -z, contact point at
  * the origin. */
 extern const mesh_t mesh_board;
-extern const mesh_t mesh_rider;
+/* The rider's parts, posed by game/rig.c: each in its own frame, joint at
+ * the origin, limbs hanging down -y, facing +x. */
+extern const mesh_t mesh_rider_pelvis;
+extern const mesh_t mesh_rider_torso;
+extern const mesh_t mesh_rider_thigh;
+extern const mesh_t mesh_rider_shin;
+extern const mesh_t mesh_rider_foot;
+extern const mesh_t mesh_rider_upper_arm;
+extern const mesh_t mesh_rider_forearm;
 
 #endif

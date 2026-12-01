@@ -737,10 +737,10 @@ static vec3_t unit(vec3_t v) { return v3_normalize(v); }
  * scrubbed off). */
 static void test_replay_fakie180(void) {
   uint32_t n = run_replay("tests/replays/fakie180.txt");
-  CHECK(n == 120);
-  if (n != 120) return;
-  /* DOWN + LEFT on frames 66..86. */
-  const skater_t *before = &s_replay_sk[65], *after = &s_replay_sk[92];
+  CHECK(n == 126);
+  if (n != 126) return;
+  /* DOWN + LEFT on frames 72..92. */
+  const skater_t *before = &s_replay_sk[71], *after = &s_replay_sk[98];
   float v0 = skater_speed(before), v1 = skater_speed(after);
   vec3_t d0 = unit(before->vel), d1 = unit(after->vel);
   printf("fakie180: %.2f m/s -> %.2f m/s (%.0f%%), direction off by %.1f "
@@ -754,8 +754,8 @@ static void test_replay_fakie180(void) {
   CHECK(after->slip == 0.0f && after->grounded);
   /* Rolling fakie, it keeps going: only rolling resistance and drag
    * (0.35 m/s^2 at this speed), no slip. */
-  const skater_t *later = &s_replay_sk[112];
-  float decel = (v1 - skater_speed(later)) * RENDER_HZ / (112.0f - 92.0f);
+  const skater_t *later = &s_replay_sk[118];
+  float decel = (v1 - skater_speed(later)) * RENDER_HZ / (118.0f - 98.0f);
   CHECK(later->fakie && later->surface == SURF_GROUND);
   CHECK(decel > 0.0f && decel < 0.5f);
 }
@@ -850,9 +850,9 @@ static void test_skater_fuzz(void) {
               -0.7f + 1.4f * lcg_unit());
     for (int i = 0; i < 24; i++) {
       uint32_t b = lcg();
-      /* Push hard for 2.5 s to get up to speed, then mostly pushing, with
+      /* Push hard for 3 s to get up to speed, then mostly pushing, with
        * steering and braking now and then. */
-      bool run_up = i < 10;
+      bool run_up = i < 12;
       skater_input_t in = inp(run_up || (b & 3u) != 0,
                               !run_up && (b & 12u) == 4u,
                               !run_up && (b & 12u) == 8u,
@@ -1103,14 +1103,15 @@ static void test_tricks_pop_height(void) {
  * flick's kickflip is caught just in time (SKETCHY); combos multiply. */
 static void test_tricks_catch_and_combo(void) {
   trick_sim_t m;
-  /* Grab held all the way down: the board is still loose on landing. */
+  /* An indy held all the way down: the board is still in the hand on
+   * landing. */
   trick_sim_reset(&m, 4.0f, false);
   trick_sim_frames(&m, BTN_NUM(2), 2);
   trick_sim_frames(&m, BTN_NUM(8), 2);
   for (int i = 0; i < 60 && !m.sk.grounded; i++)
-    trick_sim_frames(&m, BTN_NUM(0), 1);
+    trick_sim_frames(&m, BTN_NUM(0) | BTN_NUM(6), 1);
   CHECK(m.sk.grounded && m.sk.land_quality == LAND_BAD);
-  CHECK(m.tr.combo_n == 2 && m.tr.combo[1] == TRICK_GRAB);
+  CHECK(m.tr.combo_n == 2 && m.tr.combo[1] == TRICK_INDY);
   CHECK(m.tr.total == 0 && m.tr.last_award == 0);
   CHECK(m.sk.bails == 0);
   CHECK(near_eq(m.sk.land_speed_out, 4.0f * LAND_UNCAUGHT_KEEP, 0.1f));
@@ -1132,21 +1133,24 @@ static void test_tricks_catch_and_combo(void) {
   trick_sim_frames(&m, BTN_NUM(7), 1);
   trick_sim_frames(&m, 0, 2);
   CHECK(m.tr.cur == TRICK_KICKFLIP);
-  /* 0 pressed while the board still flips: no grab until it's caught. */
+  /* 0 + 8 pressed while the board still flips: no grab until it's
+   * caught, then a nose grab. */
   int frames = 0;
   while (m.tr.cur >= 0 && frames < 30) {
-    trick_sim_frames(&m, BTN_NUM(0), 1);
+    trick_sim_frames(&m, BTN_NUM(0) | BTN_NUM(8), 1);
     CHECK(!m.tr.grabbing || m.tr.cur < 0);
     frames++;
   }
-  trick_sim_frames(&m, BTN_NUM(0), 5);
-  CHECK(m.tr.grabbing && m.tr.combo_n == 2);
+  trick_sim_frames(&m, BTN_NUM(0) | BTN_NUM(8), 5);
+  CHECK(m.tr.grabbing && m.tr.combo_n == 2 &&
+        m.tr.combo[1] == TRICK_NOSE_GRAB);
   for (int i = 0; i < 60 && !m.sk.grounded; i++) trick_sim_frames(&m, 0, 1);
   CHECK(m.sk.grounded && m.sk.land_quality == LAND_CLEAN);
   float grab = m.tr.combo_score[1];
-  CHECK(grab > GRAB_SCORE && grab < GRAB_SCORE + GRAB_SCORE_PER_S);
+  float base = (float)k_tricks[TRICK_NOSE_GRAB].score;
+  CHECK(grab > base && grab < base + GRAB_SCORE_PER_S);
   CHECK(m.tr.total == (uint32_t)((150.0f + grab) * 2.0f + 0.5f));
-  printf("combo: KICKFLIP + GRAB = %u\n", (unsigned)m.tr.total);
+  printf("combo: KICKFLIP + NOSE GRAB = %u\n", (unsigned)m.tr.total);
 
   /* An air with no tricks scores nothing and shows no popup. */
   trick_sim_reset(&m, 4.0f, false);
@@ -1167,6 +1171,149 @@ static void test_replay_tricks(void) {
   CHECK(game_tricks()->combo_n == 1 &&
         game_tricks()->combo[0] == TRICK_KICKFLIP);
   CHECK(game_tricks()->total == 150);
+}
+
+/* Grabs: 0 plus a direction in the rider's stance, mirrored in fakie; 0
+ * alone does nothing; the score grows while held; flicks are ignored while
+ * 0 is held in the air. */
+static void test_grabs(void) {
+  static const struct {
+    int dir, trick;
+  } k[] = {{8, TRICK_NOSE_GRAB}, {2, TRICK_TAIL_GRAB}, {6, TRICK_INDY},
+           {4, TRICK_MELON},     {9, TRICK_MUTE},      {1, TRICK_STALEFISH}};
+  trick_sim_t m;
+  for (int fakie = 0; fakie < 2; fakie++) {
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+      int dir = fakie ? flick_mirror(k[i].dir) : k[i].dir;
+      int pop_from = fakie ? 8 : 2, pop_to = fakie ? 2 : 8;
+      trick_sim_reset(&m, 4.0f, fakie);
+      trick_sim_frames(&m, BTN_NUM(pop_from), 2);
+      trick_sim_frames(&m, BTN_NUM(pop_to), 1);
+      trick_sim_frames(&m, BTN_NUM(0) | BTN_NUM(dir), 10);
+      CHECK(!m.sk.grounded && m.tr.grabbing && m.tr.grab_id == k[i].trick);
+      CHECK(m.tr.combo_n == 2 && m.tr.combo[1] == k[i].trick);
+      float early = m.tr.combo_score[1];
+      trick_sim_frames(&m, BTN_NUM(0), 2); /* the direction can go */
+      CHECK(m.tr.grabbing && m.tr.combo_score[1] > early);
+      for (int f = 0; f < 60 && !m.sk.grounded; f++) trick_sim_frames(&m, 0, 1);
+      CHECK(m.sk.land_quality == LAND_CLEAN);
+      CHECK(m.tr.total > 2u * (50u + k_tricks[k[i].trick].score));
+    }
+  }
+  /* 0 alone: no grab, and the board stays under the feet. */
+  trick_sim_reset(&m, 4.0f, false);
+  trick_sim_frames(&m, BTN_NUM(2), 2);
+  trick_sim_frames(&m, BTN_NUM(8), 1);
+  trick_sim_frames(&m, 0, 1);
+  trick_sim_frames(&m, BTN_NUM(0), 10);
+  CHECK(!m.tr.grabbing && m.tr.combo_n == 1);
+  /* With 0 held, a kickflip flick in the air is not a kickflip. */
+  trick_sim_reset(&m, 4.0f, false);
+  trick_sim_frames(&m, BTN_NUM(2), 2);
+  trick_sim_frames(&m, BTN_NUM(8), 1);
+  trick_sim_frames(&m, 0, 9); /* the ollie's pitch is over */
+  trick_sim_frames(&m, BTN_NUM(0), 1);
+  trick_sim_frames(&m, BTN_NUM(0) | BTN_NUM(2), 1);
+  trick_sim_frames(&m, BTN_NUM(0) | BTN_NUM(7), 1);
+  CHECK(m.tr.cur != TRICK_KICKFLIP);
+  /* An ollie doesn't hold up a grab (the feet never leave the board). */
+  trick_sim_reset(&m, 4.0f, false);
+  trick_sim_frames(&m, BTN_NUM(2), 2);
+  trick_sim_frames(&m, BTN_NUM(8), 1);
+  trick_sim_frames(&m, BTN_NUM(0) | BTN_NUM(6), 1);
+  CHECK(m.tr.grabbing && m.tr.grab_id == TRICK_INDY);
+}
+
+/* The rig: in each grab pose the hand holds the board exactly, the bones
+ * keep their lengths, and knees bend forward. */
+static void test_rig_poses(void) {
+  rig_t r;
+  rig_out_t o;
+  for (int p = 0; p < POSE_COUNT; p++) {
+    rig_reset(&r);
+    for (int i = 0; i < 30; i++) rig_update(&r, p, false, 0.0f, 0.1f);
+    rig_build(&r, &o);
+    if (k_poses[p].grab_hand >= 0)
+      CHECK(v3_length(v3_sub(o.hand[k_poses[p].grab_hand], o.grab_pt)) <
+            1e-4f);
+    for (int i = 0; i < 2; i++) {
+      vec3_t hip = v3(o.part[RIG_THIGH0 + i].m[0][3],
+                      o.part[RIG_THIGH0 + i].m[1][3],
+                      o.part[RIG_THIGH0 + i].m[2][3]);
+      vec3_t knee = v3(o.part[RIG_SHIN0 + i].m[0][3],
+                       o.part[RIG_SHIN0 + i].m[1][3],
+                       o.part[RIG_SHIN0 + i].m[2][3]);
+      CHECK(near_eq(v3_length(v3_sub(knee, hip)), RIG_THIGH, 1e-3f));
+      CHECK(near_eq(v3_length(v3_sub(o.ankle[i], knee)), RIG_SHIN, 1e-3f));
+      CHECK(knee.x >= hip.x - 0.02f && knee.x >= o.ankle[i].x - 0.02f);
+    }
+  }
+  /* Blending is gradual: one tick into a grab, the hand isn't there. */
+  rig_reset(&r);
+  rig_update(&r, POSE_GRAB_INDY, false, 0.0f, POSE_GRAB_BLEND_TIME);
+  rig_build(&r, &o);
+  CHECK(r.cur.attach > 0.0f && r.cur.attach < 0.5f);
+}
+
+/* The push: the speed comes at the kick, not at the key press, and the
+ * pushing foot is the back one regular, the front one (by the board) in
+ * fakie: the cycle is mirrored. */
+static void test_push_cycle(void) {
+  skater_t sk;
+  skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+  int ticks = 0, first_move = -1, last_accel = -1;
+  float prev = 0.0f;
+  for (; ticks < (int)(PUSH_CYCLE * TICK_HZ) + 1; ticks++) {
+    skater_step(&sk, inp(ticks == 0, false, false, false));
+    float v = skater_speed(&sk);
+    if (v > 0.0f && first_move < 0) first_move = ticks;
+    if (v > prev + 1e-4f) last_accel = ticks;
+    prev = v;
+  }
+  printf("push: speed from tick %d to %d (%.2f m/s), cycle over at %.2f s\n",
+         first_move, last_accel, prev, PUSH_CYCLE);
+  CHECK(sk.pushes == 1 && sk.push_t < 0.0f);
+  /* Tick k is at push_t = k / TICK_HZ: the kick is the ticks with
+   * PUSH_STEP_TIME <= push_t < PUSH_STEP_TIME + PUSH_TIME. */
+  CHECK(first_move >= PUSH_STEP_TIME * TICK_HZ &&
+        first_move < PUSH_STEP_TIME * TICK_HZ + 1.0f);
+  CHECK(last_accel - first_move + 1 == (int)(PUSH_TIME * TICK_HZ + 0.5f));
+  CHECK(near_eq(prev, PUSH_ACCEL * PUSH_TIME, 0.1f));
+
+  float kick = PUSH_STEP_TIME + 0.5f * PUSH_TIME;
+  rig_pose_t reg = rig_push_pose(kick, false), fak = rig_push_pose(kick, true);
+  CHECK(reg.foot[1].y < 0.1f && reg.foot[0].y > 0.12f); /* back foot down */
+  CHECK(fak.foot[0].y < 0.1f && fak.foot[1].y > 0.12f); /* the other one */
+  CHECK(reg.foot[1].z > -0.1f && fak.foot[0].z < 0.1f);
+  CHECK(near_eq(reg.foot[1].z, -fak.foot[0].z, 1e-6f));
+  CHECK(reg.twist > 0.0f && fak.twist < 0.0f); /* facing the way it rolls */
+  /* The cycle starts and ends standing on the board. */
+  rig_pose_t a = rig_push_pose(0.0f, false), b = rig_push_pose(PUSH_CYCLE,
+                                                               false);
+  CHECK(a.foot[1].y > 0.12f && b.foot[1].y > 0.12f);
+}
+
+/* tests/replays/ollie_indy.txt, kickflip_grab.txt, push3.txt. */
+static void test_replay_grabs_and_pushes(void) {
+  CHECK(run_replay("tests/replays/ollie_indy.txt") == 90);
+  const tricks_t *tr = game_tricks();
+  CHECK(tr->combo_n == 2 && tr->combo[0] == TRICK_OLLIE &&
+        tr->combo[1] == TRICK_INDY);
+  CHECK(game_skater()->land_quality == LAND_CLEAN && tr->total > 2u * 130u);
+  printf("ollie_indy: %u points\n", (unsigned)tr->total);
+  CHECK(run_replay("tests/replays/kickflip_grab.txt") == 90);
+  CHECK(tr->combo_n == 2 && tr->combo[0] == TRICK_KICKFLIP &&
+        tr->combo[1] == TRICK_NOSE_GRAB);
+  CHECK(game_skater()->land_quality == LAND_CLEAN);
+  printf("kickflip_grab: %u points\n", (unsigned)tr->total);
+  uint32_t n = run_replay("tests/replays/push3.txt");
+  CHECK(n == 50);
+  CHECK(game_skater()->pushes == 3);
+  /* No speed in the first PUSH_STEP_TIME after the press (frame 2). */
+  CHECK(skater_speed(&s_replay_sk[3]) == 0.0f);
+  CHECK(skater_speed(&s_replay_sk[6]) > 0.0f);
+  printf("push3: %.2f m/s after three pushes\n",
+         skater_speed(&s_replay_sk[n - 1]));
 }
 
 /* Same seed + same inputs must give the same frames. */
@@ -1214,6 +1361,10 @@ int main(void) {
   test_tricks_pop_height();
   test_tricks_catch_and_combo();
   test_replay_tricks();
+  test_grabs();
+  test_rig_poses();
+  test_push_cycle();
+  test_replay_grabs_and_pushes();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

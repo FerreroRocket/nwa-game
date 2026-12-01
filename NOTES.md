@@ -146,8 +146,51 @@
   square in ~0.4 s. `fakie180` replay holds DOWN+LEFT 21 frames (was 12);
   new unit test for the pivot rates. Goldens fakie180, slide90, slide
   re-recorded and checked by eye (slide still ends blocked by the ledge).
+- 2026-12-01: Skeleton, poses, grab tricks, push animation. The rider is
+  now 12 parts (pelvis, torso+head, thighs, shins, feet, upper arms,
+  forearms; `tools/gen-meshes.py`), posed by `game/rig.c`: a pose (static
+  const, flash) gives hip position, torso lean/side/twist, ankle targets
+  on the board (they move with its offset), hand targets and a board
+  offset; knees and elbows by two-bone IK. The rig cross-fades from a
+  snapshot to the target (smoothstep; 0.1 s, grabs 0.08 s). Poses: ride,
+  crouch (stick held on 2 or 8 on the ground: loading a pop), air tuck,
+  six grabs. **Grabs** (air, board caught): hold 0 + a direction in the
+  rider's stance (mirrored in fakie): 8 nose grab, 2 tail grab, 6 indy
+  (toe side), 4 melon (heel side), 9 mute, 1 stalefish; lasts while 0 is
+  held. The board is moved so its grab point is exactly at the hand (test).
+  Score: table score once held 0.15 s, + 100/s; in the combo; landing
+  still holding = BAD. Flicks are ignored with 0 held in the air. HUD adds
+  "INDY 0.8S" (name + hold time). An ollie's pitch no longer counts as a
+  loose board (it blocked grabs for 0.3 s). The old generic 0-alone grab is
+  gone. **Push** is now a 0.48 s cycle (`skater_t.push_t`): step off
+  0.12 s, kick 0.15 s (the only time it accelerates), return; keyframed
+  in rig.c (5 keys), mirrored in fakie so the other foot pushes. Same
+  rhythm as before, the speed comes 0.12 s after the press. Replays
+  `ollie_indy`, `kickflip_grab`, `push3` (every frame checked by eye at
+  1x and 2x, plus a side/behind pose sheet); `fakie180` brakes 6 frames
+  later (its last kick was being cut); fuzz run-up 3 s (was 2.5). Tests:
+  each grab regular + fakie, 0 alone, flick ignored, ollie doesn't block,
+  hand-on-board, bone lengths, knees forward, blend gradual, push
+  accelerates only in the kick, fakie push mirrored. Static RAM 29,196 B
+  (rig state 256 B + the posed part matrices, static to keep them off the
+  stack); binary 32.3 KB. Host update+render cost vs before: -1% to +9%
+  (~+0.6 ms on the calculator at most, est.; FRAME was 12-13 ms).
 
 ## Known issues / open questions
+
+- Pose readability at 160x120 (checked in the goldens): the rider is ~15
+  px tall from the chase camera (smaller in the air, where it rises).
+  *That* it's a grab reads (knees up, free arm thrown up, board tweaked
+  beside the body, HUD name); *which* grab mostly doesn't: indy and melon
+  (board rolled) read best, nose/tail and mute/stalefish look alike. A
+  closer air camera or bigger tweaks would help. The push reads as the
+  foot stepping out beside the board and back; the backward kick is along
+  the view axis and hard to see from behind.
+- A kickflip on flat ground leaves ~5 frames for a grab before landing
+  (kickflip_grab), so the grab pose is only just reached.
+- Feet are flat to the board (no ankle bend); the front foot doesn't turn
+  forward when pushing. Arms can pass through the legs (no collision).
+- Frame time with the skeleton is estimated, not measured on the N0120.
 
 - Multi-key on the calculator: EADK's scan returns the whole 64-bit key
   matrix, so software reads any combination. Whether the keyboard matrix
@@ -161,9 +204,7 @@
   steps of 2 ticks (1, 3, 5 ... 11 ticks): 6 pop heights.
 - Shove-its spin the board 180 degrees and then reset to 0: the board mesh
   is symmetric end to end, so it looks right, but nose and tail don't swap.
-- The grab pose only lifts and rolls the board (no arms or knees), and the
-  board passes through the legs a little. Trick names are standard
-  skateboarding terms.
+- Trick and grab names are standard skateboarding terms.
 - The camera follows the motion from behind, so a kickflip on a straight
   line is seen end-on; it reads better from an angle (the kickflip replay
   carves first).
@@ -204,8 +245,8 @@
   less than the centre. Depth precision: 1/w in 16 bits, near 0.3 m;
   ~0.08 m steps at 40 m. Fine for now; avoid coplanar faces.
 - `R_MAX_VERTS` is 64 per mesh (vertex scratch); larger meshes are skipped.
-- Goldens are ~7 MB (ramp 14, carve 6, slide 7, fakie180 10, slide90
-  10, ollie 18, kickflip 25 shots at 1x, one 2x each).
+- Goldens are ~12 MB (ten replays; 1x shots plus one 2x each; ollie_indy
+  and kickflip_grab every 5 frames, push3 every 3).
 - After a powerslide stop, the camera swings to the (sideways) board's
   heading: near standstill it follows the board.
 

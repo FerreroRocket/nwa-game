@@ -1,0 +1,20 @@
+# Push, carve a little (so the camera sees from the side), ollie
+# (2 -> 8, quickest flick), then grab: 0 + 6 (toe side, in
+# the rider's stance) is an indy. The rider tucks, the board comes up into
+# the back hand; the HUD shows the hold time. Let go 7 frames before
+# landing: a clean landing scores OLLIE + INDY x2. Golden images:
+# tests/golden/ollie_indy/, a shot every 5 frames.
+seed 1
+2 OK down
+36 OK up
+40 LEFT down
+50 LEFT up
+50 2 down
+53 2 up
+53 8 down
+55 8 up
+55 0 down
+55 6 down
+68 6 up
+68 0 up
+90 end
