@@ -12,6 +12,11 @@
  * replays are deterministic. */
 void game_init(uint32_t seed);
 
+/* Skip the title screen and start free skating in the named level ("lab":
+ * the test park; "city": the game's world) at its first spawn. For replays
+ * and tests. False if there is no such level. */
+bool game_start_level(const char *name);
+
 /* Advance one physics tick (1/TICK_HZ s) with the buttons currently held.
  * Called TICKS_PER_FRAME times per rendered frame (see platform.h).
  * Return false to quit. Must not allocate memory. */

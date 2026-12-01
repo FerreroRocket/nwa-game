@@ -1,0 +1,35 @@
+# Level format
+
+`tools/gen-level.py` turns every `levels/*.lvl` into `game/level_data.c`
+(static const data in flash; `make` reruns it when a level changes; the
+output is committed). Converter tests: `tools/test_gen_level.py`.
+
+One item per line: `kind key=value ...`. Values with spaces go in double
+quotes; `#` starts a comment. Metres; x east, z south (north = -z), y up.
+Lists are comma-separated. A rectangle is `rect=x0,z0,x1,z1` or
+`at=cx,cz size=sx,sz`. Directions: `n e s w`. Unknown kinds or keys are
+errors.
+
+| kind | keys | what |
+|------|------|------|
+| `level` | `name bounds=x0,z0,x1,z1 fog=start,end lod= cell=8 chunk=16 ground=mat` | first line. The world ends at `bounds` (walls). `ground=none` draws no floor. |
+| `box` | rect, `top base=0 mat grind= walls= draw=1` | solid with a flat top. `grind=nesw`/`all`: grindable top edges. `walls=`: sides that block (default all). |
+| `slope` | rect, `y=low,high up=dir mat grind= walls=` | planar wedge rising toward `up`: banks, kickers, hubbas (`grind=` edges follow the slope). |
+| `qp` | rect, `face=dir r= h=r base=0 mat deckmat walls= sides=1` | quarter pipe whose riding surface faces `face`; foot on that edge of the rect, deck behind. `h<r`: part of the arc (a kicker); `h>r`: adds vert. Its coping is a lip segment. |
+| `corner` | `at=cx,cz r0= r= h= quad=ne/se/sw/nw/all base deck=1 mat` | bowl corner: the transition swept round a vertical axis, flat inside radius `r0`, with a deck out to the square. |
+| `stairs` | rect, `top bottom=0 steps= down=dir mat` | treads stepping down toward `down`. |
+| `rail` | `name a=x,y,z b=x,y,z width=0.1 solid=0 posts=2 mat` | grind rail (may slope; `y` is its top). `solid=1` (level rails only) also blocks. `name` for challenges. |
+| `bench` | rect, `top=0.45 grind= mat` | solid bench, grindable edges. |
+| `building` | rect, `h floors= mat` | tall solid box with window bands. |
+| `floor` | rect, `mat mat2= checker=` | ground paint (1 m grid; later floors win; checker of `mat`/`mat2`). Not drawn under solids. |
+| `lamp`, `tree` | `at=x,z` (`tree`: `base size`) | decoration, no collision. |
+| `checker`, `prop` | `n size` / `mesh at=x,y,z yaw` | the lab only: instances of `game/meshes.c` meshes. |
+| `spawn` | `name at=x,y,z yaw=deg` | 0 = facing north; first spawn = start. |
+| `area` | `id name spawn` | travel menu entry. |
+| `gap` | `name from=rect to=rect` | take off in `from`, land in `to`. List specific gaps first. |
+| `challenge` | `name area type spawn at=x,y,z intro="a|b" time=120` + `target=` (score, combo), `trick=` (+ `gap=`), `gap=`, `rail=` | types: `score`, `trick` (`KICKFLIP`, ... or `ANY_GRAB`, `ANY_FLIP`), `grind` (end to end), `combo`, `gap`. `at` is the marker. |
+| `zone` | rect, `fog=start,end lod= blend=10` | draw distance while the camera is inside. |
+| `lift` | rect, `spawn` | stop on it to be carried to `spawn`. |
+| `fly` | `eye=x,y,z look=x,y,z` | the benchmark's fly path, in order. |
+
+Materials: see `MATS` in `tools/gen-level.py`.

@@ -2,6 +2,7 @@
 # (0 + 8) in the same air, let go just in time: KICKFLIP + NOSE GRAB x2.
 # Carves a little first so the camera sees the board from the side.
 # Golden images: tests/golden/kickflip_grab/, a shot every 5 frames.
+start lab
 seed 1
 2 OK down
 26 LEFT down

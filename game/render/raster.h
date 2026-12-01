@@ -40,9 +40,9 @@
 
 /* Screen triangles queued per frame (after clipping and fanning); more are
  * dropped and counted in r_stats()->tris_dropped. 28 B each + 6 B of sort
- * and band lists. The park peaks at ~180 (2026-11-30); this is 2x that. */
+ * and band lists. The city's fly-through peaks at ~340 (make bench). */
 #ifndef R_MAX_TRIS
-#define R_MAX_TRIS 384
+#define R_MAX_TRIS 640
 #endif
 
 /* Tallest band r_render accepts; sizes the band colour and z buffers
@@ -69,6 +69,13 @@ typedef struct {
   uint32_t tris_dropped; /* screen triangles lost: queue full */
   uint32_t pixels_covered; /* pixel centres inside, before the depth test;
                               complete once r_render returns */
+  /* Work done, for the frame-time cost model (tests/bench.c): */
+  uint32_t verts;      /* vertices transformed */
+  uint32_t tris_tested; /* triangles back-face tested */
+  uint32_t meshes;     /* meshes past the bounding-sphere test */
+  uint32_t fills;      /* triangle x band setups in the fill stage */
+  uint32_t px_scanned; /* pixels stepped over in the fill loops */
+  uint32_t px_written; /* pixels that passed the depth test */
 } r_stats_t;
 
 /* Receives each finished band. It may draw over band->px (overlays) and must
@@ -77,6 +84,9 @@ typedef void (*r_emit_fn)(const surface_t *band, void *ctx);
 
 void r_begin(const r_camera_t *cam);
 void r_draw(const mesh_t *mesh, const mat4_t *model);
+/* False if a world-space sphere is certainly outside the view (sides,
+ * near plane, or beyond fog_end): for culling whole groups of meshes. */
+bool r_sphere_visible(vec3_t center, float radius);
 /* band_h is clamped to 1 .. R_BAND_H_MAX; the last band may be shorter. */
 void r_render(int band_h, r_emit_fn emit, void *ctx);
 const r_stats_t *r_stats(void);

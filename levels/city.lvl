@@ -1,0 +1,104 @@
+# The city: a plaza in the middle (this file, 7a), a street east to the
+# skatepark (7b) and a street west to the mega ramp (7c).
+# x east, z south (north = -z), y up; metres. Format: levels/README.md.
+level name=city bounds=-70,-60,70,50 fog=14,46 ground=road
+
+# ------------------------------------------------------------ city plaza
+# Ground paint: sidewalks round the block, the plaza's paving inside.
+floor rect=-42,-46,42,34 mat=sidewalk
+floor rect=-28,-12,28,26 mat=paving mat2=paving2 checker=4
+floor rect=-42,-8,-28,8 mat=paving
+floor rect=28,-8,42,8 mat=paving
+
+# Upper tier (1 m) across the north of the plaza.
+box rect=-24,-30,24,-12 top=1.0 mat=slate
+# Central stairs down from the tier (5 treads), handrails both sides, and a
+# hubba ledge beside them.
+stairs rect=-5,-12,5,-7 top=1.0 steps=5 down=s mat=granite
+rail name=stairrail_w a=-5.35,1.55,-11.5 b=-5.35,0.55,-6.5 mat=metal
+rail name=stairrail_e a=5.35,1.55,-11.5 b=5.35,0.55,-6.5 mat=metal
+slope rect=6.2,-12.5,7.0,-7 y=0.3,1.3 up=n grind=ew mat=darkgranite
+# West bank up to the tier.
+slope rect=-24,-12,-12,-6 y=0,1.0 up=n mat=granite
+
+# North-west: a 2 m platform with a ten-stair down to the plaza, a long
+# handrail beside it, and a short bank up to it from the tier.
+box rect=-38,-40,-24,-26 top=2.0 mat=brick
+stairs rect=-38,-26,-28,-16 top=2.0 steps=10 down=s mat=granite
+rail name=westrail a=-27.65,2.65,-26 b=-27.65,0.55,-15.5 mat=metal
+slope rect=-24,-30,-16,-26 y=1.0,2.0 up=w mat=brick
+
+# North-east: a 2.2 m terrace, six stairs down to the tier with a rail in
+# the middle, and a long ramp up the east side with a rail beside it.
+box rect=8,-44,30,-30 top=2.2 mat=granite
+stairs rect=12,-30,22,-24 top=2.2 bottom=1.0 steps=6 down=s mat=granite
+rail name=terracerail a=17,2.75,-29.5 b=17,1.55,-23.5 mat=metal
+slope rect=24,-30,30,-10 y=0,2.2 up=n mat=granite
+rail name=ramprail a=30.45,0.56,-11 b=30.45,2.6,-29.5 posts=4 mat=yellow
+
+# Lower plaza: a planter with a granite rim, benches, red curbs, a manual
+# pad and two wedges to launch off.
+box at=0,6 size=6,6 top=0.5 mat=planter grind=all
+tree at=0,6 base=0.5 size=1.1
+bench at=-10,4 size=0.6,2.6 grind=ew
+bench at=10,4 size=0.6,2.6 grind=ew
+bench at=-10,15 size=2.6,0.6 grind=ns
+bench at=10,15 size=2.6,0.6 grind=ns
+box rect=-26,17,-18,17.4 top=0.25 mat=red grind=all
+box rect=12,19,20,19.4 top=0.25 mat=red grind=all
+box rect=14,-4,20,2 top=0.2 mat=darkgranite grind=all
+slope rect=-20,-1,-16,2 y=0,0.6 up=w mat=darkgranite
+slope rect=16,8,20,11 y=0,0.7 up=e mat=darkgranite
+
+# Lamps and trees.
+lamp at=-22,22
+lamp at=22,22
+lamp at=-22,-4
+lamp at=22,-4
+lamp at=-6,-24
+lamp at=6,-24
+tree at=-25,24
+tree at=25,24
+tree at=-34,-4
+tree at=34,4
+
+# Buildings round the block, streets east and west (z -8..8).
+building rect=-70,-60,-42,-46 h=18 mat=bldg1 floors=4
+building rect=-40,-60,-12,-48 h=24 mat=bldg2 floors=6
+building rect=-10,-60,6,-50 h=14 mat=bldg3 floors=3
+building rect=32,-60,70,-48 h=20 mat=bldg4 floors=5
+building rect=-70,-44,-46,-10 h=16 mat=bldg3 floors=4
+building rect=-70,10,-46,50 h=12 mat=bldg1 floors=3
+building rect=46,-44,70,-10 h=15 mat=bldg2 floors=4
+building rect=46,10,70,50 h=20 mat=bldg4 floors=5
+building rect=-44,38,-8,50 h=14 mat=bldg4 floors=3
+building rect=8,38,44,50 h=18 mat=bldg3 floors=4
+
+spawn name=plaza at=-14,0,22 yaw=0
+spawn name=tier at=0,1.0,-28 yaw=180
+spawn name=westplat at=-31,2.0,-34 yaw=180
+spawn name=terrace at=16,2.2,-38 yaw=180
+area id=plaza name="CITY PLAZA" spawn=plaza
+
+gap name="PLAZA STAIRS" from=-5,-22,5,-11 to=-6,-7.2,6,6
+gap name="TIER DROP" from=-24,-14,24,-12 to=-24,-11.5,24,6
+gap name="BIG WEST SET" from=-38,-34,-28,-25 to=-39,-16,-27,-2
+gap name="TERRACE STAIRS" from=12,-40,22,-29 to=11,-24,23,-14
+
+challenge name="PLAZA WARM-UP" area=plaza type=score target=2500 time=120 spawn=plaza at=-4,0,22 intro="SCORE 2,500 POINTS|BEFORE THE CLOCK RUNS OUT."
+challenge name="STAIR KICKFLIP" area=plaza type=trick trick=KICKFLIP gap="PLAZA STAIRS" time=90 spawn=tier at=-3,1.0,-17 intro="KICKFLIP DOWN THE PLAZA STAIRS|FROM THE UPPER TIER."
+challenge name="WEST RAIL" area=plaza type=grind rail=westrail time=90 spawn=westplat at=-33,2.0,-30 intro="GRIND THE LONG HANDRAIL BY THE|TEN-STAIR FROM TOP TO BOTTOM."
+challenge name="COMBO STARTER" area=plaza type=combo target=1500 time=120 spawn=plaza at=14,0,12 intro="LAND A COMBO WORTH 1,500.|LINK TRICKS WITH GRINDS AND|MANUALS TO BUILD THE MULTIPLIER."
+
+# The benchmark's fly path: eye and look-at points, flown at 9 m/s.
+fly eye=0,3,24 look=0,1,4
+fly eye=-14,3,16 look=-20,1,0
+fly eye=-22,3,2 look=-30,2,-20
+fly eye=-30,4.5,-18 look=-31,2,-34
+fly eye=-20,4,-26 look=0,1,-18
+fly eye=0,3.5,-20 look=0,0.5,0
+fly eye=14,4.5,-20 look=16,2,-36
+fly eye=20,5,-38 look=27,1.5,-16
+fly eye=27,3,-12 look=10,0,4
+fly eye=12,3,14 look=-6,0,18
+fly eye=0,3,24 look=0,1,4

@@ -23,5 +23,9 @@ typedef struct {
 /* Snaps straight to the resting position behind the skater. */
 void cam_reset(chase_cam_t *c, const skater_t *sk);
 void cam_update(chase_cam_t *c, const skater_t *sk);
+/* The camera position nearest `ideal` with a clear view of `focus` (the
+ * collision search cam_update runs every tick; the benchmark uses it to
+ * cost the camera along its fly path). */
+vec3_t cam_clear_view(vec3_t focus, vec3_t ideal);
 
 #endif

@@ -1,13 +1,24 @@
-/* Read-only access to game state, for tests only (backends don't use it). */
+/* Read-only access to game state, for tests and the benchmark only
+ * (backends don't use it). */
 #ifndef GAME_DEBUG_H
 #define GAME_DEBUG_H
 
-#include "skater.h"
+#include "challenge.h"
 #include "rig.h"
+#include "save.h"
+#include "skater.h"
 #include "tricks.h"
 
 const skater_t *game_skater(void);
 const tricks_t *game_tricks(void);
 const rig_t *game_rig(void);
+const chal_t *game_chal(void);
+const save_t *game_save(void);
+/* 0 title, 1 play, 2 menu, 3 card, 4 fly-through. */
+int game_state(void);
+/* Starts the fly-through of a level (the benchmark); done once its path
+ * has been flown. */
+void game_debug_fly(const char *level);
+bool game_debug_fly_done(void);
 
 #endif

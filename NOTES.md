@@ -261,7 +261,45 @@
   faces, so the board's pitch is seen more side on; back after. Tested;
   `manual_link` goldens re-recorded and checked by eye.
 
+- 2026-12-01: Milestone 7a (plan: `docs/m7-plan.md`). **Level pipeline:**
+  `levels/*.lvl` (format: `levels/README.md`) -> `tools/gen-level.py` ->
+  `game/level_data.c` (const): colliders (box, slope, quarter pipe with
+  kicker/vert variants, bowl corner), grind segments from edges marked
+  grindable, an 8 m collision grid, 16 m render chunks of <= 64-vertex
+  pieces, game data. 17 converter tests. `park.c` is generic over the
+  level and only looks at the grid cell's colliders. The old test park is
+  `levels/lab.lvl`: all 14 old goldens stayed byte-identical through the
+  change (same float arithmetic). **Flow:** title (SKATE, CHALLENGES,
+  FLY-THROUGH TEST, EXIT) -> free skate -> BACK = pause (resume, restart,
+  challenges, travel, end challenge, quit to title). Challenge markers
+  (rotating diamonds) open an intro card; timer + progress HUD; a
+  "complete" banner (non-blocking); "time up" card offers retry. Gaps
+  show "NAME GAP!". **Save:** `save.c` record (magic, version, CRC-32)
+  through new `platform_save_read/write`; any damage loads fresh
+  (tested byte by byte). **City plaza:** tier with 5-stair, handrails,
+  hubba, bank; 10-stair + long handrail; terrace with 6-stair, rail and a
+  20 m ramp with a rail; planter, benches, curbs, manual pad, wedges;
+  buildings round it. 4 challenges (score, stair kickflip, rail, combo).
+  **Renderer:** the fill loop now finds each row's covered span from the
+  edge functions instead of scanning the bounding box (same pixels;
+  goldens unchanged); stairs draw only visible faces; no floor under
+  solids. R_MAX_TRIS 640 (city peak 493). **Frame time:** `make bench`
+  (also in `make test`): estimated worst N0120 frame **21.1 ms** (average
+  15.6) over the city fly-through, from a cycle model scaled to the lab's
+  measured 6.5 ms (`tests/bench.c`). Replay `challenge_stairs` goes from
+  the title through the menus to a completed, saved challenge. Static RAM
+  40,700 B; binary 104 KB (2 flash sectors).
+
 ## Known issues / open questions
+
+- **No saving on the calculator:** EADK (nwlink 1.0.0) has no file or
+  storage API (only read-only `eadk_external_data`), so the save lasts
+  until the app exits. The record and game side are done; a backend with
+  storage would only need `platform_save_read/write`.
+- The frame-time numbers are estimates (cost model, one calibration
+  point). Run FLY-THROUGH TEST on the calculator for real ones.
+- Lifts (`lift` in the format) are parsed but not used until 7c.
+- Trees and lamps have no collision (the camera can pass through them).
 
 - Milestone 6 untested on the calculator (balance feel, reset key).
 - The rail top (0.7 m) is above the highest pop (0.66 m): only the lock

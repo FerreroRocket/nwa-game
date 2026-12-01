@@ -3,6 +3,7 @@
 # comes then, not on the key press) and steps back on. Readout on (SHIFT,
 # frame 1) for the speed. Golden images: tests/golden/push3/, a shot every
 # 4 frames. A push cycle is 0.84 s (about 25 frames).
+start lab
 seed 1
 1 SHIFT down
 2 SHIFT up

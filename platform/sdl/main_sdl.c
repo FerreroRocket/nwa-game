@@ -26,6 +26,8 @@ typedef struct {
   const char *replay_path;
   const char *record_path;
   const char *out_dir;
+  const char *start;     /* --start LEVEL */
+  const char *save_path; /* --save FILE */
   uint32_t shot_every;
   long max_frames; /* -1 = unlimited */
   bool headless;
@@ -52,6 +54,46 @@ void platform_present_rows(int y, int h, const color_t *rows) {
   memcpy(s_fb[y], rows, (size_t)h * FB_W * sizeof(color_t));
 }
 
+/* Save record: a file, or (replays) only in memory. */
+static const char *s_save_path;
+static uint8_t s_save_mem[PLATFORM_SAVE_MAX];
+static uint32_t s_save_mem_len;
+
+uint32_t platform_save_read(void *buf, uint32_t max) {
+  if (!s_save_path) {
+    uint32_t n = s_save_mem_len < max ? s_save_mem_len : max;
+    memcpy(buf, s_save_mem, n);
+    return n;
+  }
+  FILE *f = fopen(s_save_path, "rb");
+  if (!f) return 0;
+  size_t n = fread(buf, 1, max, f);
+  fclose(f);
+  return (uint32_t)n;
+}
+
+bool platform_save_write(const void *buf, uint32_t len) {
+  if (len > PLATFORM_SAVE_MAX) return false;
+  if (!s_save_path) {
+    memcpy(s_save_mem, buf, len);
+    s_save_mem_len = len;
+    return true;
+  }
+  /* Write a temporary file, then rename it over the old one, so a crash
+   * mid-write never leaves a half-written save. */
+  char tmp[1024];
+  snprintf(tmp, sizeof tmp, "%s.tmp", s_save_path);
+  FILE *f = fopen(tmp, "wb");
+  if (!f) return false;
+  bool ok = fwrite(buf, 1, len, f) == len;
+  ok = fclose(f) == 0 && ok;
+  if (ok) {
+    remove(s_save_path);
+    ok = rename(tmp, s_save_path) == 0;
+  }
+  return ok;
+}
+
 /* Real clock only with a window; headless runs read 0 so replays (and
  * screenshots of the debug readout) are deterministic. */
 static bool s_perf_clock;
@@ -73,6 +115,8 @@ static void usage(const char *argv0) {
           "  --record FILE      record keyboard input to FILE (needs a window)\n"
           "  --seed N           RNG seed (default: replay's seed, else 0 with\n"
           "                     --replay, else time)\n"
+          "  --start LEVEL      skip the title: free skate in LEVEL (lab, city)\n"
+          "  --save FILE        save file (default save.dat; replays: none)\n"
           "  --frames N         stop after N frames\n"
           "  --out DIR          save screenshots as DIR/frame_NNNNNN.png\n"
           "                     (160x120) and DIR/frame_NNNNNN_2x.png (320x240)\n"
@@ -122,6 +166,10 @@ static bool parse_args(int argc, char **argv, options_t *o) {
       NEED_VALUE o->record_path = v;
     } else if (!strcmp(a, "--out")) {
       NEED_VALUE o->out_dir = v;
+    } else if (!strcmp(a, "--start")) {
+      NEED_VALUE o->start = v;
+    } else if (!strcmp(a, "--save")) {
+      NEED_VALUE o->save_path = v;
     } else if (!strcmp(a, "--shot-every")) {
       NEED_UINT o->shot_every = n ? (uint32_t)n : 1;
     } else if (!strcmp(a, "--frames")) {
@@ -287,13 +335,23 @@ int main(int argc, char **argv) {
   }
 
   replay_writer_t rec = {0};
-  if (o.record_path && !replay_writer_open(&rec, o.record_path, seed)) {
+  if (o.record_path && !replay_writer_open(&rec, o.record_path, seed, o.start)) {
     fprintf(stderr, "cannot write %s\n", o.record_path);
     return 1;
   }
 
   s_perf_clock = !o.headless;
+  /* Replays never touch a save file (they must run the same every time),
+   * unless one is named. Interactive runs default to save.dat. */
+  s_save_path = o.save_path          ? o.save_path
+                : o.replay_path      ? NULL
+                                     : "save.dat";
   game_init(seed);
+  const char *level = o.start ? o.start : replay.start[0] ? replay.start : NULL;
+  if (level && !game_start_level(level)) {
+    fprintf(stderr, "no level named %s\n", level);
+    return 1;
+  }
   int status = 0;
   uint32_t frame = 0;
   /* Frame 0: the state before any input. */

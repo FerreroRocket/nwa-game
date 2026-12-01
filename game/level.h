@@ -1,0 +1,187 @@
+/* Level data: everything tools/gen-level.py generates from levels/ (.lvl files)
+ * into game/level_data.c (static const, so it lives in flash).
+ *
+ * A level is colliders (the exact shapes the physics rides on, park.c),
+ * grind segments, a coarse grid that lists which colliders and segments
+ * are near each cell (so queries only look at what's close), render
+ * chunks of mesh instances (culled as a whole), and game data: spawns,
+ * areas, gaps, challenges, lifts, draw-distance zones and the fly path
+ * the frame-time benchmark follows.
+ *
+ * Coordinates: metres, +y up, x east, z south (north = -z). */
+#ifndef GAME_LEVEL_H
+#define GAME_LEVEL_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "render/mesh.h"
+
+/* Directions: which way a surface faces or rises. */
+enum { DIR_N, DIR_E, DIR_S, DIR_W }; /* -z, +x, +z, -x */
+
+typedef enum {
+  /* Flat top at y1 over the footprint, solid from y0 up. Walls on all
+   * sides that are in `walls`. */
+  COL_BOX,
+  /* Planar top rising from y0 (at the low side) to y1 (at the side
+   * `dir` points to); solid underneath, down to the ground. */
+  COL_SLOPE,
+  /* Quarter pipe: a circular transition of radius r whose riding surface
+   * faces `dir`. Foot at the footprint's edge on that side (y = y0),
+   * rising to the coping at height h above y0 (h < r: part of the arc, a
+   * kicker; h = r: vertical at the top; h > r: plus h - r of vert), then a
+   * flat deck back to the footprint's far edge. a = foot, b = coping,
+   * c = back, as world coordinates along the facing axis. */
+  COL_QP,
+  /* Bowl corner: the same transition swept round a vertical axis at
+   * (a, b): flat up to radius c from the axis (the foot), rising outward
+   * to height h above y0 at radius c + (horizontal extent). `dir` is a
+   * quadrant mask (1 NE, 2 SE, 4 SW, 8 NW; 15 = all round). */
+  COL_CORNER,
+} col_kind_t;
+
+typedef struct {
+  uint8_t kind;  /* col_kind_t */
+  uint8_t dir;   /* DIR_* (slope: rises toward; qp: faces); corner: mask */
+  uint8_t walls; /* sides that block: bit DIR_* (1 << DIR_N, ...) */
+  uint8_t flags;
+  float x0, z0, x1, z1; /* footprint */
+  float y0, y1;         /* base, top (qp/corner: top = y0 + h) */
+  float r, h;           /* qp/corner: transition radius, height */
+  float a, b, c;        /* qp: foot, coping, back; corner: axis x, z, foot
+                           radius */
+} lvl_col_t;
+
+/* Grind segment from a to b. */
+enum {
+  SEG_LIP = 1, /* a quarter pipe's coping: for lip tricks (not locked
+                  onto yet) */
+};
+typedef struct {
+  float ax, ay, az, bx, by, bz;
+  uint8_t flags;
+} lvl_seg_t;
+
+/* A mesh drawn at a position, turned a whole number of quarter turns. */
+typedef struct {
+  const mesh_t *mesh;
+  float x, y, z;
+  uint8_t yaw; /* quarter turns to the left (about +y) */
+} lvl_inst_t;
+
+/* A render chunk: its instances, culled as a whole by a bounding sphere.
+ * Beyond the level zone's LOD distance the LOD instances are drawn
+ * instead (if any). */
+typedef struct {
+  float cx, cy, cz, radius;
+  uint16_t first, n;
+  uint16_t lod_first, lod_n;
+} lvl_chunk_t;
+
+typedef struct {
+  const char *name;
+  float x, y, z, yaw; /* yaw: 0 = facing -z, + turns left */
+} lvl_spawn_t;
+
+/* An area of the world (for the challenge list and teleports). */
+typedef struct {
+  const char *name;
+  uint8_t spawn;
+} lvl_area_t;
+
+/* Take off inside `from` and land inside `to` in one air: a gap. */
+typedef struct {
+  const char *name;
+  float fx0, fz0, fx1, fz1;
+  float tx0, tz0, tx1, tz1;
+} lvl_gap_t;
+
+typedef enum {
+  CH_SCORE, /* reach `target` points (from the start) */
+  CH_TRICK, /* land `trick` (a TRICK_*, or CH_ANY_*) in an air that
+               clears gap `gap` */
+  CH_GRIND, /* grind segment `seg` from end to end */
+  CH_COMBO, /* land one combo worth `target` points */
+  CH_GAP,   /* clear gap `gap` */
+} ch_kind_t;
+
+/* Special trick values for CH_TRICK. */
+#define CH_ANY_GRAB 0xFE
+#define CH_ANY_FLIP 0xFD
+
+typedef struct {
+  const char *name;
+  const char *intro; /* lines separated by '|' */
+  uint8_t kind;      /* ch_kind_t */
+  uint8_t area;
+  uint8_t spawn;     /* where it starts */
+  uint8_t trick;
+  int16_t gap, seg;
+  uint32_t target;
+  uint16_t time_s;   /* time limit */
+  float mx, my, mz;  /* its marker in the world */
+} lvl_challenge_t;
+
+/* Draw distance by area: fog from fog0 to fog1 (m, view depth) while the
+ * camera is inside; LOD pieces beyond lod (m). Blended over `blend` m
+ * outside the rectangle. */
+typedef struct {
+  float x0, z0, x1, z1;
+  float fog0, fog1, lod, blend;
+} lvl_zone_t;
+
+/* A lift: stop on its pad and it carries you to its top spawn. */
+typedef struct {
+  float x0, z0, x1, z1;
+  uint8_t spawn;
+} lvl_lift_t;
+
+/* Fly path point for the benchmark: eye and look-at target. */
+typedef struct {
+  float ex, ey, ez, tx, ty, tz;
+} lvl_fly_t;
+
+typedef struct {
+  const char *name;
+  float x0, z0, x1, z1; /* bounds: the world ends here (walls) */
+  float fog0, fog1, lod; /* default draw distance */
+  const lvl_col_t *cols;
+  uint16_t n_cols;
+  const lvl_seg_t *segs;
+  uint16_t n_segs;
+  /* Collision grid: cells of `cell` m from (x0, z0), gw x gh. Cell i lists
+   * colliders items[col_start[i] .. col_start[i + 1]) and segments
+   * items[seg_start[i] .. seg_start[i + 1]), in ascending index order. */
+  float cell;
+  uint16_t gw, gh;
+  const uint16_t *col_start, *seg_start;
+  const uint16_t *items;
+  const lvl_chunk_t *chunks;
+  uint16_t n_chunks;
+  const lvl_inst_t *insts;
+  const lvl_spawn_t *spawns;
+  uint8_t n_spawns;
+  const lvl_area_t *areas;
+  uint8_t n_areas;
+  const lvl_gap_t *gaps;
+  uint8_t n_gaps;
+  const lvl_challenge_t *challenges;
+  uint8_t n_challenges;
+  const lvl_zone_t *zones;
+  uint8_t n_zones;
+  const lvl_lift_t *lifts;
+  uint8_t n_lifts;
+  const lvl_fly_t *fly;
+  uint16_t n_fly;
+} level_t;
+
+extern const level_t k_level_lab;  /* the test park (tests, replays) */
+extern const level_t k_level_city; /* the game's world */
+
+/* Level by name ("lab", "city"), or NULL. */
+const level_t *level_by_name(const char *name);
+/* Spawn by name in level lv, or -1. */
+int level_spawn(const level_t *lv, const char *name);
+
+#endif

@@ -169,6 +169,26 @@ static bool pixel_bounds(const int32_t X[3], const int32_t Y[3], int *px0,
   return *px0 <= *px1 && *py0 <= *py1;
 }
 
+/* Narrows [*k0, *k1] to the steps k where an edge function, w at k = 0
+ * and changing by a per step, is >= 0. */
+static void edge_span(int32_t w, int32_t a, int *k0, int *k1) {
+  if (a > 0) {
+    if (w < 0) {
+      int32_t k = (-w + a - 1) / a; /* first k with w + a k >= 0 */
+      if (k > *k0) *k0 = (int)k;
+    }
+  } else if (a < 0) {
+    if (w < 0) {
+      *k1 = -1; /* only gets worse */
+    } else {
+      int32_t k = w / -a; /* last k with w + a k >= 0 */
+      if (k < *k1) *k1 = (int)k;
+    }
+  } else if (w < 0) {
+    *k1 = -1;
+  }
+}
+
 /* Fill the part of a triangle that lies in screen rows band_y0 .. band_y1
  * (inclusive) into the band buffers. The triangle is given in 28.4
  * fixed-point pixel coordinates (pixel centres at +8) with per-vertex
@@ -201,6 +221,7 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
   const int ry0 = py0 > band_y0 ? py0 : band_y0;
   const int ry1 = py1 < band_y1 ? py1 : band_y1;
   if (ry0 > ry1) return;
+  s_stats.fills++;
 
   /* Edge e is opposite vertex e: w_e(p) = A_e * (p.x - a.x) + B_e * (p.y -
    * a.y) for the edge a -> b, positive inside. */
@@ -242,21 +263,28 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
   row2 += sB2 * skip;
   for (int i = 0; i < skip; i++) zrow += dzdy;
 
+  uint32_t written = 0, scanned = 0;
+  const int span = px1 - px0;
   for (int py = ry0; py <= ry1; py++) {
     int32_t w0 = row0 + bias0, w1 = row1 + bias1, w2 = row2 + bias2;
-    float z = zrow;
-    bool was_inside = false;
-    uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
-    color_t *line = &s_band_px[(py - band_y0) * FB_W];
-    for (int px = px0; px <= px1; px++) {
-      if ((w0 | w1 | w2) >= 0) {
-        was_inside = true;
-        covered++;
+    /* The row's covered pixels are px0 + k0 .. px0 + k1: where all three
+     * edge functions are >= 0 (a convex span), found directly instead of
+     * stepping across the bounding box. */
+    int k0 = 0, k1 = span;
+    edge_span(w0, sA0, &k0, &k1);
+    edge_span(w1, sA1, &k0, &k1);
+    edge_span(w2, sA2, &k0, &k1);
+    if (k0 <= k1) {
+      uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
+      color_t *line = &s_band_px[(py - band_y0) * FB_W];
+      float z = zrow + dzdx * (float)k0;
+      for (int px = px0 + k0; px <= px0 + k1; px++) {
         float zc = z < zmax ? z : zmax;
         int d = (int)(zc * s_depth_scale);
         if (d < 1) d = 1;
         if (d > zline[px]) {
           zline[px] = (uint16_t)d;
+          written++;
           color_t c = sh->solid;
           if (sh->pal && zc > 0.0f) {
             int lvl = (int)((1.0f / zc - s_cam.fog_start) * s_fog_k);
@@ -264,13 +292,10 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
           }
           line[px] = c;
         }
-      } else if (was_inside) {
-        break; /* a triangle is convex: past its right edge on this row */
+        z += dzdx;
       }
-      w0 += sA0;
-      w1 += sA1;
-      w2 += sA2;
-      z += dzdx;
+      covered += (uint32_t)(k1 - k0 + 1);
+      scanned += (uint32_t)(k1 - k0 + 1);
     }
     row0 += sB0;
     row1 += sB1;
@@ -278,6 +303,8 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
     zrow += dzdy;
   }
   s_stats.pixels_covered += covered;
+  s_stats.px_written += written;
+  s_stats.px_scanned += scanned;
 }
 
 static int32_t snap(float v) { return (int32_t)floorf(v * SUBPIX + 0.5f); }
@@ -421,10 +448,17 @@ static bool sphere_outside(vec3_t center, float r) {
   return false;
 }
 
+bool r_sphere_visible(vec3_t center, float radius) {
+  return s_begun && !sphere_outside(center, radius);
+}
+
 void r_draw(const mesh_t *mesh, const mat4_t *model) {
   if (!s_begun || mesh->n_verts > R_MAX_VERTS) return;
   vec4_t cw = m4_mul_point(model, mesh->center);
   if (sphere_outside(v3(cw.x, cw.y, cw.z), mesh->radius)) return;
+  s_stats.meshes++;
+  s_stats.verts += mesh->n_verts;
+  s_stats.tris_tested += mesh->n_tris;
 
   /* Model -> world first, then world -> clip with the shared VP matrix, so
    * a world position gives the same clip coordinates whichever instance it

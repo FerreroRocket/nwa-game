@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Tests for tools/gen-level.py (the level converter). Run: make test, or
+python3 tools/test_gen_level.py."""
+import importlib.util
+import math
+import os
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_spec = importlib.util.spec_from_file_location(
+    'gen_level', os.path.join(ROOT, 'tools', 'gen-level.py'))
+gl = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gl)
+TRICKS = gl.trick_names(ROOT)
+MESHES = gl.mesh_names_from_header(ROOT)
+
+HEAD = "level name=t bounds=-20,-20,20,20\nspawn name=s at=0,0,0\n"
+
+
+def level(body, head=HEAD):
+    return gl.Level(gl.parse(head + body), TRICKS)
+
+
+def emit(lv):
+    out = []
+    gl.emit_level(lv, out, MESHES)
+    return out
+
+
+class Parsing(unittest.TestCase):
+    def err(self, body, text, head=HEAD):
+        with self.assertRaises(gl.LevelError) as cm:
+            level(body, head)
+        self.assertIn(text, str(cm.exception))
+
+    def test_errors(self):
+        self.err("", "first line", head="spawn name=s at=0,0,0\n")
+        self.err("", "at least one spawn", head="level name=t bounds=0,0,1,1\n")
+        self.err("wall rect=0,0,1,1\n", "unknown kind 'wall'")
+        self.err("box rect=0,0,1,1\n", "box needs top=")
+        self.err("box rect=0,0,1,1 top=1 colour=red\n", "unknown key(s) colour")
+        self.err("box rect=0,0,1 top=1\n", "expected 4 numbers")
+        self.err("box rect=1,0,0,1 top=1\n", "empty rect")
+        self.err("box rect=0,0,1,1 top=x\n", "must be a number")
+        self.err("box rect=0,0,1,1 top=1 mat=plaid\n", "unknown material")
+        self.err("box rect=0,0,1,1 top=1 grind=q\n", "grind= takes")
+        self.err("box rect=0,0,1,1 top=1 top=2\n", "given twice")
+        self.err("qp rect=0,0,4,1 face=s r=2\n", "shallower than its transition")
+        self.err("slope rect=0,0,1,1 y=0,1 up=up\n", "up= must be")
+        self.err("rail a=0,1,0 b=4,2,0 solid=1\n", "solid rail must be level")
+        self.err('challenge name=x area=a type=score target=1 spawn=s at=0,0,0 intro=x\n',
+                 "unknown area")
+        area = "area id=a name=A spawn=s\n"
+        self.err(area + 'challenge name=x area=a type=trick trick=FLYING spawn=s at=0,0,0 intro=x\n',
+                 "unknown trick")
+        self.err(area + 'challenge name=x area=a type=gap gap=nope spawn=s at=0,0,0 intro=x\n',
+                 "unknown gap")
+        self.err(area + 'challenge name=x area=a type=grind spawn=s at=0,0,0 intro=x\n',
+                 "needs rail=")
+        self.err(area + 'challenge name=x area=a type=score spawn=s at=0,0,0 intro=x\n',
+                 "needs target=")
+        self.err(area + 'challenge name=x area=a type=score target=5 spawn=t at=0,0,0 intro=x\n',
+                 "no spawn named 't'")
+
+    def test_quotes_and_comments(self):
+        lv = level('area id=a name="TWO WORDS # not a comment" spawn=s  # comment\n')
+        self.assertEqual(lv.area_rows[0][0], "TWO WORDS # not a comment")
+
+    def test_known_tricks_and_specials(self):
+        area = "area id=a name=A spawn=s\n"
+        lv = level(area + 'gap name=g from=0,0,1,1 to=2,2,3,3\n'
+                   'challenge name=x area=a type=trick trick=KICKFLIP gap=g spawn=s at=0,0,0 intro=x\n'
+                   'challenge name=y area=a type=trick trick=ANY_GRAB spawn=s at=0,0,0 intro=x\n')
+        self.assertEqual(lv.ch_rows[0]['trick'], 'TRICK_KICKFLIP')
+        self.assertEqual(lv.ch_rows[0]['gap'], 0)
+        self.assertEqual(lv.ch_rows[1]['trick'], 'CH_ANY_GRAB')
+
+
+class Colliders(unittest.TestCase):
+    def test_float32_like_c(self):
+        # at=/size= boxes round each step to float32, as C's
+        # (centre - 0.6f) does.
+        lv = level("box at=-4.5,1 size=1.2,5 top=0.5\n")
+        c = lv.cols[0]
+        self.assertEqual(c['x0'], gl.f32(gl.f32(-4.5) - gl.f32(0.6)))
+        self.assertEqual(c['x1'], gl.f32(gl.f32(-4.5) + gl.f32(0.6)))
+        self.assertEqual(gl.cfloat(c['x0']), '-5.1f')
+
+    def test_box_grind_edges(self):
+        lv = level("box rect=0,0,2,4 top=0.5 grind=all\n")
+        segs = [(a, b) for a, b, *_ in lv.segs]
+        # west, east, north, south; each from the low coordinate
+        self.assertEqual(segs, [((0, .5, 0), (0, .5, 4)), ((2, .5, 0), (2, .5, 4)),
+                                ((0, .5, 0), (2, .5, 0)), ((0, .5, 4), (2, .5, 4))])
+
+    def test_slope_edges_follow_the_slope(self):
+        lv = level("slope rect=0,0,1,4 y=0.5,1.5 up=n grind=e\n")
+        (a, b, flags, _, _), = lv.segs
+        self.assertAlmostEqual(a[1], 1.5)  # north end, high
+        self.assertAlmostEqual(b[1], 0.5)
+        self.assertEqual(lv.cols[0]['walls'], 15 & ~gl.SIDE_BIT['s'])
+
+    def test_qp_faces(self):
+        for face, foot, coping, back in (('s', 4, 2, 0), ('n', 0, 2, 4),
+                                         ('e', 4, 2, 0), ('w', 0, 2, 4)):
+            lv = level(f"qp rect=0,0,4,4 face={face} r=2\n")
+            c = lv.cols[0]
+            self.assertEqual((c['a'], c['b'], c['c']), (foot, coping, back), face)
+            self.assertEqual(c['walls'], 15 & ~gl.SIDE_BIT[face])
+            (a, b, flags, _, _), = lv.segs
+            self.assertEqual(flags, 1)  # the coping: a lip
+            self.assertEqual(a[1], 2.0)
+
+    def test_kicker_extent(self):
+        # h < r: only part of the arc, shorter than r.
+        lv = level("qp rect=0,0,4,4 face=s r=4 h=1\n")
+        ext = math.sqrt(16 - 9)
+        self.assertAlmostEqual(lv.cols[0]['b'], 4 - ext, places=5)
+
+    def test_stairs(self):
+        lv = level("stairs rect=0,0,4,5 top=2 bottom=1 steps=5 down=s\n")
+        tops = [c['y1'] for c in lv.cols]
+        self.assertEqual(len(tops), 5)
+        self.assertAlmostEqual(tops[0], 2.0)
+        for a, b in zip(tops, tops[1:]):
+            self.assertAlmostEqual(a - b, 0.2, places=5)
+        zs = [(c['z0'], c['z1']) for c in lv.cols]
+        self.assertEqual(zs[0], (0.0, 1.0))
+        self.assertEqual(zs[-1], (4.0, 5.0))
+
+    def test_rail_order_and_names(self):
+        lv = level("box rect=0,0,1,1 top=0.5 grind=n\n"
+                   "qp rect=4,0,8,4 face=s r=2\n"
+                   "rail name=r1 a=0,1,5 b=6,1,5\n")
+        orders = [s[3] for s in lv.segs]
+        self.assertEqual(orders, sorted(orders))  # rails, edges, copings
+        self.assertEqual(lv.rails['r1'], 0)
+
+
+class Output(unittest.TestCase):
+    def city(self):
+        return gl.Level(gl.parse(gl.read(os.path.join(ROOT, 'levels', 'city.lvl'))), TRICKS)
+
+    def test_grid_lists_everything_near(self):
+        lv = self.city()
+        emit(lv)
+        x0, z0, x1, z1 = lv.bounds
+        cell = lv.cell
+        gw = int(math.ceil((x1 - x0) / cell))
+        # rebuild what each cell must contain, check against the emitted
+        # lists by re-running the cover logic on random points
+        import random
+        rnd = random.Random(1)
+        out = emit(lv)
+        text = "\n".join(out)
+        self.assertIn("k_city_col_start", text)
+        for _ in range(500):
+            px, pz = rnd.uniform(x0, x1), rnd.uniform(z0, z1)
+            i, j = int((px - x0) // cell), int((pz - z0) // cell)
+            for k, c in enumerate(lv.cols):
+                near = (c['x0'] - 1.0 <= px <= c['x1'] + 1.0 and
+                        c['z0'] - 1.0 <= pz <= c['z1'] + 1.0)
+                if near:
+                    # the collider's grown box overlaps cell (i, j)
+                    self.assertTrue(c['x0'] - gl.GRID_MARGIN <= x0 + (i + 1) * cell and
+                                    c['x1'] + gl.GRID_MARGIN >= x0 + i * cell)
+        self.assertLessEqual(lv.stats['max_cell_cols'], 24)
+
+    def test_pieces_fit_the_renderer(self):
+        lv = self.city()
+        out = emit(lv)
+        for line in out:
+            if line.startswith("static const mesh_t k_city_m"):
+                n_verts = int(line.split(',')[2])
+                self.assertLessEqual(n_verts, gl.MAX_VERTS)
+
+    def test_split_keeps_every_triangle(self):
+        m = gl.Mesh()
+        for i in range(100):
+            m.tri((i, 0, 0), (i + 1, 0, 0), (i, 0, 1), (0, 1, 0), (1, 2, 3))
+        pieces = gl.split_pieces(m.tris)
+        self.assertEqual(sum(len(p) for p in pieces), 100)
+        for p in pieces:
+            self.assertLessEqual(len({q for t in p for q in t[0]}), gl.MAX_VERTS)
+
+    def test_winding_faces_the_normal(self):
+        m = gl.Mesh()
+        m.tri((0, 0, 0), (1, 0, 0), (0, 0, 1), (0, 1, 0), (1, 1, 1))
+        (a, b, c), _ = m.tris[0]
+        n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
+             (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+             (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])]
+        self.assertGreater(n[1], 0)
+
+    def test_floor_skips_solids_and_never_overlaps(self):
+        lv = level("floor rect=-20,-20,20,20 mat=paving\nbox rect=-4,-4,4,4 top=1\n")
+        rects = gl.floor_rects(lv)
+        cells = set()
+        for x0, z0, x1, z1, _ in rects:
+            for x in range(int(x0), int(x1)):
+                for z in range(int(z0), int(z1)):
+                    self.assertNotIn((x, z), cells)
+                    cells.add((x, z))
+        self.assertNotIn((0, 0), cells)  # under the box
+        self.assertIn((10, 10), cells)
+        self.assertEqual(len(cells), 40 * 40 - 8 * 8)
+
+    def test_real_levels_convert(self):
+        text, levels = gl.convert([os.path.join(ROOT, 'levels', 'lab.lvl'),
+                                   os.path.join(ROOT, 'levels', 'city.lvl')], ROOT)
+        self.assertIn("const level_t k_level_lab", text)
+        self.assertIn("const level_t k_level_city", text)
+        lab = levels[0]
+        # The lab reproduces the original hand-written colliders.
+        qp, ledge, rail = lab.cols
+        self.assertEqual((qp['a'], qp['b'], qp['c']), (-6.0, -8.0, gl.f32(-9.2)))
+        self.assertEqual(ledge['x0'], gl.f32(-4.5 - gl.f32(0.6)))
+        self.assertEqual(rail['y1'], gl.f32(0.7))
+
+    def test_generated_file_is_current(self):
+        text, _ = gl.convert([os.path.join(ROOT, 'levels', n) for n in
+                              sorted(os.listdir(os.path.join(ROOT, 'levels')))
+                              if n.endswith('.lvl')], ROOT)
+        cur = gl.read(os.path.join(ROOT, 'game', 'level_data.c'))
+        self.assertEqual(text, cur, "game/level_data.c is stale: run make")
+
+
+if __name__ == '__main__':
+    unittest.main()

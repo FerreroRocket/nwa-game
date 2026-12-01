@@ -9,6 +9,8 @@
 #include "../game/flick.h"
 #include "../game/game.h"
 #include "../game/game_debug.h"
+#include "../game/level.h"
+#include "../game/save.h"
 #include "../game/meshes.h"
 #include "../game/park.h"
 #include "../game/skater.h"
@@ -20,6 +22,17 @@
 #include "../platform/sdl/png.h"
 #include "../platform/sdl/replay.h"
 
+/* Surfaces of the lab level (levels/lab.lvl): its colliders are the
+ * quarter pipe, the ledge and the rail, in that order. */
+#define SURF_RAMP park_surface_id(0, PART_TOP)
+#define SURF_DECK park_surface_id(0, PART_DECK)
+#define SURF_LEDGE park_surface_id(1, PART_TOP)
+#define SURF_RAIL park_surface_id(2, PART_TOP)
+
+/* The physics tests run in the lab: skip the title screen straight into
+ * it. (game_init)(seed) is the real thing, starting at the title. */
+#define game_init(seed) ((game_init)(seed), (void)game_start_level("lab"))
+
 static int s_failures, s_checks;
 
 /* The game reads a clock only for its debug readout; tests run without one. */
@@ -28,6 +41,24 @@ uint32_t platform_perf_micros(void) { return 0; }
 void platform_ram_info(uint32_t *static_bytes, uint32_t *window_bytes) {
   *static_bytes = 0;
   *window_bytes = 0;
+}
+
+/* Save storage: a buffer the tests can inspect, corrupt or empty. */
+static uint8_t s_save_store[PLATFORM_SAVE_MAX];
+static uint32_t s_save_len, s_save_writes;
+
+uint32_t platform_save_read(void *buf, uint32_t max) {
+  uint32_t n = s_save_len < max ? s_save_len : max;
+  memcpy(buf, s_save_store, n);
+  return n;
+}
+
+bool platform_save_write(const void *buf, uint32_t len) {
+  if (len > PLATFORM_SAVE_MAX) return false;
+  memcpy(s_save_store, buf, len);
+  s_save_len = len;
+  s_save_writes++;
+  return true;
 }
 
 /* Bands the game presents land here, and must cover the screen each frame. */
@@ -174,7 +205,7 @@ static void test_replay_key_name(void) {
 static void test_replay_roundtrip(void) {
   const char *path = "build/test/tmp_replay.txt";
   replay_writer_t w;
-  CHECK(replay_writer_open(&w, path, 7));
+  CHECK(replay_writer_open(&w, path, 7, NULL));
   buttons_t seq[] = {0,
                      0,
                      BTN_UP,
@@ -555,6 +586,7 @@ typedef struct {
 
 static void sim_reset(sim_t *m, float x, float z, float yaw) {
   memset(m, 0, sizeof *m);
+  park_set_level(&k_level_lab);
   skater_reset(&m->sk, x, z, yaw);
   cam_reset(&m->cam, &m->sk);
 }
@@ -720,7 +752,8 @@ static uint32_t run_replay(const char *path) {
     fprintf(stderr, "%s: %s\n", path, err);
     return 0;
   }
-  game_init(r.seed);
+  (game_init)(r.seed);
+  if (r.start[0]) game_start_level(r.start);
   uint32_t n = r.total_frames < MAX_REPLAY_FRAMES ? r.total_frames
                                                  : MAX_REPLAY_FRAMES;
   for (uint32_t f = 0; f < n; f++) {
@@ -1781,6 +1814,199 @@ static void test_game_deterministic(void) {
   CHECK(memcmp(a, b, sizeof a) == 0);
 }
 
+
+/* ------------------------------------------------------ milestone 7 ---- */
+
+/* The save record: round trip, and every kind of damage loads as fresh. */
+static void test_save(void) {
+  save_t a, b;
+  save_clear(&a);
+  a.done = 0x5u;
+  a.best[0] = 3120;
+  a.best[2] = 41;
+  a.best_combo = 1999;
+  a.best_session = 77777;
+  uint8_t buf[SAVE_BYTES];
+  save_encode(&a, buf);
+  CHECK(save_decode(&b, buf, SAVE_BYTES) && memcmp(&a, &b, sizeof a) == 0);
+  /* Any flipped byte, a short or long record, nothing at all: fresh. */
+  int rejected = 0;
+  for (int i = 0; i < SAVE_BYTES; i++) {
+    uint8_t bad[SAVE_BYTES];
+    memcpy(bad, buf, sizeof bad);
+    bad[i] ^= 0x40;
+    rejected += !save_decode(&b, bad, SAVE_BYTES) && b.done == 0 &&
+                b.best_combo == 0;
+  }
+  CHECK(rejected == SAVE_BYTES);
+  CHECK(!save_decode(&b, buf, SAVE_BYTES - 1) && b.done == 0);
+  CHECK(!save_decode(&b, buf, 0));
+  /* Through the platform: missing, garbage, then a real one. */
+  s_save_len = 0;
+  CHECK(!save_load(&b) && b.done == 0);
+  memset(s_save_store, 0xA5, sizeof s_save_store);
+  s_save_len = PLATFORM_SAVE_MAX;
+  CHECK(!save_load(&b) && b.done == 0);
+  CHECK(save_store(&a) && s_save_len == SAVE_BYTES);
+  CHECK(save_load(&b) && b.done == 0x5u && b.best[0] == 3120);
+  /* The game starts fine on a corrupt save. */
+  s_save_store[10] ^= 1;
+  (game_init)(0);
+  CHECK(game_save()->done == 0 && game_state() == 0);
+  s_save_len = 0;
+}
+
+/* Title screen -> free skate -> pause menu -> resume; BACK on the title
+ * quits. */
+static void test_title_and_pause(void) {
+  s_save_len = 0;
+  (game_init)(0);
+  CHECK(game_state() == 0); /* title */
+  CHECK(game_update(0));
+  CHECK(game_update(BTN_OK));          /* SKATE */
+  CHECK(game_state() == 1);
+  CHECK(park_level() == &k_level_city);
+  game_frame(0);
+  game_frame(BTN_BACK);                /* pause */
+  CHECK(game_state() == 2);
+  vec3_t p = game_skater()->pos;
+  game_frame(0);
+  game_frame(BTN_OK);                  /* RESUME */
+  CHECK(game_state() == 1);
+  CHECK(game_skater()->pos.x == p.x && game_skater()->pos.z == p.z);
+  /* Pause -> quit to title (the last item), then BACK quits the app. */
+  game_frame(0);
+  game_frame(BTN_BACK);
+  game_frame(0);
+  game_frame(BTN_UP);
+  game_frame(0);
+  game_frame(BTN_OK);
+  CHECK(game_state() == 0);
+  game_update(0);
+  CHECK(!game_update(BTN_BACK));
+  /* The fly-through runs to its end without input. */
+  (game_init)(0);
+  game_debug_fly("city");
+  int frames = 0;
+  while (!game_debug_fly_done() && frames < 5000) {
+    game_frame(0);
+    frames++;
+  }
+  CHECK(game_debug_fly_done() && frames > 100);
+  park_set_level(&k_level_lab);
+}
+
+/* tests/replays/challenge_stairs.txt: from the title, through the menus,
+ * into STAIR KICKFLIP, completed, and saved. */
+static void test_replay_challenge(void) {
+  s_save_len = 0;
+  s_save_writes = 0;
+  uint32_t n = run_replay("tests/replays/challenge_stairs.txt");
+  CHECK(n > 150);
+  int ch = -1;
+  for (int i = 0; i < k_level_city.n_challenges; i++)
+    if (!strcmp(k_level_city.challenges[i].name, "STAIR KICKFLIP")) ch = i;
+  CHECK(ch >= 0);
+  CHECK(game_save()->done == 1u << ch);
+  CHECK(game_chal()->active == -1); /* over */
+  CHECK(game_tricks()->total == 150 && game_skater()->bails == 0);
+  save_t sv;
+  CHECK(s_save_writes >= 1 && save_load(&sv) && sv.done == 1u << ch);
+  /* It was on (with the clock running) until the landing. */
+  int on = 0;
+  for (uint32_t f = 0; f < n; f++) on += s_replay_sk[f].pos.y > 0.5f;
+  CHECK(on > 60);
+  printf("challenge_stairs: STAIR KICKFLIP done, saved (%lu writes)\n",
+         (unsigned long)s_save_writes);
+  park_set_level(&k_level_lab);
+}
+
+/* Challenge logic without the menus: each kind, checked on the skater and
+ * trick state it reads. */
+static void test_challenge_kinds(void) {
+  CHECK(chal_trick_matches(CH_ANY_GRAB, TRICK_INDY));
+  CHECK(!chal_trick_matches(CH_ANY_GRAB, TRICK_KICKFLIP));
+  CHECK(chal_trick_matches(CH_ANY_FLIP, TRICK_HEELFLIP));
+  CHECK(!chal_trick_matches(CH_ANY_FLIP, TRICK_OLLIE));
+  CHECK(chal_trick_matches(TRICK_OLLIE, TRICK_OLLIE));
+  /* Every city challenge refers to things that exist. */
+  const level_t *lv = &k_level_city;
+  for (int i = 0; i < lv->n_challenges; i++) {
+    const lvl_challenge_t *c = &lv->challenges[i];
+    CHECK(c->area < lv->n_areas && c->spawn < lv->n_spawns);
+    CHECK(c->gap < lv->n_gaps && c->seg < lv->n_segs);
+    CHECK(c->time_s >= 30);
+  }
+  CHECK(lv->n_challenges <= SAVE_CHALLENGES);
+}
+
+/* The city's colliders under random riding from every spawn: the camera
+ * never enters geometry, the board never sinks into it. Covers slopes,
+ * stairs, boxes and the long rails. */
+static void test_city_fuzz(void) {
+  sim_t m;
+  int cam_bad = 0, below = 0, inside = 0;
+  uint32_t landings = 0, bails = 0, grinds = 0;
+  const level_t *lv = &k_level_city;
+  for (int run = 0; run < 48; run++) {
+    const lvl_spawn_t *sp = &lv->spawns[run % lv->n_spawns];
+    sim_reset(&m, sp->x, sp->z, sp->yaw + (lcg_unit() - 0.5f));
+    park_set_level(lv);
+    skater_reset(&m.sk, sp->x, sp->z, sp->yaw + (lcg_unit() - 0.5f));
+    m.sk.pos.y = m.sk.safe_pos[0].y = m.sk.safe_pos[1].y = sp->y;
+    cam_reset(&m.cam, &m.sk);
+    for (int i = 0; i < 32; i++) {
+      uint32_t b = lcg();
+      skater_input_t in = inp((b & 3u) != 0, (b & 12u) == 4u, (b & 12u) == 8u,
+                              (b & 112u) == 112u);
+      if ((b & 0x300u) == 0x300u && m.sk.grounded) in.pop = 3.4f;
+      for (int t = 0; t < TICK_HZ / 4; t++) {
+        sim_run(&m, TICK_DT, in);
+        in.pop = 0.0f;
+        /* the board is never deep inside a solid */
+        if (m.sk.grounded && park_solid(v3_add(m.sk.pos, v3(0, 0.3f, 0)), 0.0f) &&
+            park_solid(v3_add(m.sk.pos, v3(0, 0.6f, 0)), 0.0f)) {
+          inside++;
+          if (getenv("SIM_TRACE"))
+            printf("inside: run %d pos %.2f %.2f %.2f surface %d up %.2f %.2f "
+                   "%.2f\n", run, m.sk.pos.x, m.sk.pos.y, m.sk.pos.z,
+                   m.sk.surface, m.sk.up.x, m.sk.up.y, m.sk.up.z);
+        }
+      }
+    }
+    cam_bad += m.cam_bad;
+    below += m.below_ground;
+    landings += m.sk.landings;
+    bails += m.sk.bails;
+    grinds += m.sk.grinds;
+  }
+  printf("city fuzz: %lu landings, %lu bails, %lu grinds; camera inside %d, "
+         "below ground %d, board inside %d\n", (unsigned long)landings,
+         (unsigned long)bails, (unsigned long)grinds, cam_bad, below, inside);
+  CHECK(cam_bad == 0 && below == 0 && inside == 0);
+  CHECK(landings > 20);
+  park_set_level(&k_level_lab);
+}
+
+/* Riding up the west bank onto the upper tier and off its edge. */
+static void test_city_bank(void) {
+  sim_t m;
+  sim_reset(&m, 0, 0, 0);
+  park_set_level(&k_level_city);
+  skater_reset(&m.sk, -14.0f, 2.0f, 0.0f); /* facing north, at the bank */
+  cam_reset(&m.cam, &m.sk);
+  bool sloped = false;
+  for (int i = 0; i < 20; i++) {
+    sim_run(&m, 0.25f, inp(i < 16, false, false, false));
+    sloped |= park_surface_kind(m.sk.surface) == SURFK_SLOPE;
+  }
+  CHECK(sloped);
+  /* on the tier (1 m), having ridden the slope */
+  CHECK(m.sk.grounded && near_eq(m.sk.pos.y, 1.0f, 0.02f) && m.sk.pos.z < -12.5f);
+  CHECK(m.sk.bails == 0 && m.cam_bad == 0);
+  park_set_level(&k_level_lab);
+}
+
 int main(void) {
   test_upscale();
   test_png_checksums();
@@ -1824,6 +2050,12 @@ int main(void) {
   test_bails();
   test_quick_reset();
   test_replay_grinds_bails();
+  test_save();
+  test_title_and_pause();
+  test_replay_challenge();
+  test_challenge_kinds();
+  test_city_fuzz();
+  test_city_bank();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

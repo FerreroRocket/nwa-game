@@ -1,45 +1,64 @@
-/* The skatepark's layout and its collision geometry.
+/* Collision geometry of the current level (level.h): rideable surfaces,
+ * walls, solidity for the camera, grind segments.
  *
- * The colliders are exact shapes (the ramp is a true circular arc; its mesh
- * is 6 flat segments, at most 2 cm off) and must match where game.c places
- * the meshes from tools/gen-meshes.py; tests check they agree.
+ * The colliders are exact shapes (a quarter pipe is a true circular arc;
+ * its mesh is flat segments, at most a few cm off). Every query looks only
+ * at the colliders the level's grid lists for the cell the point is in, so
+ * its cost depends on how busy that spot is, not on the size of the level.
  *
  * Rideable surfaces have a normal and a signed distance: how far a point is
  * above the surface along its normal (negative = below / inside). Solids
- * (the ramp block, the ledge, the rail) also block from the sides. */
+ * also block from the sides (walls). */
 #ifndef GAME_PARK_H
 #define GAME_PARK_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "level.h"
 #include "render/math3d.h"
 
-/* Quarter pipe facing +z: a circular transition of radius QP_R from its foot
+/* The lab level (levels/lab.lvl, the test park), for tests: a quarter pipe
+ * facing +z: a circular transition of radius QP_R from its foot
  * (z = QP_Z, y = 0) up to vertical at the coping (z = QP_Z - QP_R,
- * y = QP_R), then a flat deck QP_DECK deep, |x| <= QP_HALF_W. */
+ * y = QP_R), then a flat deck QP_DECK deep, |x| <= QP_HALF_W. A box ledge
+ * (1.2 x 0.5 x 5 m) and a flat rail (0.2 x 0.7 x 6 m, solid down to the
+ * ground), centred at the given points. The park ends at |x|, |z| =
+ * PARK_HALF. */
 #define PARK_QP_Z (-6.0f)
 #define PARK_QP_R 2.0f
 #define PARK_QP_DECK 1.2f
 #define PARK_QP_HALF_W 3.0f
-/* Box ledge (mesh_ledge: 1.2 x 0.5 x 5 m) and flat rail (mesh_rail:
- * 0.2 x 0.7 x 6 m, solid down to the ground for collision), centred here. */
 #define PARK_LEDGE_X (-4.5f)
 #define PARK_LEDGE_Z 1.0f
 #define PARK_RAIL_X 4.5f
 #define PARK_RAIL_Z 1.0f
-/* The park ends at |x|, |z| = PARK_HALF (the ground mesh goes on further). */
 #define PARK_HALF 30.0f
 
+/* Surface ids: 0 is the ground (y = 0, everywhere); collider c's parts are
+ * park_surface_id(c, part). */
+#define SURF_NONE (-1)
+#define SURF_GROUND 0
 enum {
-  SURF_NONE = -1,
-  SURF_GROUND,
-  SURF_RAMP, /* the quarter pipe's curved transition */
-  SURF_DECK, /* its flat top */
-  SURF_LEDGE,
-  SURF_RAIL,
-  SURF_COUNT
+  PART_TOP = 0, /* box/slope top; quarter pipe or corner transition */
+  PART_DECK = 1, /* quarter pipe deck */
+  PART_VERT = 2, /* quarter pipe or corner vert above the transition */
+  PARTS = 3
 };
+static inline int park_surface_id(int col, int part) {
+  return 1 + col * PARTS + part;
+}
+
+/* What kind of surface an id is. */
+typedef enum {
+  SURFK_NONE,
+  SURFK_GROUND,
+  SURFK_FLAT,  /* box top, deck */
+  SURFK_SLOPE,
+  SURFK_TRANS, /* quarter pipe / bowl transition */
+  SURFK_VERT,
+} surf_kind_t;
+surf_kind_t park_surface_kind(int id);
 
 typedef struct {
   int id;
@@ -48,35 +67,43 @@ typedef struct {
   float dist;    /* signed distance of the query point above the surface */
 } park_hit_t;
 
-/* Grind segments: straight edges the board can lock onto (skater.c), as
- * static const data matching the meshes: the rail's top, the ledge's four
- * top edges, and the quarter pipe's coping. The board grinds along the
- * segment itself (on a ledge, right on its edge). */
-enum {
-  PARK_SEG_LIP = 1, /* the coping: for lip tricks (not locked onto yet) */
-};
-typedef struct {
-  vec3_t a, b;
-  uint8_t flags;
-} park_seg_t;
-#define PARK_SEGS 6
-extern const park_seg_t k_park_segs[PARK_SEGS];
+/* Selects the level all queries use (tests and replays: the lab). */
+void park_set_level(const level_t *lv);
+const level_t *park_level(void);
 
 /* Surface id at point p: false if p isn't over that surface (outside its
  * extent). */
 bool park_surface(int id, vec3_t p, park_hit_t *hit);
 
-/* Pushes p out of the solids' sides and keeps it inside the park, for a
+/* Every surface whose extent covers p: the ground first, then the nearby
+ * colliders' parts in index order. Returns how many (at most max). */
+int park_surfaces(vec3_t p, park_hit_t *hits, int max);
+#define PARK_MAX_HITS 24
+
+/* Pushes p out of the solids' sides and keeps it inside the level, for a
  * circle of the given radius in the ground plane. Velocity into a wall is
  * reflected, scaled by `bounce`. Returns true if anything was hit. */
 bool park_walls(vec3_t *p, vec3_t *v, float radius, float bounce);
 
-/* After leaving surface id while moving up past its edge: for the ramp's
+/* After leaving surface id while moving up past its edge: for a vertical
  * coping, moves p just in front of the coping and removes the velocity
  * toward the deck, so the rider falls back into the transition. */
 void park_lip_assist(int id, vec3_t *p, vec3_t *v);
 
 /* True if p is within `margin` of any geometry (ground included). */
 bool park_solid(vec3_t p, float margin);
+
+/* Grind segments: straight edges the board can lock onto (skater.c). */
+typedef struct {
+  vec3_t a, b;
+  uint8_t flags; /* SEG_* (level.h) */
+} park_seg_t;
+int park_seg_count(void);
+park_seg_t park_seg(int i);
+/* Segments listed near p (ascending index); returns the count. */
+int park_segs_near(vec3_t p, const uint16_t **idx);
+
+/* Collider evaluations so far (for the frame-time cost model). */
+extern uint32_t park_stat_tests;
 
 #endif

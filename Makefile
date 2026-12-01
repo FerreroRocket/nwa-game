@@ -24,16 +24,25 @@ FLASH_BUDGET_KB ?= 1024
 BAND_H ?=
 BAND_CFLAGS := $(if $(BAND_H),-DR_BAND_H_MAX=$(BAND_H) -DBAND_H_DEFAULT=$(BAND_H))
 
-GAME_SRC := $(wildcard game/*.c game/*/*.c)
+GAME_SRC := $(sort $(wildcard game/*.c game/*/*.c) game/level_data.c)
+LEVELS := $(sort $(wildcard levels/*.lvl))
 COMMON_SRC := $(wildcard platform/common/*.c)
 EADK_SRC := $(wildcard platform/eadk/*.c)
 SDL_SRC := $(wildcard platform/sdl/*.c)
-TEST_SRC := $(wildcard tests/*.c)
+TEST_SRC := $(filter-out tests/bench.c,$(wildcard tests/*.c))
 
 .DEFAULT_GOAL := device
-.PHONY: all device desktop test golden run clean check-layering ram-report
+.PHONY: all device desktop test golden run clean check-layering ram-report bench
 
 all: device desktop test
+
+# ---------------------------------------------------------------- levels ----
+
+# game/level_data.c is generated from levels/*.lvl (and committed, like
+# game/meshes.c). It's remade whenever a level or the converter changes.
+game/level_data.c: tools/gen-level.py $(LEVELS) game/tricks.h game/meshes.h
+	@echo "LEVEL   $@"
+	$(Q)python3 tools/gen-level.py $(LEVELS) > $@.tmp && mv $@.tmp $@
 
 # ---------------------------------------------------------------- device ----
 
@@ -152,14 +161,33 @@ TEST_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(TEST_SRC) $(GAME_SRC) $(COMM
 # upscaler path; 2x PNGs are ~230 KB, so not all are committed).
 REPLAYS := ramp:15 carve:30 slide:30 slide90:12 ollie:5 kickflip:3 \
   ollie_indy:5 kickflip_grab:5 push3:4 ramp_grab:6 grind_rail:8 \
-  kickflip_boardslide:8 manual_link:8 bail_grab:8
+  kickflip_boardslide:8 manual_link:8 bail_grab:8 challenge_stairs:12
 GOLDEN_ROOT := tests/golden
 SHOTS = $(DESKTOP_BIN) --replay tests/replays/$(1).txt --shot-every $(2) \
   --out $(3) >/dev/null
 
-test: check-layering $(TEST_BIN) desktop
+# Frame-time benchmark (tests/bench.c): flies the camera through the city
+# and estimates the worst N0120 frame; also prints the device RAM and flash.
+BENCH_BIN := $(TEST_DIR)/bench$(EXE)
+BENCH_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,tests/bench.c $(GAME_SRC))
+
+$(BENCH_BIN): $(BENCH_OBJ)
+	@mkdir -p $(@D)
+	@echo "LD      $@"
+	$(Q)$(HOST_CC) $^ -lm -o $@
+
+bench: $(BENCH_BIN) device
+	$(Q)$(BENCH_BIN) city
+	$(Q)sh tools/check-budget.sh $(DEVICE_DIR)/$(APP).elf $(DEVICE_DIR)/$(APP).bin \
+	  $(RAM_BUDGET_KB) $(FLASH_BUDGET_KB)
+
+test: check-layering $(TEST_BIN) $(BENCH_BIN) desktop
+	@echo "TEST    level converter"
+	$(Q)python3 tools/test_gen_level.py -q 2>&1 | tail -n 1
 	@echo "TEST    unit"
 	$(Q)$(TEST_BIN)
+	@echo "TEST    frame time (estimated N0120, city fly-through)"
+	$(Q)$(BENCH_BIN) city
 	$(Q)for spec in $(REPLAYS); do \
 	  r=$${spec%%:*}; n=$${spec##*:}; \
 	  echo "TEST    replay $$r: deterministic, matches $(GOLDEN_ROOT)/$$r"; \

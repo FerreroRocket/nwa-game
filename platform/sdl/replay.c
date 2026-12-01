@@ -85,6 +85,15 @@ bool replay_parse(const char *text, replay_t *out, char *err, size_t err_len) {
       continue;
     }
 
+    if (n == 2 && ieq(tok[0], "start")) {
+      if (strlen(tok[1]) >= sizeof out->start) {
+        snprintf(err, err_len, "line %d: level name too long", line_no);
+        goto fail;
+      }
+      strcpy(out->start, tok[1]);
+      continue;
+    }
+
     uint32_t frame;
     if (!parse_frame(tok[0], &frame)) {
       snprintf(err, err_len,
@@ -203,11 +212,13 @@ buttons_t replay_buttons_at(const replay_t *r, uint32_t frame) {
   return held;
 }
 
-bool replay_writer_open(replay_writer_t *w, const char *path, uint32_t seed) {
+bool replay_writer_open(replay_writer_t *w, const char *path, uint32_t seed,
+                        const char *start) {
   memset(w, 0, sizeof *w);
   w->f = fopen(path, "w");
   if (!w->f) return false;
   fprintf(w->f, "# recorded input\nseed %lu\n", (unsigned long)seed);
+  if (start) fprintf(w->f, "start %s\n", start);
   return true;
 }
 

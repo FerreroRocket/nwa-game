@@ -6,6 +6,16 @@ static const struct {
   char c;
   uint16_t bits;
 } k_glyphs[] = {
+    {'!', 0x2482},
+    {'?', 0x7282},
+    {',', 0x0014},
+    {'\'', 0x2400},
+    {'(', 0x1491},
+    {')', 0x4494},
+    {'>', 0x4454},
+    {'<', 0x1511},
+    {'=', 0x0E38},
+    {'%', 0x52A5},
     {'+', 0x05D0},
     {'-', 0x01C0},
     {'.', 0x0002},
@@ -76,6 +86,18 @@ void text_draw(const surface_t *sf, int x, int y, const char *s,
         if (bits & (1u << (14 - row * 3 - col))) line[px] = color;
       }
     }
+  }
+}
+
+void text_draw_scaled(const surface_t *sf, int x, int y, const char *s,
+                      color_t color, int scale) {
+  for (; *s; s++, x += TEXT_ADVANCE * scale) {
+    uint16_t bits = glyph_bits(*s);
+    for (int row = 0; row < TEXT_GLYPH_H; row++)
+      for (int col = 0; col < TEXT_GLYPH_W; col++)
+        if (bits & (1u << (14 - row * 3 - col)))
+          fill_rect(sf, x + col * scale, y + row * scale, scale, scale,
+                    color);
   }
 }
 

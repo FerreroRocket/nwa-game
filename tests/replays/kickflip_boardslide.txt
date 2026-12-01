@@ -5,6 +5,7 @@
 # out to the side it came from, and RIGHT spins the board back in line
 # for a clean landing: KICKFLIP + BOARDSLIDE + OLLIE X3.
 # Golden images: tests/golden/kickflip_boardslide/, a shot every 6 frames.
+start lab
 seed 1
 2 OK down
 8 LEFT down

@@ -1,0 +1,30 @@
+# The lab: the original test park (milestones 3-6), kept for the unit tests
+# and the replays in tests/replays (they start with `start lab`). It draws
+# the hand-made meshes from game/meshes.c in the original order, and its
+# colliders reproduce the original hand-written ones bit for bit.
+level name=lab bounds=-30,-30,30,30 fog=10,32 ground=none
+
+# Ground: 12 x 12 blocks of 8 m checker tiles (96 m; the park ends at 30 m).
+checker n=12 size=8
+
+# Quarter pipe facing +z: foot at z = -6, R 2 m, vertical at the coping
+# (z = -8), 1.2 m deck, 6 m wide. Walls on the sides and back.
+qp rect=-3,-9.2,3,-6 face=s r=2 h=2 draw=0
+# Box ledge, 1.2 x 0.5 x 5 m, every top edge grindable.
+box at=-4.5,1 size=1.2,5 top=0.5 grind=all draw=0
+# Flat rail, 6 m along z, top at 0.7 m, solid down to the ground.
+rail a=4.5,0.7,-2 b=4.5,0.7,4 width=0.2 solid=1 draw=0
+
+prop mesh=quarter_pipe at=0,0,-6
+prop mesh=ledge at=-4.5,0,1
+prop mesh=rail at=4.5,0,1
+
+spawn name=start at=0,0,10 yaw=0
+
+# Fly path (the benchmark's calibration uses it too).
+fly eye=0,1.8,14.4 look=0,1,10
+fly eye=0,2,4 look=0,1.5,-6
+fly eye=-6,3,-2 look=4,0.7,2
+fly eye=8,2,8 look=-4,0.5,-2
+fly eye=2,4,-12 look=0,1,4
+fly eye=-10,1.5,6 look=6,1,-6

@@ -1,6 +1,7 @@
 # Push to about 4 m/s, then hold LEFT to carve one full circle on flat
 # ground and roll on straight. Golden images: tests/golden/carve/, a shot
 # every 30 frames. 30 frames = 1 s. Readout on (SHIFT, frame 1).
+start lab
 seed 1
 1 SHIFT down
 2 SHIFT up

@@ -4,6 +4,7 @@
 # the camera swings round to see the rider in profile.
 # Golden images: tests/golden/ramp_grab/, a shot every 6
 # frames.
+start lab
 seed 1
 2 OK down
 92 OK up

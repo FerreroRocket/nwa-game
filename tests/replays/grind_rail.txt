@@ -4,6 +4,7 @@
 # balance meter (bottom) back toward the centre; the speed bleeds off a
 # little; it rolls off the far end and lands clean: OLLIE + 50-50 X2.
 # Golden images: tests/golden/grind_rail/, a shot every 6 frames.
+start lab
 seed 1
 2 OK down
 8 RIGHT down

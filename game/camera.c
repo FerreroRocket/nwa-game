@@ -66,6 +66,10 @@ static vec3_t clear_view(vec3_t focus, vec3_t ideal) {
   return best;
 }
 
+vec3_t cam_clear_view(vec3_t focus, vec3_t ideal) {
+  return clear_view(focus, ideal);
+}
+
 static vec3_t focus_target(const chase_cam_t *c, const skater_t *sk) {
   return v3_add(sk->pos,
                 v3(0.0f, CAM_LOOK_HEIGHT + c->air * CAM_AIR_LOOK_UP, 0.0f));

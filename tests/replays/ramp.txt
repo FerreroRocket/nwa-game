@@ -2,6 +2,7 @@
 # the transition and roll out fakie. Golden images: tests/golden/ramp/, a
 # shot every 15 frames (REPLAYS in the Makefile; `make golden`).
 # 30 frames = 1 s (2 physics ticks per frame). Readout on (SHIFT, frame 1).
+start lab
 seed 1
 1 SHIFT down
 2 SHIFT up

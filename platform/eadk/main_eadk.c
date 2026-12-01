@@ -22,6 +22,23 @@ void platform_ram_info(uint32_t *static_bytes, uint32_t *window_bytes) {
   *window_bytes = (uint32_t)(_heap_end - _data_section_start_ram);
 }
 
+/* No storage API in EADK: the save lives in RAM until the app exits. */
+static uint8_t s_save[PLATFORM_SAVE_MAX];
+static uint32_t s_save_len;
+
+uint32_t platform_save_read(void *buf, uint32_t max) {
+  uint32_t n = s_save_len < max ? s_save_len : max;
+  for (uint32_t i = 0; i < n; i++) ((uint8_t *)buf)[i] = s_save[i];
+  return n;
+}
+
+bool platform_save_write(const void *buf, uint32_t len) {
+  if (len > PLATFORM_SAVE_MAX) return false;
+  for (uint32_t i = 0; i < len; i++) s_save[i] = ((const uint8_t *)buf)[i];
+  s_save_len = len;
+  return true;
+}
+
 uint32_t platform_perf_micros(void) {
   return (uint32_t)(eadk_timing_millis() * 1000u);
 }

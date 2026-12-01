@@ -3,6 +3,7 @@
 # (tests/test_main.c checks the numbers). Golden images:
 # tests/golden/slide90/, a shot every 12 frames. 30 frames = 1 s.
 # Readout on (SHIFT, frame 1).
+start lab
 seed 1
 1 SHIFT down
 2 SHIFT up

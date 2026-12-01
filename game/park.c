@@ -2,95 +2,289 @@
 
 #include "tuning.h"
 
-/* Quarter pipe, in world coordinates. The arc's axis runs along x at
- * (y = QP_R, z = QP_Z); the coping is at z = QP_COPING_Z. */
-#define QP_COPING_Z (PARK_QP_Z - PARK_QP_R)
-#define QP_BACK_Z (QP_COPING_Z - PARK_QP_DECK)
+/* The arithmetic here deliberately matches the hand-written colliders of
+ * the original test park operation for operation, so the lab level gives
+ * bit-identical physics (its replays and goldens are unchanged). */
 
-typedef struct {
-  float x0, x1, z0, z1, top;
-} box_t;
+static const level_t *s_lv = &k_level_lab;
+uint32_t park_stat_tests;
 
-/* Matches mesh_ledge and mesh_rail placed at their PARK_* positions. */
-static const box_t k_ledge = {PARK_LEDGE_X - 0.6f, PARK_LEDGE_X + 0.6f,
-                              PARK_LEDGE_Z - 2.5f, PARK_LEDGE_Z + 2.5f, 0.5f};
-static const box_t k_rail = {PARK_RAIL_X - 0.1f, PARK_RAIL_X + 0.1f,
-                             PARK_RAIL_Z - 3.0f, PARK_RAIL_Z + 3.0f, 0.7f};
-
-#define LEDGE_TOP 0.5f
-#define LEDGE_X0 (PARK_LEDGE_X - 0.6f)
-#define LEDGE_X1 (PARK_LEDGE_X + 0.6f)
-#define LEDGE_Z0 (PARK_LEDGE_Z - 2.5f)
-#define LEDGE_Z1 (PARK_LEDGE_Z + 2.5f)
-const park_seg_t k_park_segs[PARK_SEGS] = {
-    /* the rail's top, along its middle */
-    {{PARK_RAIL_X, 0.7f, PARK_RAIL_Z - 3.0f},
-     {PARK_RAIL_X, 0.7f, PARK_RAIL_Z + 3.0f}, 0},
-    /* the ledge: both long edges, then both ends */
-    {{LEDGE_X0, LEDGE_TOP, LEDGE_Z0}, {LEDGE_X0, LEDGE_TOP, LEDGE_Z1}, 0},
-    {{LEDGE_X1, LEDGE_TOP, LEDGE_Z0}, {LEDGE_X1, LEDGE_TOP, LEDGE_Z1}, 0},
-    {{LEDGE_X0, LEDGE_TOP, LEDGE_Z0}, {LEDGE_X1, LEDGE_TOP, LEDGE_Z0}, 0},
-    {{LEDGE_X0, LEDGE_TOP, LEDGE_Z1}, {LEDGE_X1, LEDGE_TOP, LEDGE_Z1}, 0},
-    /* the coping */
-    {{-PARK_QP_HALF_W, PARK_QP_R, QP_COPING_Z},
-     {PARK_QP_HALF_W, PARK_QP_R, QP_COPING_Z}, PARK_SEG_LIP},
-};
+void park_set_level(const level_t *lv) { s_lv = lv; }
+const level_t *park_level(void) { return s_lv; }
 
 static float absf(float v) { return v < 0.0f ? -v : v; }
 
-/* Distance from the ramp's axis in the y-z plane. */
-static float qp_axis_dist(vec3_t p, float *dy, float *dz) {
-  *dy = p.y - PARK_QP_R;
-  *dz = p.z - PARK_QP_Z;
-  return m_sqrtf(*dy * *dy + *dz * *dz);
+/* ------------------------------------------------------------- the grid */
+
+static int cell_of(vec3_t p) {
+  const level_t *lv = s_lv;
+  int ix = (int)((p.x - lv->x0) / lv->cell);
+  int iz = (int)((p.z - lv->z0) / lv->cell);
+  /* (int) truncates toward zero: anything left of the grid is cell 0. */
+  if (p.x < lv->x0) ix = 0;
+  if (p.z < lv->z0) iz = 0;
+  if (ix >= lv->gw) ix = lv->gw - 1;
+  if (iz >= lv->gh) iz = lv->gh - 1;
+  return iz * lv->gw + ix;
 }
 
-static bool box_top(const box_t *b, int id, vec3_t p, park_hit_t *hit) {
-  if (p.x < b->x0 || p.x > b->x1 || p.z < b->z0 || p.z > b->z1) return false;
-  hit->id = id;
-  hit->point = v3(p.x, b->top, p.z);
-  hit->normal = v3(0.0f, 1.0f, 0.0f);
-  hit->dist = p.y - b->top;
+static int cols_near(vec3_t p, const uint16_t **idx) {
+  int c = cell_of(p);
+  uint16_t a = s_lv->col_start[c], b = s_lv->col_start[c + 1];
+  *idx = s_lv->items + a;
+  return b - a;
+}
+
+int park_segs_near(vec3_t p, const uint16_t **idx) {
+  int c = cell_of(p);
+  uint16_t a = s_lv->seg_start[c], b = s_lv->seg_start[c + 1];
+  *idx = s_lv->items + a;
+  return b - a;
+}
+
+int park_seg_count(void) { return s_lv->n_segs; }
+
+park_seg_t park_seg(int i) {
+  const lvl_seg_t *s = &s_lv->segs[i];
+  park_seg_t g = {{s->ax, s->ay, s->az}, {s->bx, s->by, s->bz}, s->flags};
+  return g;
+}
+
+/* ------------------------------------------------- quarter pipe geometry */
+
+/* A quarter pipe (or corner) in its own frame: `lz` runs from the foot
+ * (0) toward the front (+; the ramp's body is at lz < 0), dy is the height
+ * above the transition's axis. */
+typedef struct {
+  float lz, dy, d; /* d: distance from the axis */
+} qp_local_t;
+
+/* Coordinate along the facing axis, and +1/-1 for which way the front is
+ * in world coordinates. */
+static float qp_axis(const lvl_col_t *c, vec3_t p, float *sign) {
+  switch (c->dir) {
+    case DIR_S: *sign = 1.0f; return p.z;
+    case DIR_N: *sign = -1.0f; return p.z;
+    case DIR_E: *sign = 1.0f; return p.x;
+    default: *sign = -1.0f; return p.x;
+  }
+}
+
+static bool qp_along_in(const lvl_col_t *c, vec3_t p, float m) {
+  if (c->dir == DIR_S || c->dir == DIR_N)
+    return p.x >= c->x0 - m && p.x <= c->x1 + m;
+  return p.z >= c->z0 - m && p.z <= c->z1 + m;
+}
+
+static qp_local_t qp_local(const lvl_col_t *c, vec3_t p) {
+  qp_local_t q;
+  float sign, w = qp_axis(c, p, &sign);
+  q.dy = p.y - (c->y0 + c->r);
+  q.lz = sign > 0.0f ? w - c->a : c->a - w;
+  q.d = m_sqrtf(q.dy * q.dy + q.lz * q.lz);
+  return q;
+}
+
+/* World vector from local (along the front, up). */
+static vec3_t qp_world_dir(const lvl_col_t *c, float front, float up) {
+  switch (c->dir) {
+    case DIR_S: return v3(0.0f, up, front);
+    case DIR_N: return v3(0.0f, up, -front);
+    case DIR_E: return v3(front, up, 0.0f);
+    default: return v3(-front, up, 0.0f);
+  }
+}
+
+/* World point on the line of the transition at local depth lz, height y,
+ * keeping p's coordinate along the ramp. */
+static vec3_t qp_world_point(const lvl_col_t *c, vec3_t p, float lz, float y) {
+  switch (c->dir) {
+    case DIR_S: return v3(p.x, y, c->a + lz);
+    case DIR_N: return v3(p.x, y, c->a - lz);
+    case DIR_E: return v3(c->a + lz, y, p.z);
+    default: return v3(c->a - lz, y, p.z);
+  }
+}
+
+/* Corner: radial frame round the axis (a, b). lz = foot radius - rho. */
+static bool corner_local(const lvl_col_t *c, vec3_t p, qp_local_t *q,
+                         float *ux, float *uz, float *rho) {
+  float dx = p.x - c->a, dz = p.z - c->b;
+  unsigned quad = dx >= 0.0f ? (dz <= 0.0f ? 1u : 2u) : (dz >= 0.0f ? 4u : 8u);
+  if (!(c->dir & quad)) return false;
+  float rr = m_sqrtf(dx * dx + dz * dz);
+  if (rr < 1e-4f) return false;
+  *rho = rr;
+  *ux = dx / rr;
+  *uz = dz / rr;
+  q->dy = p.y - (c->y0 + c->r);
+  q->lz = c->c - rr;
+  q->d = m_sqrtf(q->dy * q->dy + q->lz * q->lz);
   return true;
 }
 
-bool park_surface(int id, vec3_t p, park_hit_t *hit) {
-  switch (id) {
-    case SURF_GROUND:
+/* -------------------------------------------------------------- surfaces */
+
+static bool box_top(const lvl_col_t *b, int id, vec3_t p, park_hit_t *hit) {
+  if (p.x < b->x0 || p.x > b->x1 || p.z < b->z0 || p.z > b->z1) return false;
+  hit->id = id;
+  hit->point = v3(p.x, b->y1, p.z);
+  hit->normal = v3(0.0f, 1.0f, 0.0f);
+  hit->dist = p.y - b->y1;
+  return true;
+}
+
+/* Slope: unit rise direction (ux, uz), the height at p, and the run. */
+static float slope_height(const lvl_col_t *s, float x, float z, float *ux,
+                          float *uz, float *run) {
+  float t;
+  switch (s->dir) {
+    case DIR_N: *ux = 0.0f; *uz = -1.0f; *run = s->z1 - s->z0;
+      t = (s->z1 - z) / *run; break;
+    case DIR_S: *ux = 0.0f; *uz = 1.0f; *run = s->z1 - s->z0;
+      t = (z - s->z0) / *run; break;
+    case DIR_E: *ux = 1.0f; *uz = 0.0f; *run = s->x1 - s->x0;
+      t = (x - s->x0) / *run; break;
+    default: *ux = -1.0f; *uz = 0.0f; *run = s->x1 - s->x0;
+      t = (s->x1 - x) / *run; break;
+  }
+  return s->y0 + (s->y1 - s->y0) * t;
+}
+
+static bool slope_top(const lvl_col_t *s, int id, vec3_t p, park_hit_t *hit) {
+  if (p.x < s->x0 || p.x > s->x1 || p.z < s->z0 || p.z > s->z1) return false;
+  float ux, uz, run, h = slope_height(s, p.x, p.z, &ux, &uz, &run);
+  float rise = s->y1 - s->y0, len = m_sqrtf(rise * rise + run * run);
+  vec3_t n = v3(-ux * rise / len, run / len, -uz * rise / len);
+  float dist = (p.y - h) * n.y; /* the vertical offset, along the normal */
+  hit->id = id;
+  hit->normal = n;
+  hit->point = v3_sub(p, v3_scale(n, dist));
+  hit->dist = dist;
+  return true;
+}
+
+/* The transition (part 0) and vert (part 2) of a quarter pipe or corner,
+ * given its local frame; `world` maps local directions/points out. */
+static bool trans_hit(const lvl_col_t *c, qp_local_t q, int part,
+                      park_hit_t *hit, float *nf, float *nu, float *lz_pt,
+                      float *y_pt) {
+  if (part == PART_TOP) {
+    /* Only the quadrant below the axis and behind the foot; not near the
+     * axis itself, where the direction is meaningless; and only up to the
+     * coping. */
+    if (q.dy > 0.0f || q.lz > 0.0f || q.d < 0.3f) return false;
+    if (c->h < c->r && c->r + q.dy / q.d * c->r > c->h) return false;
+    *nf = -q.lz / q.d;
+    *nu = -q.dy / q.d;
+    *y_pt = c->r + q.dy / q.d * c->r; /* above y0 */
+    *lz_pt = q.lz / q.d * c->r;
+    hit->dist = c->r - q.d;
+    return true;
+  }
+  /* Vert: the wall at lz = -r from the top of the arc to the coping. */
+  if (c->h <= c->r || q.dy < 0.0f || q.dy > c->h - c->r) return false;
+  *nf = 1.0f;
+  *nu = 0.0f;
+  *y_pt = c->r + q.dy;
+  *lz_pt = -c->r;
+  hit->dist = q.lz + c->r;
+  return true;
+}
+
+static bool col_surface(int ci, int part, vec3_t p, park_hit_t *hit) {
+  const lvl_col_t *c = &s_lv->cols[ci];
+  int id = park_surface_id(ci, part);
+  park_stat_tests++;
+  switch (c->kind) {
+    case COL_BOX:
+      return part == PART_TOP && box_top(c, id, p, hit);
+    case COL_SLOPE:
+      return part == PART_TOP && slope_top(c, id, p, hit);
+    case COL_QP: {
+      if (!qp_along_in(c, p, 0.0f)) return false;
+      if (part == PART_DECK) {
+        float sign, w = qp_axis(c, p, &sign);
+        float lo = c->b < c->c ? c->b : c->c, hi = c->b < c->c ? c->c : c->b;
+        if (w > hi || w < lo) return false;
+        hit->id = id;
+        hit->point = v3(p.x, c->y0 + c->h, p.z);
+        hit->normal = v3(0.0f, 1.0f, 0.0f);
+        hit->dist = p.y - (c->y0 + c->h);
+        return true;
+      }
+      qp_local_t q = qp_local(c, p);
+      float nf, nu, lz, y;
+      if (!trans_hit(c, q, part, hit, &nf, &nu, &lz, &y)) return false;
       hit->id = id;
-      hit->point = v3(p.x, 0.0f, p.z);
-      hit->normal = v3(0.0f, 1.0f, 0.0f);
-      hit->dist = p.y;
-      return true;
-    case SURF_RAMP: {
-      if (absf(p.x) > PARK_QP_HALF_W) return false;
-      float dy, dz, d = qp_axis_dist(p, &dy, &dz);
-      /* Only the quadrant below the axis and behind the foot; not near the
-       * axis itself, where the direction is meaningless. */
-      if (dy > 0.0f || dz > 0.0f || d < 0.3f) return false;
-      hit->id = id;
-      hit->normal = v3(0.0f, -dy / d, -dz / d);
-      hit->point = v3(p.x, PARK_QP_R + dy / d * PARK_QP_R,
-                      PARK_QP_Z + dz / d * PARK_QP_R);
-      hit->dist = PARK_QP_R - d;
+      hit->normal = qp_world_dir(c, nf, nu);
+      hit->point = qp_world_point(c, p, lz, c->y0 + y);
       return true;
     }
-    case SURF_DECK:
-      if (absf(p.x) > PARK_QP_HALF_W || p.z > QP_COPING_Z || p.z < QP_BACK_Z)
-        return false;
+    case COL_CORNER: {
+      if (part == PART_DECK) return false;
+      qp_local_t q;
+      float ux, uz, rho;
+      if (!corner_local(c, p, &q, &ux, &uz, &rho)) return false;
+      float nf, nu, lz, y;
+      if (!trans_hit(c, q, part, hit, &nf, &nu, &lz, &y)) return false;
+      /* "Front" is toward the axis. */
+      float rp = c->c - lz;
       hit->id = id;
-      hit->point = v3(p.x, PARK_QP_R, p.z);
-      hit->normal = v3(0.0f, 1.0f, 0.0f);
-      hit->dist = p.y - PARK_QP_R;
+      hit->normal = v3(-ux * nf, nu, -uz * nf);
+      hit->point = v3(c->a + ux * rp, c->y0 + y, c->b + uz * rp);
       return true;
-    case SURF_LEDGE:
-      return box_top(&k_ledge, id, p, hit);
-    case SURF_RAIL:
-      return box_top(&k_rail, id, p, hit);
+    }
     default:
       return false;
   }
 }
+
+bool park_surface(int id, vec3_t p, park_hit_t *hit) {
+  if (id == SURF_GROUND) {
+    hit->id = id;
+    hit->point = v3(p.x, 0.0f, p.z);
+    hit->normal = v3(0.0f, 1.0f, 0.0f);
+    hit->dist = p.y;
+    return true;
+  }
+  if (id < 1) return false;
+  int ci = (id - 1) / PARTS, part = (id - 1) % PARTS;
+  if (ci >= s_lv->n_cols) return false;
+  return col_surface(ci, part, p, hit);
+}
+
+int park_surfaces(vec3_t p, park_hit_t *hits, int max) {
+  int n = 0;
+  if (max < 1) return 0;
+  park_surface(SURF_GROUND, p, &hits[n++]);
+  const uint16_t *idx;
+  int k = cols_near(p, &idx);
+  for (int i = 0; i < k; i++) {
+    const lvl_col_t *c = &s_lv->cols[idx[i]];
+    int parts = c->kind == COL_QP ? 3 : c->kind == COL_CORNER ? 3 : 1;
+    for (int part = 0; part < parts && n < max; part++)
+      if (col_surface(idx[i], part, p, &hits[n])) n++;
+  }
+  return n;
+}
+
+surf_kind_t park_surface_kind(int id) {
+  if (id == SURF_GROUND) return SURFK_GROUND;
+  if (id < 1) return SURFK_NONE;
+  int ci = (id - 1) / PARTS, part = (id - 1) % PARTS;
+  if (ci >= s_lv->n_cols) return SURFK_NONE;
+  switch (s_lv->cols[ci].kind) {
+    case COL_BOX: return SURFK_FLAT;
+    case COL_SLOPE: return SURFK_SLOPE;
+    default:
+      return part == PART_TOP ? SURFK_TRANS
+             : part == PART_DECK ? SURFK_FLAT
+                                 : SURFK_VERT;
+  }
+}
+
+/* ----------------------------------------------------------------- walls */
 
 /* Pushes p out through the nearest of the given sides of the rectangle
  * [x0, x1] x [z0, z1] (already grown by the radius). sides: bit 0 -x, 1 +x,
@@ -121,62 +315,188 @@ static void push_out(vec3_t *p, vec3_t *v, float x0, float x1, float z0,
   }
 }
 
-static bool box_wall(const box_t *b, vec3_t *p, vec3_t *v, float r,
+static bool in_rect(vec3_t p, float x0, float x1, float z0, float z1) {
+  return !(p.x <= x0 || p.x >= x1 || p.z <= z0 || p.z >= z1);
+}
+
+static bool col_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float r,
                      float bounce) {
-  if (p->y >= b->top - STEP_HEIGHT) return false;
-  if (p->x <= b->x0 - r || p->x >= b->x1 + r || p->z <= b->z0 - r ||
-      p->z >= b->z1 + r)
-    return false;
-  push_out(p, v, b->x0 - r, b->x1 + r, b->z0 - r, b->z1 + r, 0xFu, bounce);
-  return true;
+  if (!c->walls) return false;
+  park_stat_tests++;
+  switch (c->kind) {
+    case COL_BOX:
+      if (p->y >= c->y1 - STEP_HEIGHT) return false;
+      if (c->y0 > 0.0f && p->y < c->y0 - 1.5f) return false;
+      if (!in_rect(*p, c->x0 - r, c->x1 + r, c->z0 - r, c->z1 + r))
+        return false;
+      push_out(p, v, c->x0 - r, c->x1 + r, c->z0 - r, c->z1 + r, c->walls,
+               bounce);
+      return true;
+    case COL_SLOPE: {
+      if (!in_rect(*p, c->x0 - r, c->x1 + r, c->z0 - r, c->z1 + r))
+        return false;
+      float x = p->x < c->x0 ? c->x0 : p->x > c->x1 ? c->x1 : p->x;
+      float z = p->z < c->z0 ? c->z0 : p->z > c->z1 ? c->z1 : p->z;
+      float ux, uz, run;
+      if (p->y >= slope_height(c, x, z, &ux, &uz, &run) - STEP_HEIGHT)
+        return false;
+      push_out(p, v, c->x0 - r, c->x1 + r, c->z0 - r, c->z1 + r, c->walls,
+               bounce);
+      return true;
+    }
+    case COL_QP: {
+      /* The block: its cross-section is the rectangle under the coping
+       * height minus the disc of the transition (plus, with vert, the
+       * space in front of the vert wall). A point deeper than STEP_HEIGHT
+       * into it is pushed out through a side or the back (never the
+       * front: that's the riding surface). */
+      qp_local_t q = qp_local(c, *p);
+      bool inside = q.d > c->r + STEP_HEIGHT;
+      if (c->h > c->r && q.dy > 0.0f) inside = q.lz < -c->r - STEP_HEIGHT;
+      float sign, w = qp_axis(c, *p, &sign);
+      bool depth_in = sign > 0.0f ? (w < c->a && w > c->c - r)
+                                  : (w > c->a && w < c->c + r);
+      bool along_in = c->dir == DIR_S || c->dir == DIR_N
+                          ? absf(p->x - (c->x0 + c->x1) * 0.5f) <
+                                (c->x1 - c->x0) * 0.5f + r
+                          : absf(p->z - (c->z0 + c->z1) * 0.5f) <
+                                (c->z1 - c->z0) * 0.5f + r;
+      if (depth_in && along_in && p->y < c->y0 + c->h - STEP_HEIGHT &&
+          inside) {
+        float x0 = c->x0 - r, x1 = c->x1 + r, z0 = c->z0 - r, z1 = c->z1 + r;
+        /* The front edge is the foot itself (not grown). */
+        switch (c->dir) {
+          case DIR_S: z1 = c->a; break;
+          case DIR_N: z0 = c->a; break;
+          case DIR_E: x1 = c->a; break;
+          default: x0 = c->a; break;
+        }
+        push_out(p, v, x0, x1, z0, z1, c->walls, bounce);
+        return true;
+      }
+      return false;
+    }
+    default:
+      return false;
+  }
 }
 
 bool park_walls(vec3_t *p, vec3_t *v, float r, float bounce) {
+  const level_t *lv = s_lv;
   bool hit = false;
-  /* Park bounds. */
-  const float lim = PARK_HALF - r;
-  if (p->x > lim || p->x < -lim) {
-    p->x = p->x > 0.0f ? lim : -lim;
+  /* Level bounds. */
+  const float xhi = lv->x1 - r, xlo = lv->x0 + r;
+  const float zhi = lv->z1 - r, zlo = lv->z0 + r;
+  if (p->x > xhi || p->x < xlo) {
+    p->x = p->x > xhi ? xhi : xlo;
     v->x = -v->x * bounce;
     hit = true;
   }
-  if (p->z > lim || p->z < -lim) {
-    p->z = p->z > 0.0f ? lim : -lim;
+  if (p->z > zhi || p->z < zlo) {
+    p->z = p->z > zhi ? zhi : zlo;
     v->z = -v->z * bounce;
     hit = true;
   }
-  hit |= box_wall(&k_ledge, p, v, r, bounce);
-  hit |= box_wall(&k_rail, p, v, r, bounce);
-  /* Ramp block: its cross-section is the rectangle under the deck height
-   * minus the disc of the transition. A point deeper than STEP_HEIGHT into
-   * it is pushed out through a side or the back (never the front: that's
-   * the riding surface). */
-  float dy, dz, d = qp_axis_dist(*p, &dy, &dz);
-  if (p->z < PARK_QP_Z && p->z > QP_BACK_Z - r &&
-      absf(p->x) < PARK_QP_HALF_W + r && p->y < PARK_QP_R - STEP_HEIGHT &&
-      d > PARK_QP_R + STEP_HEIGHT) {
-    push_out(p, v, -PARK_QP_HALF_W - r, PARK_QP_HALF_W + r, QP_BACK_Z - r,
-             PARK_QP_Z, 0x7u, bounce);
-    hit = true;
-  }
+  const uint16_t *idx;
+  int k = cols_near(*p, &idx);
+  for (int i = 0; i < k; i++)
+    hit |= col_wall(&lv->cols[idx[i]], p, v, r, bounce);
   return hit;
 }
 
 void park_lip_assist(int id, vec3_t *p, vec3_t *v) {
-  if (id != SURF_RAMP || p->y < PARK_QP_R - 0.05f) return;
-  if (p->z < QP_COPING_Z + LIP_ASSIST) p->z = QP_COPING_Z + LIP_ASSIST;
-  if (v->z < 0.0f) v->z = 0.0f;
+  if (id < 1) return;
+  int ci = (id - 1) / PARTS, part = (id - 1) % PARTS;
+  if (ci >= s_lv->n_cols || part == PART_DECK) return;
+  const lvl_col_t *c = &s_lv->cols[ci];
+  if (c->h < c->r || p->y < c->y0 + c->h - 0.05f) return;
+  if (c->kind == COL_QP) {
+    switch (c->dir) {
+      case DIR_S:
+        if (p->z < c->b + LIP_ASSIST) p->z = c->b + LIP_ASSIST;
+        if (v->z < 0.0f) v->z = 0.0f;
+        break;
+      case DIR_N:
+        if (p->z > c->b - LIP_ASSIST) p->z = c->b - LIP_ASSIST;
+        if (v->z > 0.0f) v->z = 0.0f;
+        break;
+      case DIR_E:
+        if (p->x < c->b + LIP_ASSIST) p->x = c->b + LIP_ASSIST;
+        if (v->x < 0.0f) v->x = 0.0f;
+        break;
+      default:
+        if (p->x > c->b - LIP_ASSIST) p->x = c->b - LIP_ASSIST;
+        if (v->x > 0.0f) v->x = 0.0f;
+        break;
+    }
+  } else if (c->kind == COL_CORNER) {
+    float dx = p->x - c->a, dz = p->z - c->b;
+    float rho = m_sqrtf(dx * dx + dz * dz);
+    if (rho < 1e-4f) return;
+    float ux = dx / rho, uz = dz / rho, top = c->c + c->r - LIP_ASSIST;
+    if (rho > top) {
+      p->x = c->a + ux * top;
+      p->z = c->b + uz * top;
+    }
+    float out = v->x * ux + v->z * uz;
+    if (out > 0.0f) {
+      v->x -= ux * out;
+      v->z -= uz * out;
+    }
+  }
 }
 
-static bool box_solid(const box_t *b, vec3_t p, float m) {
-  return p.x > b->x0 - m && p.x < b->x1 + m && p.z > b->z0 - m &&
-         p.z < b->z1 + m && p.y < b->top + m;
+/* ------------------------------------------------------------- solidity */
+
+static bool col_solid(const lvl_col_t *c, vec3_t p, float m) {
+  park_stat_tests++;
+  switch (c->kind) {
+    case COL_BOX:
+      return p.x > c->x0 - m && p.x < c->x1 + m && p.z > c->z0 - m &&
+             p.z < c->z1 + m && p.y < c->y1 + m &&
+             (c->y0 <= 0.0f || p.y > c->y0 - m);
+    case COL_SLOPE: {
+      if (!(p.x > c->x0 - m && p.x < c->x1 + m && p.z > c->z0 - m &&
+            p.z < c->z1 + m))
+        return false;
+      float x = p.x < c->x0 ? c->x0 : p.x > c->x1 ? c->x1 : p.x;
+      float z = p.z < c->z0 ? c->z0 : p.z > c->z1 ? c->z1 : p.z;
+      float ux, uz, run;
+      return p.y < slope_height(c, x, z, &ux, &uz, &run) + m;
+    }
+    case COL_QP: {
+      qp_local_t q = qp_local(c, p);
+      float sign, w = qp_axis(c, p, &sign);
+      bool depth_in = sign > 0.0f ? (w < c->a + m && w > c->c - m)
+                                  : (w > c->a - m && w < c->c + m);
+      bool along_in = c->dir == DIR_S || c->dir == DIR_N
+                          ? absf(p.x - (c->x0 + c->x1) * 0.5f) <
+                                (c->x1 - c->x0) * 0.5f + m
+                          : absf(p.z - (c->z0 + c->z1) * 0.5f) <
+                                (c->z1 - c->z0) * 0.5f + m;
+      if (!(along_in && depth_in && p.y < c->y0 + c->h + m)) return false;
+      if (c->h > c->r && q.dy > 0.0f) return q.lz < -c->r + m;
+      return q.d > c->r - m;
+    }
+    case COL_CORNER: {
+      qp_local_t q;
+      float ux, uz, rho;
+      if (p.y >= c->y0 + c->h + m || !corner_local(c, p, &q, &ux, &uz, &rho))
+        return false;
+      if (q.lz > m) return false; /* in front of the foot */
+      if (c->h > c->r && q.dy > 0.0f) return q.lz < -c->r + m;
+      return q.d > c->r - m;
+    }
+    default:
+      return false;
+  }
 }
 
 bool park_solid(vec3_t p, float m) {
   if (p.y < m) return true;
-  if (box_solid(&k_ledge, p, m) || box_solid(&k_rail, p, m)) return true;
-  float dy, dz, d = qp_axis_dist(p, &dy, &dz);
-  return absf(p.x) < PARK_QP_HALF_W + m && p.z < PARK_QP_Z + m &&
-         p.z > QP_BACK_Z - m && p.y < PARK_QP_R + m && d > PARK_QP_R - m;
+  const uint16_t *idx;
+  int k = cols_near(p, &idx);
+  for (int i = 0; i < k; i++)
+    if (col_solid(&s_lv->cols[idx[i]], p, m)) return true;
+  return false;
 }

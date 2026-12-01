@@ -4,6 +4,7 @@
 # the back hand; the HUD shows the hold time. Let go 7 frames before
 # landing: a clean landing scores OLLIE + INDY x2. Golden images:
 # tests/golden/ollie_indy/, a shot every 5 frames.
+start lab
 seed 1
 2 OK down
 36 OK up

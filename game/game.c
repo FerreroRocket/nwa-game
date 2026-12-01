@@ -1,5 +1,8 @@
-/* A skater in the park, with a chase camera and flick tricks.
+/* The game: title screen, free skate, pause menu, challenges, and the
+ * fly-through benchmark, around a skater in a level with a chase camera
+ * and flick tricks.
  *
+ * Riding:
  *   OK     push (hold to keep pushing)
  *   LEFT/RIGHT  carve (in the air: spin)
  *   DOWN   brake / powerslide: the board swings square across the motion
@@ -22,37 +25,37 @@
  *          0.3 s, or land holding it; LEFT/RIGHT balance; let go to end
  *          it, or flick out of it (2->8 ollie, 2->7 kickflip, ...)
  *   EXE    quick reset: respawn at the last safe spot
+ *   BACK   pause menu: resume, restart, challenges, travel, quit to title
  *   UP     unused
  *   SHIFT  toggle the debug readout (ms per frame: render and display push;
  *          speed and grounded/airborne; triangles; band height; RAM)
  *   ALPHA  cycle the band height (8, 15 or 20 rows; the image is the same)
- *   BACK   quit
+ * Menus: UP/DOWN choose, OK selects, BACK goes back. Riding into a
+ * challenge marker (the floating diamonds) shows its intro card.
  *
  * game_update() is one physics tick (TICK_HZ); the backend calls it
  * TICKS_PER_FRAME times per rendered frame. Physics: skater.c on park.c's
- * colliders; camera: camera.c; tuning: tuning.h. */
+ * colliders (the level: level.h); camera: camera.c; tuning: tuning.h;
+ * challenges: challenge.c; save: save.c. */
 #include "game.h"
 
 #include <stddef.h>
 
 #include "camera.h"
+#include "challenge.h"
 #include "game_debug.h"
+#include "level.h"
 #include "meshes.h"
 #include "park.h"
 #include "render/raster.h"
-#include "rig.h"
 #include "render/text.h"
+#include "rig.h"
+#include "save.h"
 #include "skater.h"
 #include "tricks.h"
 #include "tuning.h"
 
 #define SKY RGB565(150, 190, 230)
-#define GROUND_BLOCKS 12     /* 12 x 12 blocks of 8 m: the ground is 96 m */
-#define GROUND_BLOCK_M 8.0f
-
-/* Where a new session starts: on the ground, facing the quarter pipe. */
-#define START_X 0.0f
-#define START_Z 10.0f
 
 /* The readout averages this many frames. The calculator's clock ticks in
  * whole ms, so each band's push reads 0 or 1 ms; since pushes don't line up
@@ -69,14 +72,57 @@
 static const int k_band_heights[] = {8, 15, 20};
 #define N_BAND_HEIGHTS ((int)(sizeof k_band_heights / sizeof k_band_heights[0]))
 
+/* Challenge markers: riding within MARKER_R (m, horizontally) of one
+ * shows its card. */
+#define MARKER_R 1.6f
+/* Fly-through benchmark: speed along the level's fly path (m/s). */
+#define FLY_SPEED 9.0f
+/* Title screen: the camera circles the first spawn. */
+#define TITLE_ORBIT_R 15.0f
+#define TITLE_ORBIT_H 7.0f
+#define TITLE_ORBIT_RATE 0.08f /* rad/s */
+
+typedef enum { ST_TITLE, ST_PLAY, ST_MENU, ST_CARD, ST_FLY } state_t;
+typedef enum { MENU_TITLE, MENU_PAUSE, MENU_CHALLENGES, MENU_TRAVEL } menu_t;
+typedef enum { CARD_INTRO, CARD_FAILED, CARD_FLY } card_t;
+/* How long the "challenge complete" banner shows (s). */
+#define BANNER_TIME 3.5f
+
 static struct {
+  state_t state;
+  menu_t menu;
+  int cursor;
+  menu_t list_parent; /* where BACK goes from the challenge list */
+  card_t card;
+  int card_ch;        /* the challenge a card is about */
+  state_t card_back;  /* where BACK (cancel) goes from an intro card */
+  int marker_block;   /* marker the skater is still standing in, -1 */
+  float banner_t;     /* s left showing "challenge complete" */
+  int banner_ch;
+  uint32_t banner_result;
+  uint32_t ticks;     /* game_update calls (title animation) */
+
+  const level_t *lv;
+  int spawn;          /* where this session (re)starts */
   bool debug;
   buttons_t prev;
   skater_t sk;
   chase_cam_t cam;
   tricks_t tricks;
   rig_t rig;
+  chal_t chal;
+  save_t save;
   uint32_t respawns_seen;
+  uint32_t airs_seen;
+  uint32_t seed;
+
+  /* Fly-through. */
+  float fly_s;          /* m along the path */
+  uint32_t fly_frames;
+  uint32_t fly_worst_us, fly_worst_frame, fly_sum_us, fly_max_tris;
+  vec3_t fly_eye, fly_look;
+  bool fly_done;
+
   int band_h;
   bool frame_open;     /* a tick ran since the last render */
   uint32_t perf_start; /* start of this frame's first game_update */
@@ -86,17 +132,64 @@ static struct {
   uint32_t perf_i;
 } s;
 
-void game_init(uint32_t seed) {
-  s.debug = false;
-  s.prev = 0;
-  /* The skater's random state (balance wobble, bail scatter) comes only
-   * from the seed. */
-  s.sk.rng = 0x2545F491u ^ (seed * 2654435761u);
-  skater_reset(&s.sk, START_X, START_Z, 0.0f);
-  s.respawns_seen = 0;
+/* Free skate from spawn i of level lv: the skater stands there, the camera
+ * and rider start afresh, the session score is zero. */
+static void start_session(const level_t *lv, int spawn) {
+  s.lv = lv;
+  s.spawn = spawn;
+  park_set_level(lv);
+  const lvl_spawn_t *sp = &lv->spawns[spawn];
+  skater_reset(&s.sk, sp->x, sp->z, sp->yaw);
+  if (sp->y != 0.0f) {
+    s.sk.pos.y = sp->y;
+    for (int i = 0; i < 2; i++) s.sk.safe_pos[i].y = sp->y;
+    s.sk.surface = SURF_NONE;
+  }
+  s.respawns_seen = s.sk.respawns;
   cam_reset(&s.cam, &s.sk);
   tricks_reset(&s.tricks, &s.sk);
   rig_reset(&s.rig);
+  chal_reset(&s.chal, lv, &s.sk, &s.tricks);
+  s.airs_seen = s.tricks.airs_landed;
+  s.marker_block = -1;
+  s.banner_t = 0.0f;
+  s.state = ST_PLAY;
+}
+
+/* Moves the skater to spawn i, keeping the session (score, challenge). */
+static void move_to_spawn(int spawn) {
+  const lvl_spawn_t *sp = &s.lv->spawns[spawn];
+  uint32_t total = s.tricks.total;
+  skater_reset(&s.sk, sp->x, sp->z, sp->yaw);
+  if (sp->y != 0.0f) {
+    s.sk.pos.y = sp->y;
+    for (int i = 0; i < 2; i++) s.sk.safe_pos[i].y = sp->y;
+    s.sk.surface = SURF_NONE;
+  }
+  s.respawns_seen = s.sk.respawns;
+  cam_reset(&s.cam, &s.sk);
+  tricks_reset(&s.tricks, &s.sk);
+  s.tricks.total = total;
+  rig_reset(&s.rig);
+  s.airs_seen = s.tricks.airs_landed;
+  s.marker_block = -1;
+}
+
+void game_init(uint32_t seed) {
+  s.debug = false;
+  s.prev = 0;
+  s.ticks = 0;
+  s.seed = seed;
+  /* The skater's random state (balance wobble, bail scatter) comes only
+   * from the seed. */
+  s.sk.rng = 0x2545F491u ^ (seed * 2654435761u);
+  /* A missing or corrupt save just starts fresh. */
+  save_load(&s.save);
+  /* The title screen shows the city behind it. */
+  start_session(&k_level_city, 0);
+  s.state = ST_TITLE;
+  s.menu = MENU_TITLE;
+  s.cursor = 0;
   s.band_h = BAND_H_DEFAULT > R_BAND_H_MAX ? R_BAND_H_MAX : BAND_H_DEFAULT;
   for (int i = 0; i < PERF_FRAMES; i++) s.render_us[i] = s.push_us[i] = 0;
   s.perf_i = 0;
@@ -104,8 +197,225 @@ void game_init(uint32_t seed) {
   s.perf_start = platform_perf_micros();
 }
 
-/* The rider's pose: pushing, crouched on a pop key, riding, a grind's or
- * manual's pose; in the air a grab's pose or a tuck; bailing. */
+bool game_start_level(const char *name) {
+  const level_t *lv = level_by_name(name);
+  if (!lv) return false;
+  start_session(lv, 0);
+  return true;
+}
+
+
+/* --------------------------------------------------------------- menus */
+
+/* Pause menu actions. */
+enum { ACT_RESUME, ACT_RESTART, ACT_CHALLENGES, ACT_TRAVEL, ACT_END, ACT_QUIT };
+
+/* Items of the current menu (and, for the pause menu, their actions);
+ * returns how many. */
+static int menu_items(const char *items[], int acts[], int max) {
+  int n = 0;
+  switch (s.menu) {
+    case MENU_TITLE:
+      items[n++] = "SKATE";
+      items[n++] = "CHALLENGES";
+      items[n++] = "FLY-THROUGH TEST";
+      items[n++] = "EXIT";
+      break;
+    case MENU_PAUSE:
+      acts[n] = ACT_RESUME, items[n++] = "RESUME";
+      acts[n] = ACT_RESTART;
+      items[n++] = s.chal.active >= 0 ? "RESTART CHALLENGE" : "RESTART";
+      acts[n] = ACT_CHALLENGES, items[n++] = "CHALLENGES";
+      acts[n] = ACT_TRAVEL, items[n++] = "TRAVEL";
+      if (s.chal.active >= 0) acts[n] = ACT_END, items[n++] = "END CHALLENGE";
+      acts[n] = ACT_QUIT, items[n++] = "QUIT TO TITLE";
+      break;
+    case MENU_CHALLENGES:
+      for (int i = 0; i < s.lv->n_challenges && n < max; i++)
+        items[n++] = s.lv->challenges[i].name;
+      break;
+    case MENU_TRAVEL:
+      for (int i = 0; i < s.lv->n_areas && n < max; i++)
+        items[n++] = s.lv->areas[i].name;
+      break;
+  }
+  return n;
+}
+
+static void open_menu(menu_t m) {
+  s.state = ST_MENU;
+  s.menu = m;
+  s.cursor = 0;
+}
+
+static void open_card(card_t c, int ch, state_t back) {
+  s.state = ST_CARD;
+  s.card = c;
+  s.card_ch = ch;
+  s.card_back = back;
+}
+
+static void remember_bests(void) {
+  bool changed = false;
+  if (s.tricks.total > s.save.best_session && s.chal.active < 0) {
+    s.save.best_session = s.tricks.total;
+    changed = true;
+  }
+  if (changed) save_store(&s.save);
+}
+
+/* Starts challenge i: at its spawn, the clock running. */
+static void start_challenge(int i) {
+  if (s.lv != &k_level_city) start_session(&k_level_city, 0);
+  move_to_spawn(s.lv->challenges[i].spawn);
+  chal_reset(&s.chal, s.lv, &s.sk, &s.tricks);
+  chal_start(&s.chal, i, &s.sk, &s.tricks);
+  s.marker_block = i; /* standing on its own marker doesn't re-trigger */
+  s.state = ST_PLAY;
+}
+
+static void quit_to_title(void) {
+  remember_bests();
+  chal_stop(&s.chal);
+  start_session(&k_level_city, 0);
+  s.state = ST_TITLE;
+  s.menu = MENU_TITLE;
+  s.cursor = 0;
+}
+
+static void start_fly(const level_t *lv) {
+  start_session(lv, 0);
+  s.state = ST_FLY;
+  s.fly_s = 0.0f;
+  s.fly_frames = 0;
+  s.fly_worst_us = s.fly_worst_frame = s.fly_sum_us = s.fly_max_tris = 0;
+  s.fly_done = lv->n_fly < 2;
+  if (lv->n_fly) {
+    s.fly_eye = v3(lv->fly[0].ex, lv->fly[0].ey, lv->fly[0].ez);
+    s.fly_look = v3(lv->fly[0].tx, lv->fly[0].ty, lv->fly[0].tz);
+  }
+}
+
+/* OK on a menu item. Returns false to quit the app. */
+static bool menu_select(void) {
+  int i = s.cursor;
+  switch (s.menu) {
+    case MENU_TITLE:
+      if (i == 0) {
+        start_session(&k_level_city, 0);
+      } else if (i == 1) {
+        s.list_parent = MENU_TITLE;
+        open_menu(MENU_CHALLENGES);
+      } else if (i == 2) {
+        start_fly(&k_level_city);
+      } else {
+        return false;
+      }
+      break;
+    case MENU_PAUSE: {
+      const char *items[8];
+      int acts[8];
+      menu_items(items, acts, 8);
+      switch (acts[i]) {
+        case ACT_RESUME:
+          s.state = ST_PLAY;
+          break;
+        case ACT_RESTART:
+          if (s.chal.active >= 0) {
+            start_challenge(s.chal.active);
+          } else {
+            remember_bests();
+            start_session(s.lv, s.spawn);
+          }
+          break;
+        case ACT_CHALLENGES:
+          s.list_parent = MENU_PAUSE;
+          open_menu(MENU_CHALLENGES);
+          break;
+        case ACT_TRAVEL:
+          open_menu(MENU_TRAVEL);
+          break;
+        case ACT_END:
+          chal_stop(&s.chal);
+          s.state = ST_PLAY;
+          break;
+        default:
+          quit_to_title();
+          break;
+      }
+      break;
+    }
+    case MENU_CHALLENGES:
+      open_card(CARD_INTRO, i, ST_MENU);
+      break;
+    case MENU_TRAVEL:
+      chal_stop(&s.chal);
+      move_to_spawn(s.lv->areas[i].spawn);
+      s.spawn = s.lv->areas[i].spawn;
+      s.state = ST_PLAY;
+      break;
+  }
+  return true;
+}
+
+static void menu_back(void) {
+  switch (s.menu) {
+    case MENU_TITLE: break;
+    case MENU_PAUSE: s.state = ST_PLAY; break;
+    case MENU_CHALLENGES: {
+      menu_t p = s.list_parent;
+      open_menu(p);
+      s.cursor = p == MENU_TITLE ? 1 : 2;
+      break;
+    }
+    case MENU_TRAVEL:
+      open_menu(MENU_PAUSE);
+      s.cursor = 3;
+      break;
+  }
+}
+
+/* Returns false to quit. */
+static bool update_menu(buttons_t pressed) {
+  const char *items[SAVE_CHALLENGES];
+  int acts[SAVE_CHALLENGES];
+  int n = menu_items(items, acts, SAVE_CHALLENGES);
+  if (n > 0) {
+    if (pressed & BTN_UP) s.cursor = (s.cursor + n - 1) % n;
+    if (pressed & BTN_DOWN) s.cursor = (s.cursor + 1) % n;
+    if (pressed & BTN_OK) return menu_select();
+  }
+  if (pressed & BTN_BACK) {
+    if (s.menu == MENU_TITLE) return false;
+    menu_back();
+  }
+  return true;
+}
+
+static void update_card(buttons_t pressed) {
+  switch (s.card) {
+    case CARD_INTRO:
+      if (pressed & BTN_OK) {
+        start_challenge(s.card_ch);
+      } else if (pressed & BTN_BACK) {
+        s.state = s.card_back;
+        if (s.card_back == ST_MENU) s.cursor = s.card_ch;
+      }
+      break;
+    case CARD_FAILED:
+      if (pressed & BTN_OK)
+        start_challenge(s.card_ch);
+      else if (pressed & BTN_BACK)
+        s.state = ST_PLAY;
+      break;
+    case CARD_FLY:
+      if (pressed & (BTN_OK | BTN_BACK)) quit_to_title();
+      break;
+  }
+}
+
+/* ---------------------------------------------------------------- play */
+
 static void update_rig(void) {
   const skater_t *sk = &s.sk;
   const tricks_t *tr = &s.tricks;
@@ -131,28 +441,43 @@ static void update_rig(void) {
   rig_update(&s.rig, target, sk->fakie, sk->push_t, blend);
 }
 
-bool game_update(buttons_t held) {
-  if (!s.frame_open) {
-    s.perf_start = platform_perf_micros();
-    s.frame_open = true;
-  }
-  buttons_t pressed = held & ~s.prev;
-  s.prev = held;
-  if (held & BTN_BACK) return false;
-  if (pressed & BTN_SHIFT) s.debug = !s.debug;
-  if (pressed & BTN_ALPHA) {
-    /* Next listed height that fits the band buffers, wrapping around. */
-    int i = 0;
-    while (i < N_BAND_HEIGHTS && k_band_heights[i] != s.band_h) i++;
-    for (int tries = 0; tries < N_BAND_HEIGHTS; tries++) {
-      i = (i + 1) % N_BAND_HEIGHTS;
-      if (k_band_heights[i] <= R_BAND_H_MAX) {
-        s.band_h = k_band_heights[i];
-        break;
-      }
-    }
-  }
 
+/* A challenge finished (or the time ran out): record it and show its card. */
+static void challenge_event(chal_event_t ev) {
+  int i = s.chal.active;
+  if (ev == CHAL_COMPLETE) {
+    if (i < SAVE_CHALLENGES) {
+      s.save.done |= 1u << i;
+      if (s.chal.result > s.save.best[i]) s.save.best[i] = s.chal.result;
+    }
+    save_store(&s.save);
+    s.banner_t = BANNER_TIME;
+    s.banner_ch = i;
+    s.banner_result = s.chal.result;
+    chal_stop(&s.chal);
+  } else {
+    chal_stop(&s.chal);
+    open_card(CARD_FAILED, i, ST_PLAY);
+  }
+}
+
+/* Riding into a challenge marker (free skate): its intro card. */
+static void check_markers(void) {
+  if (s.chal.active >= 0 || skater_bailing(&s.sk)) return;
+  int inside = -1;
+  for (int i = 0; i < s.lv->n_challenges; i++) {
+    const lvl_challenge_t *ch = &s.lv->challenges[i];
+    float dx = s.sk.pos.x - ch->mx, dz = s.sk.pos.z - ch->mz;
+    float dy = s.sk.pos.y - ch->my;
+    if (dx * dx + dz * dz < MARKER_R * MARKER_R && dy > -1.0f && dy < 2.5f)
+      inside = i;
+  }
+  if (inside != s.marker_block && inside >= 0) open_card(CARD_INTRO, inside, ST_PLAY);
+  s.marker_block = inside;
+}
+
+static void update_play(buttons_t held, buttons_t pressed) {
+  if (s.banner_t > 0.0f) s.banner_t -= TICK_DT;
   skater_input_t in = {0};
   in.push = (held & BTN_OK) != 0;
   in.left = (held & BTN_LEFT) != 0;
@@ -171,28 +496,139 @@ bool game_update(buttons_t held) {
   }
   update_rig();
   cam_update(&s.cam, &s.sk);
+  if (s.tricks.airs_landed != s.airs_seen) {
+    s.airs_seen = s.tricks.airs_landed;
+    if (s.tricks.last_award > s.save.best_combo) {
+      s.save.best_combo = s.tricks.last_award;
+      save_store(&s.save);
+    }
+  }
+  chal_event_t ev = chal_step(&s.chal, &s.sk, &s.tricks);
+  if (ev != CHAL_NONE) {
+    challenge_event(ev);
+    return;
+  }
+  check_markers();
+}
+
+/* The fly path at distance d along its eye polyline. */
+static void fly_at(const level_t *lv, float d, vec3_t *eye, vec3_t *look,
+                   bool *end) {
+  *end = true;
+  for (int i = 0; i + 1 < lv->n_fly; i++) {
+    const lvl_fly_t *a = &lv->fly[i], *b = &lv->fly[i + 1];
+    vec3_t ea = v3(a->ex, a->ey, a->ez), eb = v3(b->ex, b->ey, b->ez);
+    float len = v3_length(v3_sub(eb, ea));
+    if (d <= len || i + 2 == lv->n_fly) {
+      float t = len > 0.0f ? d / len : 1.0f;
+      if (t > 1.0f) t = 1.0f;
+      else *end = false;
+      *eye = v3_lerp(ea, eb, t);
+      *look = v3_lerp(v3(a->tx, a->ty, a->tz), v3(b->tx, b->ty, b->tz), t);
+      return;
+    }
+    d -= len;
+  }
+}
+
+static void update_fly(buttons_t pressed) {
+  if (pressed & BTN_BACK) {
+    quit_to_title();
+    return;
+  }
+  if (s.fly_done) return;
+  bool end;
+  s.fly_s += FLY_SPEED * TICK_DT;
+  fly_at(s.lv, s.fly_s, &s.fly_eye, &s.fly_look, &end);
+  /* The camera's collision search, as a chase camera there would run it
+   * every tick (it's part of the frame's cost). */
+  (void)cam_clear_view(s.fly_look, s.fly_eye);
+  /* The skater stands at the look point (a frame in play always has it
+   * on screen). */
+  vec3_t d = v3_sub(s.fly_look, s.fly_eye);
+  d.y = 0.0f;
+  if (v3_length(d) > 0.1f) s.sk.fwd = v3_normalize(d);
+  s.sk.pos = v3(s.fly_look.x, s.fly_look.y - CAM_LOOK_HEIGHT, s.fly_look.z);
+  if (end) s.fly_done = true;
+}
+
+bool game_update(buttons_t held) {
+  if (!s.frame_open) {
+    s.perf_start = platform_perf_micros();
+    s.frame_open = true;
+  }
+  buttons_t pressed = held & ~s.prev;
+  s.prev = held;
+  s.ticks++;
+  if (pressed & BTN_SHIFT) s.debug = !s.debug;
+  if (pressed & BTN_ALPHA) {
+    /* Next listed height that fits the band buffers, wrapping around. */
+    int i = 0;
+    while (i < N_BAND_HEIGHTS && k_band_heights[i] != s.band_h) i++;
+    for (int tries = 0; tries < N_BAND_HEIGHTS; tries++) {
+      i = (i + 1) % N_BAND_HEIGHTS;
+      if (k_band_heights[i] <= R_BAND_H_MAX) {
+        s.band_h = k_band_heights[i];
+        break;
+      }
+    }
+  }
+  switch (s.state) {
+    case ST_TITLE:
+    case ST_MENU:
+      return update_menu(pressed);
+    case ST_CARD:
+      update_card(pressed);
+      return true;
+    case ST_FLY:
+      update_fly(pressed);
+      return true;
+    case ST_PLAY:
+      if (pressed & BTN_BACK) {
+        open_menu(MENU_PAUSE);
+        return true;
+      }
+      update_play(held, pressed);
+      return true;
+  }
   return true;
 }
 
 const skater_t *game_skater(void) { return &s.sk; }
 const tricks_t *game_tricks(void) { return &s.tricks; }
 const rig_t *game_rig(void) { return &s.rig; }
+const chal_t *game_chal(void) { return &s.chal; }
+const save_t *game_save(void) { return &s.save; }
+int game_state(void) { return (int)s.state; }
+void game_debug_fly(const char *level) { start_fly(level_by_name(level)); }
+bool game_debug_fly_done(void) { return s.fly_done; }
 
-static void draw_park(void) {
-  const float half = GROUND_BLOCKS * GROUND_BLOCK_M * 0.5f;
-  for (int i = 0; i < GROUND_BLOCKS; i++) {
-    for (int j = 0; j < GROUND_BLOCKS; j++) {
-      mat4_t m = m4_translate(v3(-half + (float)i * GROUND_BLOCK_M, 0.0f,
-                                 -half + (float)j * GROUND_BLOCK_M));
-      r_draw(&mesh_ground_block, &m);
+
+/* The level: whole chunks culled first, then each mesh by r_draw. Beyond
+ * `lod` m (if > 0) a chunk draws its simplified pieces instead. */
+static void draw_level(const level_t *lv, vec3_t eye, float lod) {
+  for (int c = 0; c < lv->n_chunks; c++) {
+    const lvl_chunk_t *ch = &lv->chunks[c];
+    if (!r_sphere_visible(v3(ch->cx, ch->cy, ch->cz), ch->radius)) continue;
+    int first = ch->first, n = ch->n;
+    if (lod > 0.0f && ch->lod_n) {
+      float dx = ch->cx - eye.x, dz = ch->cz - eye.z;
+      float far = lod + ch->radius;
+      if (dx * dx + dz * dz > far * far) {
+        first = ch->lod_first;
+        n = ch->lod_n;
+      }
+    }
+    for (int i = first; i < first + n; i++) {
+      const lvl_inst_t *in = &lv->insts[i];
+      mat4_t m = m4_translate(v3(in->x, in->y, in->z));
+      if (in->yaw) {
+        mat4_t r = m4_rotate_y((float)in->yaw * (0.5f * M_PI_F));
+        m = m4_mul(&m, &r);
+      }
+      r_draw(in->mesh, &m);
     }
   }
-  mat4_t qp = m4_translate(v3(0.0f, 0.0f, PARK_QP_Z));
-  r_draw(&mesh_quarter_pipe, &qp);
-  mat4_t ledge = m4_translate(v3(PARK_LEDGE_X, 0.0f, PARK_LEDGE_Z));
-  r_draw(&mesh_ledge, &ledge);
-  mat4_t rail = m4_translate(v3(PARK_RAIL_X, 0.0f, PARK_RAIL_Z));
-  r_draw(&mesh_rail, &rail);
 }
 
 /* The board and the rider's parts, in the board's riding frame (x right,
@@ -269,20 +705,75 @@ static void draw_skater(const skater_t *sk, const tricks_t *tr,
   }
 }
 
+
+/* ---------------------------------------------------------------- render */
+
+/* Draw distance where the camera is: the zone it's in (blended over the
+ * zone's `blend` m outside it), else the level's default. */
+static void zone_fog(const level_t *lv, vec3_t eye, float *fog0, float *fog1,
+                     float *lod) {
+  *fog0 = lv->fog0;
+  *fog1 = lv->fog1;
+  *lod = lv->lod;
+  for (int i = 0; i < lv->n_zones; i++) {
+    const lvl_zone_t *z = &lv->zones[i];
+    float dx = eye.x < z->x0 ? z->x0 - eye.x : eye.x > z->x1 ? eye.x - z->x1 : 0.0f;
+    float dz = eye.z < z->z0 ? z->z0 - eye.z : eye.z > z->z1 ? eye.z - z->z1 : 0.0f;
+    float d = dx > dz ? dx : dz;
+    if (d >= z->blend) continue;
+    float t = 1.0f - d / z->blend;
+    *fog0 += (z->fog0 - *fog0) * t;
+    *fog1 += (z->fog1 - *fog1) * t;
+    if (z->lod > 0.0f) *lod = z->lod;
+  }
+}
+
+static void draw_markers(const level_t *lv) {
+  float spin = (float)s.ticks * (1.5f * TICK_DT);
+  mat4_t rot = m4_rotate_y(spin);
+  for (int i = 0; i < lv->n_challenges; i++) {
+    const lvl_challenge_t *ch = &lv->challenges[i];
+    if (s.chal.active >= 0 && s.chal.active != i) continue;
+    bool done = i < SAVE_CHALLENGES && (s.save.done >> i & 1u);
+    mat4_t m = m4_translate(v3(ch->mx, ch->my, ch->mz));
+    m = m4_mul(&m, &rot);
+    r_draw(done ? &mesh_marker_done : &mesh_marker_open, &m);
+  }
+}
+
 static void render_scene(void) {
   r_camera_t cam;
-  cam.eye = s.cam.eye;
-  cam.target = s.cam.focus;
+  bool skater = true;
+  if (s.state == ST_FLY) {
+    cam.eye = s.fly_eye;
+    cam.target = s.fly_look;
+  } else if (s.state == ST_TITLE ||
+             (s.state == ST_MENU && s.menu != MENU_PAUSE &&
+              s.menu != MENU_TRAVEL && s.list_parent == MENU_TITLE) ||
+             (s.state == ST_CARD && s.card_back == ST_MENU &&
+              s.list_parent == MENU_TITLE)) {
+    /* Title: circling the first spawn. */
+    const lvl_spawn_t *sp = &s.lv->spawns[0];
+    float a = (float)s.ticks * (TITLE_ORBIT_RATE * TICK_DT);
+    cam.target = v3(sp->x, sp->y + 1.5f, sp->z);
+    cam.eye = v3(sp->x + TITLE_ORBIT_R * m_sinf(a), sp->y + TITLE_ORBIT_H,
+                 sp->z + TITLE_ORBIT_R * m_cosf(a));
+    skater = false;
+  } else {
+    cam.eye = s.cam.eye;
+    cam.target = s.cam.focus;
+  }
+  float lod;
+  zone_fog(s.lv, cam.eye, &cam.fog_start, &cam.fog_end, &lod);
   cam.fovy_deg = CAM_FOVY_DEG;
   cam.near = CAM_NEAR;
-  cam.fog_start = 10.0f;
-  cam.fog_end = 32.0f;
   cam.light_dir = v3(0.4f, -1.0f, -0.25f); /* high sun, from front-left */
   cam.ambient = 0.4f;
   cam.sky = SKY;
   r_begin(&cam);
-  draw_park();
-  draw_skater(&s.sk, &s.tricks, &s.rig);
+  draw_level(s.lv, cam.eye, lod);
+  draw_markers(s.lv);
+  if (skater) draw_skater(&s.sk, &s.tricks, &s.rig);
 }
 
 /* Writes v as decimal into buf; returns the end. */
@@ -515,10 +1006,288 @@ static void draw_hud(const surface_t *sf) {
   centred_text(sf, y, buf, k_quality_color[tr->last_quality]);
 }
 
+
+/* ------------------------------------------------------ menus and cards */
+
+#define UI_BG RGB565(16, 20, 28)
+#define UI_EDGE RGB565(90, 100, 120)
+#define UI_TEXT RGB565(235, 235, 235)
+#define UI_DIM RGB565(150, 156, 170)
+#define UI_HI RGB565(255, 210, 80)
+#define UI_GOOD RGB565(120, 240, 140)
+#define UI_BAD RGB565(255, 110, 100)
+
+static void panel(const surface_t *sf, int x, int y, int w, int h) {
+  fill_rect(sf, x - 1, y - 1, w + 2, h + 2, UI_EDGE);
+  fill_rect(sf, x, y, w, h, UI_BG);
+}
+
+/* "1:05" */
+static char *put_clock(char *p, uint32_t sec) {
+  p = put_uint(p, sec / 60);
+  *p++ = ':';
+  *p++ = (char)('0' + sec % 60 / 10);
+  *p++ = (char)('0' + sec % 10);
+  return p;
+}
+
+/* A menu: a title, then the items (the chosen one marked), in a panel. At
+ * most MENU_ROWS show; the list scrolls with the cursor. */
+#define MENU_ROWS 11
+static void draw_menu(const surface_t *sf) {
+  const char *items[SAVE_CHALLENGES];
+  int acts[SAVE_CHALLENGES];
+  int n = menu_items(items, acts, SAVE_CHALLENGES);
+  static const char *const k_titles[] = {"", "PAUSED", "CHALLENGES",
+                                         "TRAVEL TO"};
+  const char *title = k_titles[s.menu];
+  bool list = s.menu == MENU_CHALLENGES;
+  int w = text_width(title);
+  for (int i = 0; i < n; i++) {
+    int wi = text_width(items[i]) + 8 + (list ? 8 : 0);
+    if (wi > w) w = wi;
+  }
+  w += 12;
+  int rows = n < MENU_ROWS ? n : MENU_ROWS;
+  int first = s.cursor - rows + 1 > 0 ? s.cursor - rows + 1 : 0;
+  int h = (title[0] ? 10 : 0) + rows * 8 + 6 + (list ? 16 : 0);
+  int x = (FB_W - w) / 2;
+  int y = s.menu == MENU_TITLE ? 62 : (FB_H - h) / 2;
+  panel(sf, x, y, w, h);
+  int ty = y + 4;
+  if (title[0]) {
+    text_draw(sf, x + (w - text_width(title)) / 2, ty, title, UI_HI);
+    ty += 10;
+  }
+  for (int r = 0; r < rows; r++) {
+    int i = first + r;
+    bool sel = i == s.cursor;
+    if (sel) text_draw(sf, x + 4, ty, ">", UI_HI);
+    if (list) {
+      bool done = i < SAVE_CHALLENGES && (s.save.done >> i & 1u);
+      text_draw(sf, x + 10, ty, done ? "+" : "-", done ? UI_GOOD : UI_DIM);
+      text_draw(sf, x + 18, ty, items[i], sel ? UI_HI : UI_TEXT);
+    } else {
+      text_draw(sf, x + 10, ty, items[i], sel ? UI_HI : UI_TEXT);
+    }
+    ty += 8;
+  }
+  if (list && n) {
+    /* The chosen challenge: its area, and the best result if done. */
+    const lvl_challenge_t *ch = &s.lv->challenges[s.cursor];
+    char buf[64], *p = put_str(buf, s.lv->areas[ch->area].name);
+    *p = '\0';
+    text_draw(sf, x + 6, ty + 2, buf, UI_DIM);
+    bool done = s.cursor < SAVE_CHALLENGES && (s.save.done >> s.cursor & 1u);
+    p = put_str(buf, done ? "DONE" : "NOT DONE YET");
+    if (done && s.save.best[s.cursor]) {
+      p = put_str(p, " BEST ");
+      p = put_uint(p, s.save.best[s.cursor]);
+      p = put_str(p, ch->kind == CH_SCORE || ch->kind == CH_COMBO ? "" : "S LEFT");
+    }
+    *p = '\0';
+    text_draw(sf, x + 6, ty + 10, buf, done ? UI_GOOD : UI_DIM);
+  }
+}
+
+/* Lines of a card: `color[i]` for each; split on '|' for intros. */
+#define CARD_LINES 9
+typedef struct {
+  char text[CARD_LINES][48];
+  color_t color[CARD_LINES];
+  int n;
+} card_text_t;
+
+static void card_line(card_text_t *c, const char *str, color_t color) {
+  if (c->n >= CARD_LINES) return;
+  char *p = c->text[c->n];
+  int k = 0;
+  while (str[k] && str[k] != '|' && k < 47) p[k] = str[k], k++;
+  p[k] = '\0';
+  c->color[c->n++] = color;
+}
+
+static void card_lines(card_text_t *c, const char *str, color_t color) {
+  for (;;) {
+    card_line(c, str, color);
+    while (*str && *str != '|') str++;
+    if (!*str) break;
+    str++;
+  }
+}
+
+static void draw_card(const surface_t *sf) {
+  static card_text_t c;
+  char buf[48], *p;
+  c.n = 0;
+  const lvl_challenge_t *ch =
+      s.card == CARD_FLY ? NULL : &s.lv->challenges[s.card_ch];
+  switch (s.card) {
+    case CARD_INTRO:
+      card_line(&c, "CHALLENGE", UI_DIM);
+      card_line(&c, ch->name, UI_HI);
+      card_line(&c, "", UI_TEXT);
+      card_lines(&c, ch->intro, UI_TEXT);
+      p = put_str(buf, "TIME ");
+      p = put_clock(p, ch->time_s);
+      *p = '\0';
+      card_line(&c, buf, UI_DIM);
+      card_line(&c, "", UI_TEXT);
+      card_line(&c, "OK START   BACK CANCEL", UI_GOOD);
+      break;
+    case CARD_FAILED:
+      card_line(&c, "TIME UP", UI_BAD);
+      card_line(&c, ch->name, UI_HI);
+      card_line(&c, "", UI_TEXT);
+      card_line(&c, "OK RETRY   BACK SKATE ON", UI_GOOD);
+      break;
+    case CARD_FLY: {
+      uint32_t ram_static, ram_window;
+      card_line(&c, "FLY-THROUGH DONE", UI_HI);
+      card_line(&c, "", UI_TEXT);
+      p = put_str(buf, "WORST ");
+      uint32_t t = (s.fly_worst_us + 50) / 100;
+      p = put_uint(p, t / 10);
+      *p++ = '.';
+      p = put_uint(p, t % 10);
+      p = put_str(p, " MS AT FRAME ");
+      p = put_uint(p, s.fly_worst_frame);
+      *p = '\0';
+      card_line(&c, buf, UI_TEXT);
+      p = put_str(buf, "AVERAGE ");
+      t = s.fly_frames ? (s.fly_sum_us / s.fly_frames + 50) / 100 : 0;
+      p = put_uint(p, t / 10);
+      *p++ = '.';
+      p = put_uint(p, t % 10);
+      p = put_str(p, " MS, ");
+      p = put_uint(p, s.fly_frames);
+      p = put_str(p, " FRAMES");
+      *p = '\0';
+      card_line(&c, buf, UI_TEXT);
+      p = put_str(buf, "MOST TRIANGLES ");
+      p = put_uint(p, s.fly_max_tris);
+      *p = '\0';
+      card_line(&c, buf, UI_TEXT);
+      platform_ram_info(&ram_static, &ram_window);
+      p = put_str(buf, "RAM ");
+      p = put_uint(p, (ram_static + 1023) / 1024);
+      *p++ = '/';
+      p = put_uint(p, ram_window / 1024);
+      p = put_str(p, " KB");
+      *p = '\0';
+      card_line(&c, buf, UI_TEXT);
+      card_line(&c, "", UI_TEXT);
+      card_line(&c, "OK DONE", UI_GOOD);
+      break;
+    }
+  }
+  int w = 0;
+  for (int i = 0; i < c.n; i++) {
+    int wi = text_width(c.text[i]);
+    if (wi > w) w = wi;
+  }
+  w += 12;
+  int h = c.n * 8 + 6;
+  int x = (FB_W - w) / 2, y = (FB_H - h) / 2;
+  panel(sf, x, y, w, h);
+  for (int i = 0; i < c.n; i++)
+    text_draw(sf, x + (w - text_width(c.text[i])) / 2, y + 4 + i * 8,
+              c.text[i], c.color[i]);
+}
+
+static void draw_title(const surface_t *sf) {
+  /* The name, big, over the city. */
+  static const char *const name = "PROTO";
+  const int scale = 5;
+  int w = text_width(name) * scale;
+  int x = (FB_W - w) / 2, y = 14;
+  text_draw_scaled(sf, x + 2, y + 2, name, UI_BG, scale);
+  text_draw_scaled(sf, x, y, name, UI_HI, scale);
+  centred_text(sf, y + 5 * scale + 5, "A SKATEBOARDING GAME", UI_TEXT);
+  draw_menu(sf);
+}
+
+/* Challenge in progress: name, clock and progress, top left. */
+static void draw_challenge_hud(const surface_t *sf) {
+  const lvl_challenge_t *ch = &s.lv->challenges[s.chal.active];
+  char buf[48], *p;
+  p = put_clock(buf, (uint32_t)(s.chal.time_left + 0.999f));
+  *p++ = ' ';
+  p = put_str(p, ch->name);
+  *p = '\0';
+  color_t clock = s.chal.time_left < 10.0f ? UI_BAD : UI_TEXT;
+  shadow_text(sf, 3, 2, buf, clock);
+  p = NULL;
+  if (ch->kind == CH_SCORE) {
+    p = put_uint(buf, s.chal.result);
+    *p++ = '/';
+    p = put_uint(p, ch->target);
+  } else if (ch->kind == CH_COMBO) {
+    p = put_str(buf, "BEST ");
+    p = put_uint(p, s.chal.result);
+    *p++ = '/';
+    p = put_uint(p, ch->target);
+  }
+  if (p) {
+    *p = '\0';
+    shadow_text(sf, 3, 9, buf, UI_HI);
+  }
+}
+
+/* "CHALLENGE COMPLETE!" over the play, for BANNER_TIME. */
+static void draw_banner(const surface_t *sf) {
+  const lvl_challenge_t *ch = &s.lv->challenges[s.banner_ch];
+  char buf[48], *p = put_uint(buf, s.banner_result);
+  p = put_str(p, ch->kind == CH_SCORE || ch->kind == CH_COMBO ? " POINTS"
+                                                              : " S TO SPARE");
+  *p = '\0';
+  int w = text_width("CHALLENGE COMPLETE!");
+  if (text_width(ch->name) > w) w = text_width(ch->name);
+  w += 12;
+  int x = (FB_W - w) / 2, y = FB_H - 36;
+  panel(sf, x, y, w, 28);
+  text_draw(sf, x + (w - text_width("CHALLENGE COMPLETE!")) / 2, y + 4,
+            "CHALLENGE COMPLETE!", UI_GOOD);
+  text_draw(sf, x + (w - text_width(ch->name)) / 2, y + 12, ch->name, UI_HI);
+  text_draw(sf, x + (w - text_width(buf)) / 2, y + 20, buf, UI_TEXT);
+}
+
+static void draw_gap_popup(const surface_t *sf) {
+  if (s.chal.gap_popup_t <= 0.0f || s.chal.last_gap < 0) return;
+  char buf[48], *p = put_str(buf, s.lv->gaps[s.chal.last_gap].name);
+  p = put_str(p, " GAP!");
+  *p = '\0';
+  centred_text(sf, HUD_POPUP_Y - 9, buf, UI_GOOD);
+}
+
 /* Each finished band: overlay, then straight to the display. */
 static void emit_band(const surface_t *band, void *ctx) {
   (void)ctx;
-  draw_hud(band);
+  switch (s.state) {
+    case ST_TITLE:
+      draw_title(band);
+      break;
+    case ST_MENU:
+      if (s.list_parent == MENU_TITLE && s.menu == MENU_CHALLENGES) {
+        draw_menu(band);
+      } else {
+        draw_hud(band);
+        draw_menu(band);
+      }
+      break;
+    case ST_CARD:
+      draw_card(band);
+      break;
+    case ST_FLY:
+      if (s.fly_done) draw_card(band);
+      break;
+    case ST_PLAY:
+      draw_hud(band);
+      if (s.chal.active >= 0) draw_challenge_hud(band);
+      draw_gap_popup(band);
+      if (s.banner_t > 0.0f) draw_banner(band);
+      break;
+  }
   if (s.debug) draw_debug(band);
   uint32_t t0 = platform_perf_micros();
   platform_present_rows(band->y0, band->h, band->px);
@@ -526,6 +1295,7 @@ static void emit_band(const surface_t *band, void *ctx) {
 }
 
 void game_render(void) {
+  if (s.state == ST_FLY && s.fly_done) s.card = CARD_FLY;
   render_scene();
   s.push_acc = 0;
   r_render(s.band_h, emit_band, NULL);
@@ -536,4 +1306,14 @@ void game_render(void) {
   s.render_us[s.perf_i] = total - s.push_acc;
   s.perf_i = (s.perf_i + 1) % PERF_FRAMES;
   s.frame_open = false;
+  if (s.state == ST_FLY && !s.fly_done) {
+    if (total > s.fly_worst_us) {
+      s.fly_worst_us = total;
+      s.fly_worst_frame = s.fly_frames;
+    }
+    s.fly_sum_us += total;
+    if (r_stats()->tris_queued > s.fly_max_tris)
+      s.fly_max_tris = r_stats()->tris_queued;
+    s.fly_frames++;
+  }
 }

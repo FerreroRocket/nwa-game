@@ -5,6 +5,7 @@
 # ("BAIL"); 1.5 s later the skater respawns standing still at the last
 # safe spot, behind where it bailed.
 # Golden images: tests/golden/bail_grab/, a shot every 4 frames.
+start lab
 seed 3
 2 OK down
 36 OK up

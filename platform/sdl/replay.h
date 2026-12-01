@@ -4,6 +4,9 @@
  *
  *   # comment (also allowed after an event)
  *   seed 12345          RNG seed passed to game_init (default 0)
+ *   start lab           skip the title: free skate in that level
+ *                       (game_start_level); without it, the game starts
+ *                       at its title screen like on the calculator
  *   30 RIGHT down       RIGHT is held from frame 30 ...
  *   60 RIGHT up         ... until frame 60 (frames 30..59)
  *   61 OK down
@@ -36,6 +39,7 @@ typedef struct {
 typedef struct {
   uint32_t seed;
   bool has_seed;
+  char start[16]; /* level to start in ("" = the title screen) */
   replay_event_t *events;
   size_t n_events;
   uint32_t total_frames;
@@ -60,7 +64,10 @@ typedef struct {
   uint32_t frame;
 } replay_writer_t;
 
-bool replay_writer_open(replay_writer_t *w, const char *path, uint32_t seed);
+/* start: the level the game skipped to (written as a `start` line), or
+ * NULL. */
+bool replay_writer_open(replay_writer_t *w, const char *path, uint32_t seed,
+                        const char *start);
 void replay_writer_push(replay_writer_t *w, buttons_t held);
 /* Writes "<frames> end" so the replay is as long as the recording. */
 void replay_writer_close(replay_writer_t *w);

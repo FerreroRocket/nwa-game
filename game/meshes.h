@@ -24,4 +24,9 @@ extern const mesh_t mesh_rider_foot;
 extern const mesh_t mesh_rider_upper_arm;
 extern const mesh_t mesh_rider_forearm;
 
+/* Challenge markers (open / completed): a diamond on a pole, origin on
+ * the ground. */
+extern const mesh_t mesh_marker_open;
+extern const mesh_t mesh_marker_done;
+
 #endif

@@ -2,6 +2,7 @@
 # from the side), then a kickflip: 2, then straight to 7. The board flips under
 # the tucked-up rider, is caught, and lands clean ("CLEAN +150").
 # Golden images: tests/golden/kickflip/, a shot every 3 frames.
+start lab
 seed 1
 2 OK down
 26 LEFT down

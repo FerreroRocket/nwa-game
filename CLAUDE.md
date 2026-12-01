@@ -19,6 +19,7 @@ SDL2 into `third_party/` (checksum-pinned).
 | `make all`     | all of the above. **Run before calling any change done.** |
 | `make run`     | install the `.nwa` on a calculator connected over USB |
 | `make ram-report` | device RAM layout and the biggest RAM users, from the linker map (`build/device/app.map`) |
+| `make bench` | frame-time benchmark: flies through the city, estimated worst N0120 frame, plus device RAM/flash |
 
 Toolchain on this machine (scoop): `arm-none-eabi-gcc` 15.2, MinGW-w64 `gcc`
 16.2, Node 26, GNU make 4.4.
@@ -28,7 +29,15 @@ Toolchain on this machine (scoop): `arm-none-eabi-gcc` 15.2, MinGW-w64 `gcc`
 ```
 game/            all game code; platform-independent C11
   game.h         the only interface backends call: game_init/update/render
-  game.c         input, scene drawing, debug readout
+  game.c         state machine (title, play, pause menu, challenge cards,
+                 fly-through benchmark), scene drawing, HUD, debug readout
+  level.h        level data types; level_data.c is generated from
+                 levels/*.lvl by tools/gen-level.py (don't edit)
+  park.c         collision over the current level: exact colliders (box,
+                 slope, quarter pipe, bowl corner), grind segments, all
+                 looked up through the level's coarse grid
+  challenge.c    gaps and challenge goals, checked each tick
+  save.c         save record (versioned, CRC) via platform_save_read/write
   tuning.h       every physics and camera tuning constant
   skater.c       board physics: push, carve, powerslide, friction, riding
                  the surfaces, pop, air, landing quality; grind lock-on and
@@ -39,8 +48,6 @@ game/            all game code; platform-independent C11
                  flip/spin + catch, combos across airs/grinds/manuals, score
   rig.c          rider skeleton: const poses + push keyframes, cross-fade,
                  two-bone IK, board held in the grabbing hand
-  park.c         park layout + colliders (exact shapes matching the meshes)
-                 + grind segments (rail, ledge edges, coping)
   camera.c       chase camera, kept out of geometry
   render/        software 3D: math3d (vec/mat4), raster (clip, queue,
                  banded fill, z-buffer, fog), mesh.h, surface.h (a band of
@@ -53,8 +60,13 @@ platform/
   common/        pure-C helpers shared by both backends (2× upscaler)
   eadk/          calculator backend: main(), keyboard, display push, timing
   sdl/           desktop backend: window, keyboard, replay, record, screenshots
-tests/           host unit tests, replays/*.txt, golden/ screenshots
-tools/           build helper scripts
+levels/          level sources (format: levels/README.md): lab.lvl (the
+                 test park all physics tests and old replays use),
+                 city.lvl (the game's world)
+tests/           host unit tests, replays/*.txt, golden/ screenshots,
+                 bench.c (frame-time cost model)
+tools/           build helper scripts, gen-level.py (+ its tests),
+                 montage.py (tile screenshots into one sheet)
 assets/          icon.png (55×56) and other original assets
 ```
 
@@ -86,6 +98,13 @@ assets/          icon.png (55×56) and other original assets
 - Floats must give the same bits on every desktop (goldens): use
   `m_sinf`/`m_cosf` from `game/render/math3d.h`, not libm trig; the host
   build uses `-ffp-contract=off`.
+- Frame time: `make test` runs `build/test/bench city`, an estimate of the
+  worst N0120 frame from counted work (cost model and its calibration in
+  `tests/bench.c`). On the calculator, the title menu's FLY-THROUGH TEST
+  times the same path with the real clock: the ground truth.
+- Saves: EADK 1.0.0 has no storage API, so on the calculator the save
+  lasts only while the app runs; desktop writes `save.dat` (`--save`),
+  replays never touch a file.
 - If the game needs a new capability (e.g. save data), add it to
   `platform/platform.h` and implement it in **both** backends.
 
@@ -101,6 +120,8 @@ build/desktop/game --record captures/new.txt
 ```
 
 Then view the PNGs (Read tool). `captures/` and `shots/` are gitignored.
+Replays start at the title screen unless they say `start lab` (or
+`--start LEVEL`): free skate in that level. All physics replays use the lab.
 Replay format (documented in `platform/sdl/replay.h`): one event per line,
 `<frame> <KEY> down|up` (keys `LEFT UP DOWN RIGHT OK BACK SHIFT ALPHA EXE`
 and `0`-`9`),

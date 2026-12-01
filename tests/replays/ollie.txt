@@ -2,6 +2,7 @@
 # (the fastest flick, so the highest pop), land clean and roll on. Readout
 # on (SHIFT, frame 1): its KEYS line shows the keys and the stick.
 # Golden images: tests/golden/ollie/, a shot every 5 frames.
+start lab
 seed 1
 1 SHIFT down
 2 SHIFT up

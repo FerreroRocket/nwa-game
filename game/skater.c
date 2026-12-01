@@ -41,9 +41,10 @@ static vec3_t ortho_dir(vec3_t n, vec3_t a, vec3_t b, vec3_t c) {
 static bool find_ground(vec3_t p, vec3_t up, park_hit_t *out) {
   const float min_cos = m_cosf(SNAP_MAX_TURN);
   bool found = false;
-  for (int id = 0; id < SURF_COUNT; id++) {
-    park_hit_t h;
-    if (!park_surface(id, p, &h)) continue;
+  park_hit_t hits[PARK_MAX_HITS];
+  int n = park_surfaces(p, hits, PARK_MAX_HITS);
+  for (int i = 0; i < n; i++) {
+    park_hit_t h = hits[i];
     if (h.dist > SNAP_ABOVE || h.dist < -SNAP_BELOW) continue;
     if (v3_dot(h.normal, up) < min_cos) continue;
     if (!found || h.dist < out->dist) {
@@ -59,9 +60,11 @@ static bool find_ground(vec3_t p, vec3_t up, park_hit_t *out) {
  * job, not a landing). */
 static bool find_landing(vec3_t p, vec3_t v, park_hit_t *out) {
   bool found = false;
-  for (int id = 0; id < SURF_COUNT; id++) {
-    park_hit_t h;
-    if (!park_surface(id, p, &h) || h.dist >= 0.0f) continue;
+  park_hit_t hits[PARK_MAX_HITS];
+  int n = park_surfaces(p, hits, PARK_MAX_HITS);
+  for (int i = 0; i < n; i++) {
+    park_hit_t h = hits[i];
+    if (h.dist >= 0.0f) continue;
     float vn = v3_dot(v, h.normal);
     if (vn >= 0.0f || h.dist < vn * TICK_DT - 0.02f) continue;
     if (!found || h.dist < out->dist) {
@@ -251,9 +254,10 @@ static bool loose_step(vec3_t *p, vec3_t *v, float lift, float bounce,
   park_walls(&q, v, 0.2f, WALL_BOUNCE);
   park_hit_t best = {0};
   bool found = false;
-  for (int id = 0; id < SURF_COUNT; id++) {
-    park_hit_t h;
-    if (!park_surface(id, q, &h)) continue;
+  park_hit_t hits[PARK_MAX_HITS];
+  int n = park_surfaces(q, hits, PARK_MAX_HITS);
+  for (int i = 0; i < n; i++) {
+    park_hit_t h = hits[i];
     float d = h.dist - lift;
     if (d >= 0.0f || d < -0.4f) continue;
     if (!found || h.dist > best.dist) {
@@ -324,9 +328,13 @@ static int find_grind(const skater_t *sk, vec3_t p, vec3_t v) {
   float hs = m_sqrtf(v.x * v.x + v.z * v.z);
   int best = -1;
   float best_d = 0.0f;
-  for (int i = 0; i < PARK_SEGS; i++) {
-    const park_seg_t *g = &k_park_segs[i];
-    if (g->flags & PARK_SEG_LIP) continue;
+  const uint16_t *near;
+  int n_near = park_segs_near(p, &near);
+  for (int k = 0; k < n_near; k++) {
+    int i = near[k];
+    park_seg_t seg = park_seg(i);
+    const park_seg_t *g = &seg;
+    if (g->flags & SEG_LIP) continue;
     if (i == sk->relock_seg && sk->relock_t > 0.0f) continue;
     vec3_t d = v3_sub(g->b, g->a);
     float len = v3_length(d);
@@ -354,7 +362,8 @@ static int find_grind(const skater_t *sk, vec3_t p, vec3_t v) {
  * board had along it, the board squared up to it (along or across). */
 static void lock_grind(skater_t *sk, int i, vec3_t p, vec3_t v) {
   const vec3_t up = {0.0f, 1.0f, 0.0f};
-  const park_seg_t *g = &k_park_segs[i];
+  park_seg_t seg = park_seg(i);
+  const park_seg_t *g = &seg;
   vec3_t u = v3_normalize(v3_sub(g->b, g->a));
   vec3_t c = v3_add(g->a, v3_scale(u, v3_dot(v3_sub(p, g->a), u)));
   vec3_t across = v3_normalize(v3_cross(up, u));
@@ -384,7 +393,8 @@ static void lock_grind(skater_t *sk, int i, vec3_t p, vec3_t v) {
  * or dropping off to the side (side > 0). */
 static void leave_grind(skater_t *sk, float pop, bool to_side) {
   const vec3_t up = {0.0f, 1.0f, 0.0f};
-  const park_seg_t *g = &k_park_segs[sk->grind];
+  park_seg_t seg = park_seg(sk->grind);
+  const park_seg_t *g = &seg;
   vec3_t u = v3_normalize(v3_sub(g->b, g->a));
   vec3_t across = v3_normalize(v3_cross(up, u));
   if (pop > 0.0f) {
@@ -404,7 +414,8 @@ static void leave_grind(skater_t *sk, float pop, bool to_side) {
 
 static void grind_step(skater_t *sk, skater_input_t in, float steer) {
   const float dt = TICK_DT;
-  const park_seg_t *g = &k_park_segs[sk->grind];
+  park_seg_t seg = park_seg(sk->grind);
+  const park_seg_t *g = &seg;
   vec3_t d = v3_sub(g->b, g->a);
   float len = v3_length(d);
   vec3_t u = v3_scale(d, 1.0f / len);
