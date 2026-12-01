@@ -3395,8 +3395,9 @@ static void test_spins_and_flips(void) {
          "bails %u\n", t, combo, sk->land_quality, sk->bails);
   CHECK(sk->bails == 0 && sk->land_quality == LAND_CLEAN);
   CHECK(strstr(combo, "FRONTFLIP") && strstr(combo, "MELON"));
-  /* Held, the flip keeps going round: double and triple backflips off
-   * the mega ramp, landed clean, named and scored by their turns. */
+  /* Held, the flip keeps going round at the same rate: a double backflip
+   * off the mega ramp, landed clean; a triple needs more air than it
+   * gives (bails, under-rotated). */
   static const char *k_multi[] = {"DOUBLE BACKFLIP", "TRIPLE BACKFLIP"};
   for (int i = 0; i < 2; i++) {
     s_flips = 2 + i;
@@ -3406,8 +3407,12 @@ static void test_spins_and_flips(void) {
     printf("mega ramp, indy + DOWN held for %d turns: %d frames of air, %s, "
            "quality %d, bails %u, %u points\n", s_flips, t, combo,
            sk->land_quality, sk->bails, game_tricks()->last_award);
-    CHECK(strstr(combo, k_multi[i]) && sk->bails == 0);
-    CHECK(sk->land_quality == LAND_CLEAN && game_tricks()->combo_n == 2);
+    if (i == 0) {
+      CHECK(strstr(combo, k_multi[i]) && sk->bails == 0);
+      CHECK(sk->land_quality == LAND_CLEAN && game_tricks()->combo_n == 2);
+    } else {
+      CHECK(sk->bails == 1 && sk->bail_reason == BAIL_FLIP);
+    }
   }
   /* No limit: dropped from 60 m over the plaza, five turns held: named a
    * quad, scored one more turn on top. */
@@ -3513,15 +3518,15 @@ static void test_replay_air_control(void) {
     CHECK(k->landings == 1 && k->land_quality == LAND_CLEAN);
     CHECK(tr->last_award > 0);
   }
-  /* triple_backflip: DOWN held through three turns off the mega ramp */
-  n = run_replay("tests/replays/triple_backflip.txt");
+  /* double_backflip: DOWN held into the second turn off the mega ramp */
+  n = run_replay("tests/replays/double_backflip.txt");
   k = &s_replay_sk[n ? n - 1 : 0];
-  printf("triple_backflip: %s, quality %d, %u points\n",
+  printf("double_backflip: %s, quality %d, %u points\n",
          game_tricks()->combo_n ? k_tricks[game_tricks()->combo[0]].name : "-",
          k->land_quality, game_tricks()->last_award);
   CHECK(n == 275 && k->bails == 0 && k->land_quality == LAND_CLEAN);
   CHECK(game_tricks()->combo_n == 2 &&
-        game_tricks()->combo[0] == TRICK_TRIPLE_BACKFLIP);
+        game_tricks()->combo[0] == TRICK_DOUBLE_BACKFLIP);
   /* flip_bail: the flip started too late: a bail for it */
   n = run_replay("tests/replays/flip_bail.txt");
   k = &s_replay_sk[n ? n - 1 : 0];

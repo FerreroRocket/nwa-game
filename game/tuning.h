@@ -141,7 +141,7 @@
  * each turn past four scores FLIP_EXTRA_SCORE more). Landing with the
  * flip unfinished by more than LAND_FLIP_SLACK is a bail; less is
  * SKETCHY. */
-#define BODY_FLIP_RATE 11.0f
+#define BODY_FLIP_RATE 9.0f
 #define BODY_FLIP_PIVOT 0.8f
 #define FLIP_EXTRA_SCORE 1000.0f
 #define LAND_FLIP_SLACK DEG2RAD(30.0f)
