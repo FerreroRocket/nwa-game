@@ -515,9 +515,9 @@
   round with no limit: each turn starts as the last ends, all at the same
   rate, `BODY_FLIP_RATE` 9 rad/s (0.7 s a turn). Tried and dropped (the
   user: constant, and 9 felt right): a faster tuck after the first turn,
-  then 11 rad/s for everything. So the mega ramp (~2 s of air) fits a
-  double (1.4 s); a triple there bails under-rotated (tested); bigger
-  drops fit more. A tap
+  then 11 rad/s for everything. So the mega ramp's main lip (~2 s of
+  air) fits a double (1.4 s); a triple there bails under-rotated
+  (tested). The steep lip (below) fits a triple. A tap
   is still one flip. Named FRONTFLIP/BACKFLIP, DOUBLE (1,200), TRIPLE
   (2,000), QUAD (3,000) + 1,000 a turn beyond. Once flipping, holding the
   key continues without the grab. Tests: double off the mega ramp clean,
@@ -526,6 +526,20 @@
   checked by eye, no readout so the trick name shows). Fixed: gap popups said "MEGA GAP
   GAP!" (names ending in GAP no longer get another). `flip_bail` starts
   its flip 4 frames later than before (a clearer under-rotation).
+- 2026-12-01: **Mega ramp: a second, steep lip.** The kicker is split:
+  the main lip (45 degrees, 2.4 m) keeps z -36..-28, straight down the
+  middle of the roll-in; the south 4 m (z -28..-24) is a steeper,
+  taller lip (60 degrees, 3.25 m, r 6.5, blue). Steer right on the
+  roll-in to take it: 2.2-2.4 s of air (main lip ~2 s), coming down
+  short on the deck or the top of the landing. A triple backflip fits
+  with three pushes (clean; with fewer, sketchy). Tests: 1-4 pushes off
+  it land safely (x > -204, on the deck/landing top), the triple lands
+  clean; MEGA GAP, GIANT GRAB and the rollback runs unchanged. Replay
+  `triple_backflip` (steered onto the steep lip, indy + triple, 4,557;
+  golden checked by eye). The roll-in is only 12 m wide: steering
+  there at speed is touchy (a long carve runs off its south edge).
+  Play queue peak 897 -> 926 of 1280; estimated worst frame 26.1 ms
+  (unchanged); binary 351.7 KB.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 

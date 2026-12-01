@@ -1,0 +1,22 @@
+# A triple backflip off the mega ramp's steep lip. From the top of the
+# tower: hold OK for the pushes, steer right on the roll-in and back
+# straight to line up on the steep, taller south lip (blue), off it; in
+# the much longer air an indy (0 + 6) and DOWN held: the backflip goes
+# round three times (DOWN let go during the third), the grab let go once
+# it's round, landed clean at the top of the landing.
+# Golden images: tests/golden/triple_backflip/, a shot every 4 frames.
+start city:megatop
+seed 1
+2 OK down
+60 OK up
+70 RIGHT down
+82 RIGHT up
+90 LEFT down
+102 LEFT up
+197 0 down
+197 6 down
+197 DOWN down
+242 DOWN up
+261 6 up
+261 0 up
+300 end

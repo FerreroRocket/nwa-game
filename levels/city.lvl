@@ -233,12 +233,18 @@ floor rect=-177,-24,-176,-18 mat=yellow
 floor rect=-272,-18,-176,-17 mat=yellow
 
 # The mega ramp, west to east along z -36..-24: a 20 m start tower, a
-# 34 m roll-in (30 degrees), a 2.4 m kicker (45 degrees), an 18 m gap to
+# 34 m roll-in (30 degrees), a 2.4 m kicker (45 degrees; a steep 3.25 m lip
+# beside it, below), an 18 m gap to
 # a 6 m landing deck and its 18 m landing, a 10 m run-out, and a giant
 # quarter pipe (6 m transition, 1 m of vert, 20 m wide).
 box rect=-282,-36,-270,-24 top=20 mat=scaffold
 slope rect=-270,-36,-236,-24 y=0,20 up=w mat=ramp
-qp rect=-222,-36,-216,-24 face=w r=8 h=2.4 mat=ramp
+# Two lips side by side: the main one (45 degrees, 2.4 m; straight down
+# the middle of the roll-in) and, on the south side, a steeper, taller
+# one (60 degrees, 3.25 m, blue): a higher, longer air (room for a triple
+# backflip) that comes down short, at the top of the landing.
+qp rect=-222,-36,-216,-28 face=w r=8 h=2.4 mat=ramp
+qp rect=-222,-28,-216,-24 face=w r=6.5 h=3.25 mat=blue
 box rect=-204,-36,-198,-24 top=6 mat=ramp
 # A backstop on the deck's far edge: rolling back up the landing you ride
 # up it and come back down (its top is vertical, so it never throws you

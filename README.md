@@ -62,7 +62,9 @@ rendering at 30 fps.
   going up for a higher air. Hold **Up** as you leave the lip (or just
   after) to air out onto the deck instead.
 - **Flips:** grabbing in the air, **Up** starts a frontflip and **Down**
-  a backflip. Let go of the grab before landing, and land it round.
+  a backflip; keep holding for a double, triple, ... Let go of the grab
+  before landing, and land it round. The mega ramp's blue south lip is
+  steeper: more air, room for a triple.
 - **Combos** run across airs, grinds and manuals until you roll away.
 - **Landing:** clean within about 30 degrees of upright and lined up,
   sketchy a bit beyond (or a flip only just round). **Bails:** landing

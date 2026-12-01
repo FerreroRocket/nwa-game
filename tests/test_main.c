@@ -3363,6 +3363,52 @@ static buttons_t keys_multi_backflip(int t, const skater_t *sk) {
   return b;
 }
 
+/* The mega ramp from the tower with `pushes`, steered onto the steep
+ * south lip (z -28..-24) on the roll-in; `flips` backflip turns held
+ * (0: none) with an indy. Returns the frames in the air. */
+static int steep_lip_run(int pushes, int flips, char *combo, size_t len) {
+  s_save_len = 0;
+  (game_init)(0);
+  CHECK(game_start_level("city:megatop"));
+  int air_t = 0, f;
+  for (f = 0; f < 30 * 14; f++) {
+    const skater_t *sk = game_skater();
+    buttons_t held = 0;
+    bool air = !sk->grounded && sk->grind < 0 && !skater_bailing(sk);
+    if (air) {
+      bool turning = sk->body_flip != sk->body_flip_to;
+      if (flips && air_t >= 1 && (air_t <= 2 || turning)) {
+        held = BTN_NUM(0) | BTN_NUM(6);
+        if (sk->flip_turns < flips) held |= BTN_DOWN;
+      }
+      air_t++;
+    } else if (air_t > 3) {
+      break;
+    } else if (sk->pos.x < -270.0f) {
+      if ((int)sk->pushes < pushes && sk->push_t < 0.0f) held = BTN_OK;
+    } else if (sk->pos.x < -230.0f) {
+      /* on the roll-in: line up on z -26 (south = RIGHT facing east) */
+      float want = 0.25f * (-26.0f - sk->pos.z);
+      want = want > 0.12f ? 0.12f : want < -0.12f ? -0.12f : want;
+      float head = m_atan2f(sk->vel.z, sk->vel.x);
+      if (head < want - 0.02f) held = BTN_RIGHT;
+      if (head > want + 0.02f) held = BTN_LEFT;
+    }
+    if (getenv("JUMP_TRACE") && f % 3 == 0)
+      printf("  %d: x %.1f y %.1f z %.1f v %.1f g%d air %d\n", f, sk->pos.x,
+             sk->pos.y, sk->pos.z, skater_speed(sk), sk->grounded, air_t);
+    game_frame(held);
+  }
+  for (int i = 0; i < 4; i++) game_frame(0);
+  const tricks_t *tr = game_tricks();
+  combo[0] = '\0';
+  for (int i = 0; i < tr->combo_n; i++) {
+    if (i) strncat(combo, " + ", len - strlen(combo) - 1);
+    strncat(combo, k_tricks[tr->combo[i]].name, len - strlen(combo) - 1);
+  }
+  return air_t;
+}
+
 /* Air control: body spins named by their 180s, landing fakie after a
  * 180; a grab + DOWN backflip (and UP frontflip) off the big jump landed
  * clean; one started too late bails (under-rotated). */
@@ -3414,6 +3460,26 @@ static void test_spins_and_flips(void) {
       CHECK(sk->bails == 1 && sk->bail_reason == BAIL_FLIP);
     }
   }
+  /* The mega ramp's steep south lip: a longer air, landed safely on
+   * the deck or the top of the landing from any run-up, and with three
+   * pushes room for a triple backflip, landed clean. */
+  for (int pushes = 1; pushes <= 4; pushes++) {
+    t = steep_lip_run(pushes, 0, combo, sizeof combo);
+    sk = game_skater();
+    printf("mega ramp, steep lip, %d push%s: %d frames of air, landed x "
+           "%.1f y %.1f, quality %d, bails %u\n", pushes,
+           pushes > 1 ? "es" : "", t, sk->pos.x, sk->pos.y,
+           sk->land_quality, sk->bails);
+    CHECK(t >= 64 && sk->bails == 0 && sk->pos.x > -204.0f);
+    CHECK(sk->pos.y > 4.5f); /* on the deck or the landing's top */
+  }
+  t = steep_lip_run(3, 3, combo, sizeof combo);
+  sk = game_skater();
+  printf("mega ramp, steep lip, indy + triple backflip: %d frames of air, "
+         "%s, quality %d, bails %u, %u points\n", t, combo,
+         sk->land_quality, sk->bails, game_tricks()->last_award);
+  CHECK(strstr(combo, "TRIPLE BACKFLIP") && sk->bails == 0);
+  CHECK(sk->land_quality == LAND_CLEAN);
   /* No limit: dropped from 60 m over the plaza, five turns held: named a
    * quad, scored one more turn on top. */
   s_save_len = 0;
@@ -3527,6 +3593,15 @@ static void test_replay_air_control(void) {
   CHECK(n == 275 && k->bails == 0 && k->land_quality == LAND_CLEAN);
   CHECK(game_tricks()->combo_n == 2 &&
         game_tricks()->combo[0] == TRICK_DOUBLE_BACKFLIP);
+  /* triple_backflip: off the steep lip, three turns held */
+  n = run_replay("tests/replays/triple_backflip.txt");
+  k = &s_replay_sk[n ? n - 1 : 0];
+  printf("triple_backflip: %s, quality %d, %u points\n",
+         game_tricks()->combo_n ? k_tricks[game_tricks()->combo[0]].name : "-",
+         k->land_quality, game_tricks()->last_award);
+  CHECK(n == 300 && k->bails == 0 && k->land_quality == LAND_CLEAN);
+  CHECK(game_tricks()->combo_n == 2 &&
+        game_tricks()->combo[0] == TRICK_TRIPLE_BACKFLIP);
   /* flip_bail: the flip started too late: a bail for it */
   n = run_replay("tests/replays/flip_bail.txt");
   k = &s_replay_sk[n ? n - 1 : 0];
