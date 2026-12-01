@@ -53,10 +53,9 @@ rendering at 30 fps.
 - **Manuals:** hold 2 (manual) or 8 (nose manual) on the ground, or land
   holding it. Left/Right balance; let go to finish, or flick out of it.
   The camera swings round to the side.
-- **Bowls and half pipes:** hold **Up** on the way down each wall to
-  pump and gain speed; ollie (flick) near the top of a wall going up for
-  a higher air. Airs out of a bowl, straight or at an angle, come back
-  down into it.
+- **Bowls and half pipes:** You can gain speed with air time, doing more
+- complex tricks and landing well gives you a bigger speed boost from the
+- automatic pump you get when you land. 
 - **Combos** run across airs, grinds and manuals until you roll away.
 - **Bails:** landing tilted, sideways, with the board not caught or still
   grabbed, losing your balance, or hitting a wall, lamp post or tree
