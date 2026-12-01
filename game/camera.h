@@ -15,6 +15,8 @@ typedef struct {
   float vert_side; /* +1 / -1: which way the camera swings for it */
   float manual;   /* 0 .. 1, eased: manualling */
   float manual_side; /* +1 / -1: which way the camera swings for it */
+  float flip;     /* 0 .. 1, eased: in an air with a body flip */
+  float flip_side; /* +1 / -1: which way the camera swings for it */
   vec3_t focus;   /* point looked at, lagged */
   vec3_t ideal;   /* lagged position, before collision */
   vec3_t eye;     /* final position: ideal, moved out of geometry */

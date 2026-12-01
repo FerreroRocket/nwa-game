@@ -503,6 +503,13 @@
   TEST frame 15-21 ms, occasionally up to 25 (render 9-13 ms, push 6-7
   ms), vs the estimate of 18.7 average / 26.1 worst: the cost model is
   close, slightly pessimistic. RAM readout 63/149 KB.
+- 2026-12-01: In an air with a body flip the camera swings 75 degrees
+  (`CAM_FLIP_SWING`, eased over 0.1 s; about 60 reached in practice)
+  round to the side the rider faces, so the flip turns across the view
+  (from behind it was end-on); it replaces a vert air's swing rather
+  than adding to it, and eases back over 0.3 s after landing. Test:
+  swing reached in the air, back within 10 degrees after, camera clear.
+  Goldens `backflip`, `flip_bail` re-recorded and checked by eye.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -568,9 +575,8 @@ To do:
   as before: a half pipe needs ~8.5 m/s at its bottom to reach the lip,
   so get speed on the run-in (the park half pipe's open ends, a deck).
 - Body flips turn about the board's axle axis (nose over for a
-  frontflip, back over the tail for a backflip; mirrored fakie). From
-  the chase camera behind the rotation is end-on (foreshortened); a side
-  swing like the vert airs' would show it better. The lip-air auto-turn finishes an under-rotated spin, so spins
+  frontflip, back over the tail for a backflip; mirrored fakie); the
+  camera swings to the side for them. The lip-air auto-turn finishes an under-rotated spin, so spins
   off a vert wall are easy; on jumps it doesn't help.
 
 - Calculator saves rely on the community NumWorks Extapp Storage

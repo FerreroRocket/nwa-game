@@ -3391,6 +3391,34 @@ static void test_spins_and_flips(void) {
   park_set_level(&k_level_lab);
 }
 
+/* A body flip swings the camera round to the side (the flip turns
+ * across the view), and back after landing; it stays clear of the
+ * geometry throughout. A popped air over the lab's flat, flip at once. */
+static void test_cam_flip_swing(void) {
+  sim_t m;
+  sim_reset(&m, 0.0f, 20.0f, 0.0f); /* the lab's open flat, facing -z */
+  m.sk.grounded = false;
+  m.sk.pos.y = 2.0f;
+  m.sk.vel = v3(0.0f, 4.0f, -5.0f);
+  float max_off = 0.0f;
+  for (int i = 0; i < 4 * TICK_HZ; i++) {
+    skater_input_t in = inp(false, false, false, false);
+    in.flip = i == 0 ? 1 : 0;
+    sim_run(&m, TICK_DT, in);
+    /* camera's view direction vs the travel (-z), horizontally */
+    vec3_t d = v3_sub(m.cam.focus, m.cam.eye);
+    float off = fabsf(m_atan2f(-d.x, -d.z));
+    if (!m.sk.grounded && off > max_off) max_off = off;
+  }
+  vec3_t d = v3_sub(m.cam.focus, m.cam.eye);
+  float end = fabsf(m_atan2f(-d.x, -d.z));
+  printf("camera, body flip: swung %.0f deg in the air, %.0f deg 3 s after "
+         "landing\n", max_off * 57.3f, end * 57.3f);
+  CHECK(m.sk.landings == 1 && m.sk.bails == 0);
+  CHECK(max_off > DEG2RAD(55.0f) && end < DEG2RAD(10.0f));
+  CHECK(m.cam_bad == 0);
+}
+
 /* The air-control replays (tests/replays/, goldens checked by eye). */
 static void test_replay_air_control(void) {
   /* bowl_airout: UP off the far wall's lip: lands on the deck, clean */
@@ -3713,6 +3741,7 @@ int main(int argc, char **argv) {
   RUN(test_lip_ollie);
   RUN(test_spins_and_flips);
   RUN(test_replay_air_control);
+  RUN(test_cam_flip_swing);
   RUN(test_lift_and_teleport);
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;

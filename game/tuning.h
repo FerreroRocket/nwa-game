@@ -343,6 +343,13 @@
  * raised nose or tail is seen more side on; back once it ends. */
 #define CAM_MANUAL_SWING DEG2RAD(50.0f)
 #define CAM_MANUAL_LAG 0.3f
+/* In an air with a body flip the camera swings CAM_FLIP_SWING round to
+ * the side the rider faces (eased over CAM_FLIP_LAG: the flip only takes
+ * 0.7 s), so the flip turns across the view instead of toward it; back
+ * over CAM_FLIP_BACK_LAG after landing. */
+#define CAM_FLIP_SWING DEG2RAD(75.0f)
+#define CAM_FLIP_LAG 0.1f
+#define CAM_FLIP_BACK_LAG 0.3f
 #define CAM_FOVY_DEG 60.0f
 #define CAM_NEAR 0.3f
 
