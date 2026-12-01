@@ -1,4 +1,4 @@
-# Proto (working title)
+# Skate
 
 A game for the NumWorks N0120 calculator, built as an external app (`.nwa`)
 in C with EADK, with an SDL2 desktop build of the same code.
@@ -30,7 +30,8 @@ rendering at 30 fps.
   library (vendored in `platform/eadk/extapp_storage/`) to keep its save
   in the calculator's file storage, next to Python scripts, as
   `proto.a.sav` and `proto.b.sav` (two copies: a save only ever replaces
-  the older one). Checked on an N0120: the save survives turning the
+  the older one; named after the game's old working title, kept so
+  existing saves still load). Checked on an N0120: the save survives turning the
   calculator off and on. It lives in Epsilon's RAM storage like scripts
   do, so a reset or a firmware update may clear it. If the storage can't
   be found safely (another model or firmware), the title says "NO

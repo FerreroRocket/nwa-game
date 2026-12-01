@@ -579,6 +579,11 @@
   m and 55 m up) rides up it and comes back, no bails. Test spawn
   `pipeend`, replay `backwall_qp` (golden checked by eye). Fly-through
   queue peak 972 of 1408.
+- 2026-12-01: The game is called **Skate** (was the placeholder Proto):
+  `GAME_TITLE` (calculator home screen, desktop window) and the title
+  screen. The calculator save records keep their names
+  (`proto.a.sav`, `proto.b.sav`) so existing saves still load. Goldens
+  showing the title screen re-recorded.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -801,5 +806,4 @@ To do:
   depends on where npx cached nwlink. The `.bin` and the stripped code don't.
 - CI builds the `.nwa` but doesn't upload it as an artifact.
 - CI uses Arm GCC 14.2; local is 15.2. Device binaries differ slightly.
-- Game name is the placeholder `Proto` (`GAME_TITLE` in `game/game.h`).
 - `LICENSE` is the sample's BSD licence. Choose a licence for the project.

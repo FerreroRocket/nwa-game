@@ -4,9 +4,9 @@
 
 #include "../platform/platform.h"
 
-/* Name shown on the calculator home screen and in the desktop window title.
- * Placeholder until the game is named. */
-#define GAME_TITLE "Proto"
+/* Name shown on the calculator home screen and in the desktop window title
+ * (the title screen draws it too: draw_title in game.c). */
+#define GAME_TITLE "Skate"
 
 /* Called once at startup. All randomness must derive from seed so that
  * replays are deterministic. */

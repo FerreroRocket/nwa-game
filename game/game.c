@@ -1438,7 +1438,7 @@ static void draw_card(const surface_t *sf) {
 
 static void draw_title(const surface_t *sf) {
   /* The name, big, over the city. */
-  static const char *const name = "PROTO";
+  static const char *const name = "SKATE";
   const int scale = 5;
   int w = text_width(name) * scale;
   int x = (FB_W - w) / 2, y = 14;
