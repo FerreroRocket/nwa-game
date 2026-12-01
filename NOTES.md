@@ -345,6 +345,11 @@
   16 outside views of the bowls, a city crack count. R_MAX_TRIS 768 (peak
   687). Estimated worst frame 23.0 ms (was 21.3: the extra floor);
   static RAM 45,320 B; binary 253 KB (still 4 sectors).
+- 2026-12-01: The big bowl (mega area) is sunk too: a 4.5 m pit, deck
+  flush with the ground, its bank removed; spawn and marker at ground
+  level. Tests extended (36 approach runs, 24 outside views; crack checks
+  below the horizon band, where the ground cut off at the draw distance
+  can legitimately show a lone sky pixel). City cracks 10 -> 4.
 
 ## Known issues / open questions
 
@@ -365,9 +370,8 @@
 - After the giant quarter the rider rolls back west toward the landing
   and has to steer onto the return lane (south) to reach the lift.
 - Trees and lamps have no collision (the camera can pass through them).
-- About 10 one-pixel cracks remain over the city fly-through, where
-  neighbouring solids meet without shared vertices (e.g. the big bowl's
-  bank against its deck). The big bowl is still raised (not sunk).
+- About 4 one-pixel cracks remain over the city fly-through, where
+  neighbouring solids meet without shared vertices.
 - "End to end" grinds allow 1.5 m of slack at each end (the lock-on needs
   the board coming down, so a lock right at the end is hard).
 - The big jump needs a run-up of about two pushes on its deck; one push

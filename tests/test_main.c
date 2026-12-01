@@ -2180,12 +2180,12 @@ static void test_lift_and_teleport(void) {
   park_set_level(&k_level_lab);
 }
 
-/* Isolated sky-coloured pixels (all four neighbours something else) in a
- * frame: hairline cracks the sky shows through. */
-static int count_cracks(color_t fb[FB_H][FB_W]) {
+/* Isolated sky-coloured pixels (all four neighbours something else) in
+ * rows y0 and below: hairline cracks the sky shows through. */
+static int count_cracks(color_t fb[FB_H][FB_W], int y0) {
   const color_t sky = RGB565(150, 190, 230); /* game.c SKY */
   int n = 0;
-  for (int y = 1; y < FB_H - 1; y++)
+  for (int y = y0 > 1 ? y0 : 1; y < FB_H - 1; y++)
     for (int x = 1; x < FB_W - 1; x++)
       n += fb[y][x] == sky && fb[y - 1][x] != sky && fb[y + 1][x] != sky &&
            fb[y][x - 1] != sky && fb[y][x + 1] != sky;
@@ -2206,6 +2206,9 @@ static void test_sunken_bowls(void) {
       {127.0f, 21.0f, M_PI_F},         /* rectangle bowl, from the north */
       {112.8f, 33.0f, -0.5f * M_PI_F}, /* rectangle bowl, from the west */
       {141.0f, 45.0f, 0.6f},           /* rectangle bowl, at a corner */
+      {-190.0f, 30.0f, -0.5f * M_PI_F + M_PI_F}, /* big bowl, from the east */
+      {-215.0f, 5.0f, M_PI_F},         /* big bowl, from the north */
+      {-232.0f, 50.0f, -0.70f},        /* big bowl, at an angle */
   };
   int below = 0, cam_bad = 0, dropped = 0;
   for (unsigned r = 0; r < sizeof k_runs / sizeof k_runs[0]; r++) {
@@ -2219,42 +2222,49 @@ static void test_sunken_bowls(void) {
       for (int i = 0; i < 40; i++) {
         sim_run(&m, 0.25f, inp(i < pushes * 4, false, false, false));
         if (m.sk.pos.y < lowest) lowest = m.sk.pos.y;
-        below += m.sk.pos.y < -2.01f;
+        below += m.sk.pos.y < (k_runs[r].x < 0.0f ? -4.51f : -2.01f);
       }
-      dropped += lowest < -1.9f;
-      if (getenv("SIM_TRACE") && lowest >= -1.9f)
+      float floor_y = k_runs[r].x < 0.0f ? -4.5f : -2.0f;
+      dropped += lowest < floor_y + 0.1f;
+      if (getenv("SIM_TRACE") && lowest >= floor_y + 0.1f)
         printf("run %u pushes %d: ended %.1f %.1f %.1f v %.1f bails %u\n", r, pushes, m.sk.pos.x, m.sk.pos.y, m.sk.pos.z, v3_length(m.sk.vel), m.sk.bails);
       cam_bad += m.cam_bad + m.below_ground;
     }
   }
-  printf("sunken bowls: %d of 24 runs reached the floor, %d below it, "
+  printf("sunken bowls: %d of 36 runs reached the floor, %d below it, "
          "%d camera/ground faults\n", dropped, below, cam_bad);
-  CHECK(below == 0 && cam_bad == 0 && dropped == 24);
+  CHECK(below == 0 && cam_bad == 0 && dropped == 36);
   /* The ground really is open over the pits, and only there. */
-  CHECK(park_in_hole(v3(160.0f, 0.0f, 35.0f)) &&
+  CHECK(park_in_hole(v3(-215.0f, 0.0f, 30.0f)) &&
+        park_in_hole(v3(160.0f, 0.0f, 35.0f)) &&
         park_in_hole(v3(127.0f, 0.0f, 33.0f)) &&
         !park_in_hole(v3(150.0f, 0.0f, 0.0f)));
   park_hit_t h;
   CHECK(!park_surface(SURF_GROUND, v3(160.0f, 0.0f, 35.0f), &h));
   /* Seen from all round, from outside: not a single crack. */
   static color_t fb[FB_H][FB_W];
-  static const float k_bowls[2][2] = {{160.0f, 35.0f}, {127.0f, 33.0f}};
+  static const float k_bowls[3][3] = {
+      {160.0f, 35.0f, 11.0f}, {127.0f, 33.0f, 11.0f}, {-215.0f, 30.0f, 19.0f}};
   int cracks = 0;
-  for (int b = 0; b < 2; b++) {
+  for (int b = 0; b < 3; b++) {
     for (int k = 0; k < 8; k++) {
       float a = (float)k * (M_PI_F / 4.0f);
-      float x = k_bowls[b][0] + 11.0f * m_sinf(a);
-      float z = k_bowls[b][1] + 11.0f * m_cosf(a);
+      float x = k_bowls[b][0] + k_bowls[b][2] * m_sinf(a);
+      float z = k_bowls[b][1] + k_bowls[b][2] * m_cosf(a);
       if (z > 44.5f) z = 44.5f; /* inside the park's south fence */
       (game_init)(0);
       game_start_level("city");
       game_debug_place(x, 0.0f, z, a); /* facing the bowl */
       for (int f = 0; f < 30; f++) game_frame(0);
       CHECK(render_game(fb));
-      cracks += count_cracks(fb);
+      /* below the horizon band: at the horizon the ground is cut off at
+       * the draw distance, and a lone sky pixel there is real */
+      int c = count_cracks(fb, FB_H / 2);
+      if (c && getenv("SIM_TRACE")) printf("crack view bowl %d dir %d\n", b, k);
+      cracks += c;
     }
   }
-  printf("sunken bowls seen from outside: %d cracks in 16 views\n", cracks);
+  printf("sunken bowls seen from outside: %d cracks in 24 views\n", cracks);
   CHECK(cracks == 0);
   park_set_level(&k_level_lab);
 }

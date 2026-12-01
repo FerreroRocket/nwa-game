@@ -154,9 +154,9 @@ floor rect=-278,-23,-272,-17 mat=yellow
 lift rect=-278,-23,-272,-17 spawn=megatop
 
 # The big bowl: 16 m of flat, 4 m transitions + 0.5 m vert, all round,
-# and a long bank up to its deck.
-corner at=-215,30 r0=8 r=4 h=4.5 quad=all deck=2 walls=all mat=blue
-slope rect=-200.5,24,-176.5,36 y=0,4.5 up=w mat=parkconcrete
+# sunk into the ground in a 4.5 m pit, its deck flush with the floor.
+pit rect=-229.5,15.5,-200.5,44.5 floor=-4.5
+corner at=-215,30 r0=8 r=4 h=4.5 base=-4.5 quad=all deck=2 mat=blue deckmat=parkconcrete
 tree at=-240,52
 tree at=-190,52
 lamp at=-176,-14
@@ -245,7 +245,7 @@ spawn name=parkrail at=108,0,6 yaw=-90
 area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
 spawn name=megatop at=-276,20,-30 yaw=-90
-spawn name=bigbowl at=-215,4.5,16.8 yaw=180
+spawn name=bigbowl at=-215,0,16.8 yaw=180
 area id=mega name="MEGA RAMP TOP" spawn=megatop
 area id=bigbowl name="BIG BOWL" spawn=bigbowl
 
@@ -272,7 +272,7 @@ challenge name="BOWL GRAB" area=park type=trick trick=ANY_GRAB gap="ROUND BOWL" 
 challenge name="LONG RAIL" area=park type=grind rail=longrail time=60 spawn=parkrail at=110,0,3 intro="GRIND THE 20 M FLAT RAIL|FROM ONE END TO THE OTHER."
 challenge name="MEGA GAP" area=mega type=gap gap="MEGA GAP" time=60 spawn=megatop at=-279,20,-33 intro="DROP IN FROM THE TOWER AND|CLEAR THE MEGA GAP."
 challenge name="GIANT GRAB" area=mega type=trick trick=ANY_GRAB gap="GIANT QUARTER" time=90 spawn=megatop at=-279,20,-27 intro="RIDE THE MEGA RAMP, THEN GRAB|OVER THE GIANT QUARTER PIPE."
-challenge name="BIG BOWL SESSION" area=bigbowl type=score target=4000 time=90 spawn=bigbowl at=-211,4.5,17 intro="SCORE 4,000 POINTS|IN THE BIG BOWL."
+challenge name="BIG BOWL SESSION" area=bigbowl type=score target=4000 time=90 spawn=bigbowl at=-211,0,17 intro="SCORE 4,000 POINTS|IN THE BIG BOWL."
 
 # The benchmark's fly path: eye and look-at points, flown at 9 m/s.
 fly eye=0,3,24 look=0,1,4
@@ -306,7 +306,7 @@ fly eye=-268,24,-30 look=-200,4,-30
 fly eye=-262,22,-30 look=-150,6,-30
 fly eye=-232,6,-30 look=-180,2,-30
 fly eye=-190,10,-10 look=-215,0,30
-fly eye=-215,9,8 look=-215,0,30
+fly eye=-215,6,8 look=-215,-3,30
 fly eye=-190,8,40 look=-225,0,25
 fly eye=-140,4,10 look=-100,1,0
 fly eye=-60,3,0 look=0,1,0
