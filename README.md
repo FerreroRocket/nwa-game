@@ -4,9 +4,22 @@ A game for the NumWorks N0120 calculator, built as an external app (`.nwa`)
 in C with EADK, with an SDL2 desktop build of the same code.
 
 Runs on a real N0120 (installed from `build/device/app.nwa`). A skater
-rides a small park (quarter pipe, box ledge, rail) with a chase camera,
-drawn by the software 3D renderer in `game/render/`. Physics runs at
-60 Hz, rendering at 30 fps.
+rides a city with a chase camera, drawn by the software 3D renderer in
+`game/render/`: a plaza (tiers, stairs, handrails, hubba, banks, benches,
+curbs), a street east to a skatepark (half pipe, two bowls, jumps, funbox,
+stairs, rails) and a street west to a mega ramp (20 m tower, 18 m gap,
+giant quarter pipe, lift back up) with a big bowl. Physics runs at 60 Hz,
+rendering at 30 fps.
+
+- **Title:** SKATE, CHALLENGES, FLY-THROUGH TEST (times every frame along
+  a path through the city and shows the worst), EXIT. **Back** pauses:
+  resume, restart, teleport to the top of the mega ramp, challenges,
+  travel to an area, quit to the title.
+- **Challenges:** 11, in all three areas (score in time, a trick at a
+  spot, grind a rail end to end, a minimum combo, clear a gap). Pick one
+  from the list or ride into a floating diamond; completed ones turn
+  green and are saved (on the desktop in `save.dat`; EADK has no storage
+  API, so on the calculator only until you leave the app).
 
 - **OK** pushes (hold to keep pushing). **Left/Right** carve (spin in the
   air). **Down** brakes into a powerslide (the board swings square across
@@ -39,7 +52,8 @@ drawn by the software 3D renderer in `game/render/`. Physics runs at
 make device    # build/device/app.nwa: upload at https://my.numworks.com/apps
 make run       # or install it over USB
 make desktop   # build/desktop/game: play on PC
-make test      # unit tests + replay/golden screenshot checks
+make test      # converter + unit tests, frame-time estimate, replay/golden checks
+make bench     # frame-time estimate for the city, plus device RAM/flash
 make all       # everything; run before committing
 ```
 
@@ -47,6 +61,7 @@ make all       # everything; run before committing
 
 ```sh
 build/desktop/game                           # play in a window (Esc quits)
+build/desktop/game --start city              # skip the title
 build/desktop/game --record captures/me.txt  # play and save your inputs
 # replay headlessly and save 160x120 + 320x240 PNGs every 30 frames
 build/desktop/game --replay tests/replays/ramp.txt --shot-every 30 --out shots/
@@ -68,6 +83,8 @@ screenshots of each replay in `tests/replays/` listed in the Makefile's
 `REPLAYS` with `tests/golden/<name>/`. After an intended visual change, run
 `make golden` and commit the new images. Meshes are generated: edit
 `tools/gen-meshes.py`, then `python3 tools/gen-meshes.py > game/meshes.c`.
+Levels are text in `levels/` (format: `levels/README.md`); `make`
+converts them into `game/level_data.c`.
 
 Needs `arm-none-eabi-gcc`, Node.js (for `nwlink`), a host `gcc`, and SDL2
 (fetched automatically on Windows; `libsdl2-dev` / `brew install sdl2`
