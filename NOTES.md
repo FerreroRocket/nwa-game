@@ -136,6 +136,16 @@
   a trick, so in fakie an unmirrored regular gesture gives a different
   trick instead of nothing (2->7 reads as a nollie heelflip; tested). Checked by a throwaway
   replay; no new golden.
+- 2026-12-01: Powerslide pivot no longer feels like ice. It was a flat
+  8 rad/s (a 180 in 0.4 s), whatever the speed or angle, and spun the board
+  in place at a standstill. Now: `SLIDE_PIVOT_RATE` 6 rad/s with the board
+  in line, slowed by the scrubbing wheels to 65% when square across
+  (`SLIDE_PIVOT_RESIST` 0.35), and it needs speed (from `CARVE_RATE` at a
+  standstill up to the full rate at 3 m/s). A 180 at 6.8 m/s now takes
+  0.67 s and keeps ~49% of the speed (was 0.40 s, 71%); DOWN alone gets
+  square in ~0.4 s. `fakie180` replay holds DOWN+LEFT 21 frames (was 12);
+  new unit test for the pivot rates. Goldens fakie180, slide90, slide
+  re-recorded and checked by eye (slide still ends blocked by the ledge).
 
 ## Known issues / open questions
 

@@ -731,16 +731,16 @@ static uint32_t run_replay(const char *path) {
 
 static vec3_t unit(vec3_t v) { return v3_normalize(v); }
 
-/* tests/replays/fakie180.txt: a quick powerslide 180 at ~6 m/s. The board
- * ends up backwards, the skater rolls on fakie in the same direction, and
- * most of the speed survives (only the slip across the wheels during the
- * pivot is scrubbed off). */
+/* tests/replays/fakie180.txt: a powerslide 180 at ~6 m/s. The board ends
+ * up backwards, the skater rolls on fakie in the same direction, and about
+ * half the speed survives (the slip across the wheels during the pivot is
+ * scrubbed off). */
 static void test_replay_fakie180(void) {
   uint32_t n = run_replay("tests/replays/fakie180.txt");
-  CHECK(n == 108);
-  if (n != 108) return;
-  /* DOWN + LEFT on frames 66..77. */
-  const skater_t *before = &s_replay_sk[65], *after = &s_replay_sk[84];
+  CHECK(n == 120);
+  if (n != 120) return;
+  /* DOWN + LEFT on frames 66..86. */
+  const skater_t *before = &s_replay_sk[65], *after = &s_replay_sk[92];
   float v0 = skater_speed(before), v1 = skater_speed(after);
   vec3_t d0 = unit(before->vel), d1 = unit(after->vel);
   printf("fakie180: %.2f m/s -> %.2f m/s (%.0f%%), direction off by %.1f "
@@ -750,12 +750,12 @@ static void test_replay_fakie180(void) {
   CHECK(!before->fakie && after->fakie);
   CHECK(v3_dot(before->fwd, after->fwd) < -0.99f); /* board backwards */
   CHECK(v3_dot(d0, d1) > 0.995f);                  /* same direction */
-  CHECK(v1 > 0.65f * v0);                          /* most of the speed */
+  CHECK(v1 > 0.4f * v0 && v1 < 0.6f * v0); /* about half: it scrubs */
   CHECK(after->slip == 0.0f && after->grounded);
   /* Rolling fakie, it keeps going: only rolling resistance and drag
    * (0.35 m/s^2 at this speed), no slip. */
-  const skater_t *later = &s_replay_sk[100];
-  float decel = (v1 - skater_speed(later)) * RENDER_HZ / (100.0f - 84.0f);
+  const skater_t *later = &s_replay_sk[112];
+  float decel = (v1 - skater_speed(later)) * RENDER_HZ / (112.0f - 92.0f);
   CHECK(later->fakie && later->surface == SURF_GROUND);
   CHECK(decel > 0.0f && decel < 0.5f);
 }
@@ -775,7 +775,7 @@ static void test_replay_slide90(void) {
     if (skater_speed(k) == 0.0f) stop = f;
     if (skater_speed(k) > 0.5f) {
       float c = fabsf(v3_dot(k->fwd, unit(k->vel)));
-      if (f > 74 && c > max_cross) max_cross = c;
+      if (f > 80 && c > max_cross) max_cross = c;
     }
   }
   float secs = (float)(stop - 65) / RENDER_HZ;
@@ -785,6 +785,33 @@ static void test_replay_slide90(void) {
   CHECK(v0 / secs > 5.0f);   /* hard braking ... */
   CHECK(max_cross < 0.2f);   /* ... with the board held across the motion */
   CHECK(!s_replay_sk[n - 1].fakie);
+}
+
+/* The powerslide pivot isn't free: it slows as the board gets across the
+ * motion, and needs speed (at a standstill, no faster than a carve). */
+static void test_slide_pivot_resists(void) {
+  sim_t m;
+  sim_reset(&m, 12.0f, 20.0f, 0.0f);
+  m.sk.vel = v3(0.0f, 0.0f, -6.0f);
+  float h0 = heading(&m.sk);
+  sim_run(&m, 3.0f / TICK_HZ, inp(false, true, false, true));
+  float in_line = m_wrap_pi(heading(&m.sk) - h0) * TICK_HZ / 3.0f;
+  /* Square across the motion. */
+  sim_reset(&m, 12.0f, 20.0f, 0.0f);
+  m.sk.vel = v3(6.0f, 0.0f, 0.0f);
+  h0 = heading(&m.sk);
+  sim_run(&m, 3.0f / TICK_HZ, inp(false, true, false, true));
+  float across = m_wrap_pi(heading(&m.sk) - h0) * TICK_HZ / 3.0f;
+  /* Standing still. */
+  sim_reset(&m, 12.0f, 20.0f, 0.0f);
+  h0 = heading(&m.sk);
+  sim_run(&m, 3.0f / TICK_HZ, inp(false, true, false, true));
+  float still = m_wrap_pi(heading(&m.sk) - h0) * TICK_HZ / 3.0f;
+  printf("slide pivot: %.2f rad/s in line, %.2f across, %.2f standing\n",
+         in_line, across, still);
+  CHECK(near_eq(in_line, SLIDE_PIVOT_RATE, 0.25f));
+  CHECK(across < 0.75f * in_line);
+  CHECK(near_eq(still, CARVE_RATE, 0.05f));
 }
 
 /* In the air, turning the board must not change the velocity at all. */
@@ -1179,6 +1206,7 @@ int main(void) {
   test_skater_walls();
   test_skater_fuzz();
   test_air_spin_keeps_velocity();
+  test_slide_pivot_resists();
   test_replay_fakie180();
   test_replay_slide90();
   test_flick_recogniser();

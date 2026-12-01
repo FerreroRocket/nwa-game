@@ -42,10 +42,16 @@
 
 /* Powerslide (DOWN, grounded). Alone, it pivots the board toward 90
  * degrees across the motion (to the side last steered; left at first) and
- * holds it there: a hard brake. With LEFT/RIGHT the board pivots freely
- * that way, e.g. a 180 into fakie. Both at SLIDE_PIVOT_RATE. A rider
- * counts as fakie/regular once rolling at FAKIE_MIN_SPEED along the board. */
-#define SLIDE_PIVOT_RATE 8.0f
+ * holds it there: a hard brake. With LEFT/RIGHT the board pivots that way,
+ * e.g. a 180 into fakie. Both turn at SLIDE_PIVOT_RATE while the board is
+ * in line with the motion; the wheels scrubbing sideways resist, so it
+ * slows to (1 - SLIDE_PIVOT_RESIST) of that when square across. The rate
+ * needs speed: at a standstill it is CARVE_RATE, rising to the full rate
+ * at SLIDE_PIVOT_FULL_SPEED. A rider counts as fakie/regular once rolling
+ * at FAKIE_MIN_SPEED along the board. */
+#define SLIDE_PIVOT_RATE 6.0f
+#define SLIDE_PIVOT_RESIST 0.35f
+#define SLIDE_PIVOT_FULL_SPEED 3.0f
 #define FAKIE_MIN_SPEED 0.3f
 
 /* Friction, always on while grounded: rolling resistance (constant, along

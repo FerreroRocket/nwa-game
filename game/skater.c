@@ -107,8 +107,17 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   /* Turn the board. The velocity is left alone: the wheels deal with it
    * below. */
   if (steer != 0.0f) sk->slide_dir = steer;
+  /* Powerslide pivot rate: needs speed, and slows as the board gets across
+   * the motion (the wheels scrubbing sideways resist). */
+  float pivot = CARVE_RATE + (SLIDE_PIVOT_RATE - CARVE_RATE) *
+                                 clampf(speed / SLIDE_PIVOT_FULL_SPEED,
+                                        0.0f, 1.0f);
+  if (speed > FAKIE_MIN_SPEED) {
+    float across = v3_length(v3_cross(sk->fwd, v)) / speed; /* |sin| */
+    pivot *= 1.0f - SLIDE_PIVOT_RESIST * across;
+  }
   if (in.brake && steer != 0.0f) {
-    sk->fwd = v3_rotate(sk->fwd, n, steer * SLIDE_PIVOT_RATE * dt);
+    sk->fwd = v3_rotate(sk->fwd, n, steer * pivot * dt);
   } else if (in.brake && speed > FAKIE_MIN_SPEED) {
     /* Pivot toward 90 degrees across the motion, on whichever side the
      * board is already turned (slide_dir if it's still in line). */
@@ -120,7 +129,7 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
                                            : sk->slide_dir * end;
     vec3_t target = v3_scale(side, want);
     float a = angle_about(sk->fwd, target, n);
-    float step = SLIDE_PIVOT_RATE * dt;
+    float step = pivot * dt;
     sk->fwd = v3_rotate(sk->fwd, n, clampf(a, -step, step));
   } else if (steer != 0.0f) {
     float t = clampf(speed / CARVE_FAST_SPEED, 0.0f, 1.0f);
