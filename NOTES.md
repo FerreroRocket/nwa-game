@@ -571,6 +571,14 @@
   static RAM 64,464 -> 69,072 B (the N0120's window is 149 KiB);
   worst estimated frame still 26.1 ms. Binary 358.0 KB. Goldens with
   these areas in view re-recorded; drops checked by eye.
+- 2026-12-01: The mega area's quarter pipe moved to where it was meant
+  to be: built into the back wall (the hedge along x -112), z 26..41,
+  facing the arch pipe's bottom end, its deck against the hedge, beside
+  the MEGA DROP's landing ramp (z 41..45). The one at the pipe's end
+  (x -130) is gone. Test: rolling down the pipe and out into it (from 20
+  m and 55 m up) rides up it and comes back, no bails. Test spawn
+  `pipeend`, replay `backwall_qp` (golden checked by eye). Fly-through
+  queue peak 972 of 1408.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 

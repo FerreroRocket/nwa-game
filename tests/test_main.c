@@ -2681,9 +2681,10 @@ static void test_road_drops(void) {
     }
     printf("\n");
   }
-  /* The arch pipe's bottom end: a quarter pipe beside the MEGA DROP's
-   * run-out. Rolling down the pipe's floor into it, the rider rides up
-   * it and comes back down, back up the pipe. */
+  /* The quarter pipe in the mega area's back wall, beside the MEGA
+   * DROP's landing: rolling down the arch pipe and out of its bottom end
+   * into it, the rider rides up it and comes back down, back toward the
+   * pipe. */
   for (int run = 0; run < 2; run++) {
     /* from 20 m or 55 m up the pipe: the second fast enough to air */
     float x0 = run ? -185.0f : -150.0f;
@@ -2698,12 +2699,12 @@ static void test_road_drops(void) {
       const skater_t *sk = game_skater();
       buttons_t held = (int)sk->pushes < 3 && sk->push_t < 0.0f ? BTN_OK : 0;
       game_frame(held);
-      if (sk->pos.x > -130.0f && sk->pos.y > top) top = sk->pos.y;
-      back = sk->pos.x < -140.0f && sk->vel.x < 0.0f;
+      if (sk->pos.x > -117.0f && sk->pos.y > top) top = sk->pos.y;
+      back = top > 0.0f && sk->pos.x < -125.0f && sk->vel.x < 0.0f;
     }
-    printf("arch pipe's end quarter pipe, from x %.0f: up %.1f m (coping "
+    printf("back wall quarter pipe, from x %.0f: up %.1f m (coping "
            "3.3), %s, %u bails\n", x0, top,
-           back ? "back up the pipe" : "not back", game_skater()->bails);
+           back ? "back toward the pipe" : "not back", game_skater()->bails);
     CHECK(back && top > 1.0f && game_skater()->bails == 0);
   }
   park_set_level(&k_level_lab);

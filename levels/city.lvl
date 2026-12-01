@@ -162,6 +162,11 @@ slope rect=-111,26,-98,40 y=0,4 up=s mat=asphalt
 qp rect=-108,23,-101,26 face=s r=3 h=1.0 mat=ramp
 box rect=-108,20,-101,23 top=1.0 mat=parkconcrete grind=ew
 slope rect=-108,12,-101,20 y=0,1.0 up=s mat=ramp
+# The mega area's back wall (this hedge) has a quarter pipe built into it
+# south of the MEGA DROP's landing (z 26..41, 3 m + 0.3 m vert, its deck
+# against the hedge), facing the arch pipe's bottom end: ride out of the
+# pipe and turn on it.
+qp rect=-116,26,-112,41 face=w r=3 h=3.3 mat=ramp
 # A gap in the hedge where the top runs out (z 41..45, cutting the bend):
 # the MEGA DROP, a kicker at the hilltop's end over a landing ramp down
 # into the mega area (its top flush with the hilltop; road speed clears
@@ -328,9 +333,6 @@ box rect=-197,28,-190,50 top=4 mat=scaffold
 slope rect=-190,34,-130,44 y=0,4 up=w walls=none mat=parkconcrete
 qp rect=-190,28,-130,34 face=s r=4 h=5 base=4 rise=-4 mat=ramp
 qp rect=-190,44,-130,50 face=n r=4 h=5 base=4 rise=-4 mat=ramp
-# A quarter pipe closes the bottom end beside the MEGA DROP's run-out
-# (which comes in along z 41..44): carve down the pipe and turn on it.
-qp rect=-130,34,-126,41 face=w r=3 h=3.3 mat=ramp
 floor rect=-128,28,-124,32 mat=yellow
 lift rect=-128,28,-124,32 spawn=pipetop
 box rect=-181,26,-179,27.5 top=15.5 mat=brick
@@ -473,6 +475,8 @@ spawn name=smalljump at=184,0,20 yaw=90
 # ... and the two hilltops, 30 m before the PARK DROP and MEGA DROP.
 spawn name=parkhill at=80,2.5,-46 yaw=-90
 spawn name=megahill at=-80,4,43 yaw=90
+# ... and the arch pipe's bottom end, facing the back wall's quarter pipe.
+spawn name=pipeend at=-150,1.333,37.5 yaw=-90
 area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
 spawn name=megatop at=-276,20,-30 yaw=-90

@@ -1,0 +1,10 @@
+# The quarter pipe in the mega area's back wall. From the arch pipe's
+# bottom end: pushes east down the floor and out, up the quarter pipe
+# built into the hedge (beside the MEGA DROP's landing ramp, on the
+# right), and back down toward the pipe.
+# Golden images: tests/golden/backwall_qp/, a shot every 6 frames.
+start city:pipeend
+seed 1
+2 OK down
+100 OK up
+230 end
