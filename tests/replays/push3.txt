@@ -1,11 +1,11 @@
 # Three pushes from a standstill (OK held until the third has started):
-# each time the back foot steps off, kicks back along the ground (the speed
+# each time the skater turns to face forward, the back foot steps off, kicks back along the ground (the speed
 # comes then, not on the key press) and steps back on. Readout on (SHIFT,
 # frame 1) for the speed. Golden images: tests/golden/push3/, a shot every
-# 3 frames.
+# 4 frames. A push cycle is 0.84 s (about 25 frames).
 seed 1
 1 SHIFT down
 2 SHIFT up
 2 OK down
-34 OK up
-50 end
+58 OK up
+84 end

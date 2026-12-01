@@ -17,24 +17,26 @@
  * (PUSH_STEP_TIME), kicks along the ground (PUSH_TIME, accelerating at
  * PUSH_ACCEL: this is when the speed comes), then returns to the board.
  * Holding OK keeps pushing, one cycle after another. A kick adds
- * PUSH_ACCEL * PUSH_TIME (1.35 m/s), but never takes you past
+ * PUSH_ACCEL * PUSH_TIME (2.5 m/s), but never takes you past
  * PUSH_MAX_SPEED. Only on near-flat ground (normal.y >= PUSH_MIN_UP);
  * braking or leaving the ground cancels it. */
 #define PUSH_ACCEL 9.0f
-#define PUSH_STEP_TIME 0.12f
-#define PUSH_TIME 0.15f
-#define PUSH_CYCLE 0.48f
+#define PUSH_STEP_TIME 0.22f
+#define PUSH_TIME 0.28f
+#define PUSH_CYCLE 0.84f
 #define PUSH_MAX_SPEED 7.6f
 #define PUSH_MIN_UP 0.9f
 
 /* Wheels. Velocity and board heading are separate. Each grounded tick the
  * velocity splits into the part along the board's rolling axis and the
  * sideways part. The along part rolls freely either way (nose first =
- * regular, tail first = fakie), slowed only by the friction below. The
- * sideways part is scrubbed off by tyre grip, at most GRIP m/s^2 (rolling)
- * or SLIDE_GRIP m/s^2 (DOWN held: powerslide). So turning the board never
- * snaps the velocity round: carves curve as fast as the grip allows, and a
- * board turned across the motion slides and brakes. */
+ * regular, tail first = fakie), slowed only by the friction below. Rolling,
+ * the sideways part is scrubbed off by tyre grip, at most GRIP m/s^2, so
+ * turning the board never snaps the velocity round: carves curve as fast
+ * as the grip allows. Powersliding (DOWN held), the wheels skid: the whole
+ * velocity slows along its own direction at SLIDE_GRIP m/s^2 times how far
+ * across the motion the board is (full when square across), so the slide
+ * holds its line. */
 #define GRIP 20.0f
 #define SLIDE_GRIP 7.0f
 
@@ -46,14 +48,15 @@
 
 /* Powerslide (DOWN, grounded). Alone, it pivots the board toward 90
  * degrees across the motion (to the side last steered; left at first) and
- * holds it there: a hard brake. With LEFT/RIGHT the board pivots that way,
- * e.g. a 180 into fakie. Both turn at SLIDE_PIVOT_RATE while the board is
- * in line with the motion; the wheels scrubbing sideways resist, so it
- * slows to (1 - SLIDE_PIVOT_RESIST) of that when square across. The rate
- * needs speed: at a standstill it is CARVE_RATE, rising to the full rate
- * at SLIDE_PIVOT_FULL_SPEED. A rider counts as fakie/regular once rolling
- * at FAKIE_MIN_SPEED along the board. */
-#define SLIDE_PIVOT_RATE 6.0f
+ * holds it there: a hard brake. With LEFT/RIGHT it pivots that way, but
+ * never past square across the motion (no spinning round into fakie).
+ * Both turn at SLIDE_PIVOT_RATE while the board is in line with the
+ * motion; the wheels scrubbing sideways resist, so it slows to
+ * (1 - SLIDE_PIVOT_RESIST) of that when square across. The rate needs
+ * speed: at a standstill it is CARVE_RATE, rising to the full rate at
+ * SLIDE_PIVOT_FULL_SPEED. A rider counts as fakie/regular once rolling at
+ * FAKIE_MIN_SPEED along the board. */
+#define SLIDE_PIVOT_RATE 4.0f
 #define SLIDE_PIVOT_RESIST 0.35f
 #define SLIDE_PIVOT_FULL_SPEED 3.0f
 #define FAKIE_MIN_SPEED 0.3f

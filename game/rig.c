@@ -18,7 +18,7 @@ const mesh_t *const k_rig_meshes[RIG_PARTS] = {
 #define WAIST_UP 0.07f    /* torso origin above the pelvis centre */
 #define SHOULDER_UP 0.44f /* shoulders above the waist */
 #define SHOULDER_HALF 0.24f
-#define PELVIS_TWIST 0.4f /* share of the twist taken by the pelvis */
+#define PELVIS_TWIST 0.7f /* share of the twist taken by the pelvis */
 
 #define V(x, y, z) {x, y, z}
 #define NO_GRAB -1, V(0.0f, 0.0f, 0.0f)
@@ -69,37 +69,44 @@ const pose_t k_poses[POSE_COUNT] = {
      GRAB_LIFT_POS, V(-0.30f, 0.0f, -0.40f), 1, V(-0.13f, 0.09f, 0.22f)},
 };
 
-/* The push, regular stance (the back foot, index 1, pushes), facing the
- * nose: step off beside the board, kick back along the ground (when the
- * skater accelerates: PUSH_STEP_TIME .. + PUSH_TIME), lift, step back on. */
+/* The push, regular stance (the back foot, index 1, pushes): body and feet
+ * turned to face the nose, the pushing foot planted beside the front one,
+ * driven back in a long stride (the skater accelerates during this:
+ * PUSH_STEP_TIME .. + PUSH_TIME) with the standing knee bent deep and the
+ * arms swinging against the legs, then lifted and brought back. */
+#define PUSH_TWIST 1.45f
 #define PUSH_FRONT V(0.0f, 0.16f, -0.18f)
-#define PUSH_HANDS V(0.18f, 1.00f, -0.48f), V(0.02f, 1.00f, 0.42f)
+#define PUSH_ON_BOARD V(0.0f, 0.16f, 0.20f)
+#define PUSH_HANDS_MID V(-0.24f, 0.95f, -0.05f), V(0.24f, 0.95f, -0.05f)
 #define PUSH_KEYS 5
 static const struct {
   float t;
   pose_t pose;
 } k_push[PUSH_KEYS] = {
     {0.0f,
-     {V(0.0f, 0.82f, -0.06f), 0.2f, 0.0f, 0.8f,
-      {PUSH_FRONT, V(0.0f, 0.16f, 0.20f)}, {PUSH_HANDS},
+     {V(0.0f, 0.82f, -0.08f), 0.2f, 0.0f, PUSH_TWIST,
+      {PUSH_FRONT, PUSH_ON_BOARD}, {PUSH_HANDS_MID},
       V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB}},
+    /* planted beside the front foot; the other arm forward */
     {PUSH_STEP_TIME,
-     {V(0.02f, 0.72f, -0.08f), 0.3f, 0.0f, 0.8f,
-      {PUSH_FRONT, V(0.30f, 0.05f, -0.02f)},
-      {V(0.24f, 1.00f, -0.44f), V(-0.04f, 0.98f, 0.38f)},
+     {V(0.02f, 0.70f, -0.10f), 0.35f, 0.0f, PUSH_TWIST,
+      {PUSH_FRONT, V(0.28f, 0.05f, -0.12f)},
+      {V(-0.24f, 1.00f, -0.42f), V(0.24f, 0.92f, 0.12f)},
       V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB}},
+    /* end of the kick: foot far back, leaning into it, arms swapped */
     {PUSH_STEP_TIME + PUSH_TIME,
-     {V(0.02f, 0.68f, -0.06f), 0.35f, 0.0f, 0.8f,
-      {PUSH_FRONT, V(0.28f, 0.05f, 0.40f)},
-      {V(0.06f, 0.98f, -0.50f), V(0.22f, 1.02f, 0.40f)},
+     {V(0.02f, 0.62f, -0.08f), 0.5f, 0.0f, PUSH_TWIST,
+      {PUSH_FRONT, V(0.26f, 0.05f, 0.45f)},
+      {V(-0.24f, 0.92f, 0.15f), V(0.24f, 0.95f, -0.55f)},
       V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB}},
-    {PUSH_STEP_TIME + PUSH_TIME + 0.11f,
-     {V(0.01f, 0.76f, -0.06f), 0.25f, 0.0f, 0.8f,
-      {PUSH_FRONT, V(0.18f, 0.36f, 0.36f)}, {PUSH_HANDS},
+    /* foot lifted behind, swinging back */
+    {PUSH_STEP_TIME + PUSH_TIME + 0.16f,
+     {V(0.01f, 0.74f, -0.08f), 0.35f, 0.0f, PUSH_TWIST,
+      {PUSH_FRONT, V(0.20f, 0.30f, 0.38f)}, {PUSH_HANDS_MID},
       V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB}},
     {PUSH_CYCLE,
-     {V(0.0f, 0.82f, -0.06f), 0.2f, 0.0f, 0.8f,
-      {PUSH_FRONT, V(0.0f, 0.16f, 0.20f)}, {PUSH_HANDS},
+     {V(0.0f, 0.82f, -0.08f), 0.2f, 0.0f, PUSH_TWIST,
+      {PUSH_FRONT, PUSH_ON_BOARD}, {PUSH_HANDS_MID},
       V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB}},
 };
 
@@ -305,8 +312,10 @@ void rig_build(const rig_t *r, rig_out_t *out) {
     ik(hip, target, RIG_THIGH, RIG_SHIN, pole, &knee, &ankle);
     out->part[RIG_THIGH0 + i] = bone(hip, knee, knee_dir);
     out->part[RIG_SHIN0 + i] = bone(knee, ankle, knee_dir);
-    /* Feet stay square to the board, at the ankle. */
-    mat4_t foot = board;
+    /* Feet stay flat on the board, at the ankle, turned with the body
+     * (pushing: pointing forward). */
+    mat4_t foot = m4_rotate_y(p->twist);
+    foot = m4_mul(&board, &foot);
     foot.m[0][3] = ankle.x;
     foot.m[1][3] = ankle.y;
     foot.m[2][3] = ankle.z;

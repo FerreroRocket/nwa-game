@@ -175,6 +175,27 @@
   (rig state 256 B + the posed part matrices, static to keep them off the
   stack); binary 32.3 KB. Host update+render cost vs before: -1% to +9%
   (~+0.6 ms on the calculator at most, est.; FRAME was 12-13 ms).
+- 2026-12-01: Feedback fixes. **Powerslide** still turned too far, too
+  fast: the real cause was that with DOWN held only the sideways part of
+  the velocity was scrubbed, so the motion curled round toward the board
+  and "square across the motion" kept moving; the board chased it ~160
+  degrees. Now, powersliding, the wheels skid: the whole velocity slows
+  along its own direction (SLIDE_GRIP x how far across the board is), so
+  the slide holds its line. Also: pivot 4 rad/s (was 6), and DOWN +
+  LEFT/RIGHT stops square across the motion (the leading end may never
+  point backwards), so **the powerslide 180 into fakie is gone** (fakie:
+  roll back down the quarter pipe). `fakie180` replay/test removed; new
+  test: held DOWN+LEFT never goes past square. Board now square in 0.43 s,
+  6.0 m/s to a stop in 1.0 s, dead straight. **Push** faces forward (body
+  and feet turned ~83 degrees toward the nose, pelvis takes 70% of the
+  turn) with a slower, bigger stroke: cycle 0.84 s (was 0.48), step 0.22,
+  kick 0.28 s = 2.5 m/s per push (was 1.35), standing knee bent deep, arms
+  swinging against the legs. **Grabs off the quarter pipe** worked (logic
+  and score) but couldn't be seen: off the vertical the board's up stays
+  horizontal, so the rider flew lying end-on to the camera. Now drawn
+  turning upright toward the top of the air and back by the landing
+  (visual only). New replay `ramp_grab` (indy off the coping, clean, +118);
+  push3 now 84 frames. Goldens re-recorded and checked by eye.
 
 ## Known issues / open questions
 
@@ -216,9 +237,9 @@
   the quarter pipe. A quick ollie pops 0.69 m, above the ledge (0.5 m;
   landing on it not tested yet) but not the rail (0.7 m). The rail collides
   as a solid box.
-- Airs off the vertical: the rider sticks out toward the camera, so the
-  view is foreshortened. The camera's raise/swing fallbacks (behind walls)
-  can still move it quickly, though eased.
+- Airs off the vertical are drawn turning upright (visual only; physics
+  keeps the board's up as at takeoff). The camera's raise/swing fallbacks
+  (behind walls) can still move it quickly, though eased.
 - The ramp collider is a true arc; the mesh has 6 flat segments (≤ 2 cm
   off), so the board can float or sink that much.
 

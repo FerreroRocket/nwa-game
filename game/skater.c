@@ -118,7 +118,18 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     pivot *= 1.0f - SLIDE_PIVOT_RESIST * across;
   }
   if (in.brake && steer != 0.0f) {
-    sk->fwd = v3_rotate(sk->fwd, n, steer * pivot * dt);
+    vec3_t f = v3_rotate(sk->fwd, n, steer * pivot * dt);
+    if (speed > FAKIE_MIN_SPEED) {
+      /* Never past square across the motion: the leading end (the nose,
+       * or the tail if fakie) may not turn to point backwards. */
+      vec3_t dir = v3_scale(v, 1.0f / speed);
+      vec3_t lead = sk->fakie ? v3_scale(f, -1.0f) : f;
+      if (v3_dot(lead, dir) < 0.0f) {
+        vec3_t side = v3_cross(n, dir);
+        f = v3_scale(side, v3_dot(f, side) < 0.0f ? -1.0f : 1.0f);
+      }
+    }
+    sk->fwd = f;
   } else if (in.brake && speed > FAKIE_MIN_SPEED) {
     /* Pivot toward 90 degrees across the motion, on whichever side the
      * board is already turned (slide_dir if it's still in line). */
@@ -168,14 +179,27 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
 
   /* Wheels: split the velocity into rolling (along the board) and slipping
    * (across it). Rolling keeps going either way, less rolling resistance
-   * and drag; slip is scrubbed off by grip at a limited rate. */
+   * and drag. Rolling normally, grip scrubs the slip off at a limited rate
+   * (so the motion swings toward the board: carving). Powersliding, the
+   * wheels skid: SLIDE_GRIP, scaled by how far across the board is, slows
+   * the whole velocity along its own direction, so the slide holds its
+   * line instead of curling round after the board. */
   float along = v3_dot(v, sk->fwd);
   vec3_t slip = v3_sub(v, v3_scale(sk->fwd, along));
   float slip_speed = v3_length(slip);
-  float grip = (in.brake ? SLIDE_GRIP : GRIP) * dt;
-  slip = slip_speed > grip ? v3_scale(slip, (slip_speed - grip) / slip_speed)
-                           : v3(0.0f, 0.0f, 0.0f);
   speed = v3_length(v);
+  if (in.brake) {
+    float across = speed > 1e-6f ? slip_speed / speed : 0.0f;
+    float dv = SLIDE_GRIP * across * dt;
+    float k = speed > dv ? (speed - dv) / speed : 0.0f;
+    along *= k;
+    slip = v3_scale(slip, k);
+  } else {
+    float grip = GRIP * dt;
+    slip = slip_speed > grip
+               ? v3_scale(slip, (slip_speed - grip) / slip_speed)
+               : v3(0.0f, 0.0f, 0.0f);
+  }
   float roll = ROLL_DECEL * dt;
   float abs_along = along < 0.0f ? -along : along;
   abs_along = abs_along > roll ? abs_along - roll : 0.0f;

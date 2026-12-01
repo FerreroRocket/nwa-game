@@ -7,7 +7,7 @@ Runs on a real N0120 (installed from `build/device/app.nwa`). A skater
 rides a small park (quarter pipe, box ledge, rail) with a chase camera,
 drawn by the software 3D renderer in `game/render/`. OK pushes (hold to
 keep pushing), Left/Right carve (spin in the air), Down brakes into a
-powerslide. The number pad is a trick stick: flick 2->8 ollie, 8->2
+powerslide (the board swings square across and skids to a stop). The number pad is a trick stick: flick 2->8 ollie, 8->2
 nollie, 2->7 kickflip, 2->9 heelflip, 2->1 pop shove-it, 2->3 frontside
 shove-it, 8->1 nollie kickflip, 8->3 nollie heelflip (a quicker flick pops higher; mirrored when riding fakie); in the
 air, hold 0 and press a direction to grab (8 nose, 2 tail, 6 indy, 4
