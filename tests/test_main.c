@@ -1602,8 +1602,8 @@ static void test_manuals(void) {
     CHECK(!park_solid(cam.eye, CAM_MARGIN - 0.01f));
     if (i == 44) {
       most = cam.manual;
-      /* Off to the +x side by about sin(35 deg) of the distance. */
-      CHECK(cam.eye.x - m.sk.pos.x > 0.4f * CAM_DIST);
+      /* Off to the +x side by about sin(50 deg) of the distance. */
+      CHECK(cam.eye.x - m.sk.pos.x > 0.6f * CAM_DIST);
     }
   }
   CHECK(most > 0.9f && cam.manual < 0.05f && cam.manual_side > 0.0f);
