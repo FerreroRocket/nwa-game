@@ -2120,13 +2120,55 @@ static int drive_challenge(const drive_t *d) {
   return done_at;
 }
 
+/* BIG JUMP from its spawn with `pushes` pushes (each started as soon as
+ * the last is over, on the deck), then straight down the roll-in. Returns
+ * the frame it completed on (-1: not), where the jump came down and how
+ * many bails. */
+static int big_jump_run(int pushes, float *land_x, int *bails) {
+  int ch = city_challenge("BIG JUMP");
+  CHECK(ch >= 0);
+  s_save_len = 0;
+  (game_init)(0);
+  game_debug_challenge(ch);
+  int started = 0, done_at = -1;
+  bool was_pushing = false, flying = false;
+  *land_x = 0.0f;
+  for (int f = 0; f < 400 && done_at < 0; f++) {
+    const skater_t *sk = game_skater();
+    bool pushing = sk->push_t >= 0.0f;
+    if (pushing && !was_pushing) started++;
+    was_pushing = pushing;
+    buttons_t held = started < pushes && !pushing && sk->pos.x < 128.0f
+                         ? BTN_OK : 0;
+    game_frame(held);
+    if (!sk->grounded && sk->pos.x > 145.0f) flying = true;
+    if (flying && sk->grounded && *land_x == 0.0f) *land_x = sk->pos.x;
+    if (game_save()->done >> ch & 1u) done_at = f;
+  }
+  CHECK(started == pushes);
+  *bails = (int)game_skater()->bails;
+  park_set_level(&k_level_lab);
+  return done_at;
+}
+
 /* Each skatepark challenge can be done the way a player would. */
 static void test_park_challenges(void) {
   /* BIG JUMP: two pushes on the roll-in deck, drop, fly the gap. */
-  drive_t big = {city_challenge("BIG JUMP"), 127.0f, 0.0f, 0, 0, 0, 400};
-  int f = drive_challenge(&big);
-  CHECK(big.ch >= 0 && f > 0);
-  printf("park: BIG JUMP done at frame %d", f);
+  /* BIG JUMP: one push on the roll-in deck is enough; so are more (as
+   * many as fit on the deck), without overshooting the landing. */
+  int f = -1;
+  printf("park: BIG JUMP lands at x");
+  for (int pushes = 1; pushes <= 3; pushes++) {
+    float land_x;
+    int bails;
+    int done = big_jump_run(pushes, &land_x, &bails);
+    printf(" %.1f (%d push%s)", land_x, pushes, pushes > 1 ? "es" : "");
+    CHECK(done > 0 && bails == 0);
+    /* on the table (149.5..153.5) or its landing (to 159.5), with room */
+    CHECK(land_x > 150.0f && land_x < 158.0f);
+    if (pushes == 1) f = done;
+  }
+  printf(", done at frame %d with one push", f);
   /* LONG RAIL: run up along the rail's line, ollie on, balance to the
    * far end. */
   drive_t rail = {city_challenge("LONG RAIL"), 117.0f, 118.6f, 2, 8, 0, 400};

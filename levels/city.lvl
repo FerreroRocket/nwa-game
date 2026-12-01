@@ -188,14 +188,15 @@ slope rect=166.2,-34.4,167,-29.5 y=0.3,1.3 up=n grind=ew mat=darkgranite
 slope rect=170,-44,178,-34 y=0,1.0 up=w mat=parkconcrete
 
 # The big jump: a 5 m roll-in deck (a 30 m ramp up to it, shallow enough
-# to push up), the roll-in, a 1.2 m kicker (43 degrees), a 7 m gap to a
-# 1.6 m table and its landing.
+# to push up), the roll-in, a 1.2 m kicker (43 degrees), a 4.3 m gap to a
+# 1.6 m table and its landing. One push on the deck reaches the table;
+# three (all the deck has room for) land on the upper landing.
 box rect=120,-28,128,-12 top=5.0 mat=parkconcrete
 slope rect=128,-28,158,-24 y=0,5.0 up=w mat=parkconcrete
 slope rect=128,-21,142,-13 y=0,5.0 up=w mat=parkconcrete
 qp rect=142,-21,145.2,-13 face=w r=4.5 h=1.2 mat=ramp
-box rect=152,-21,156,-13 top=1.6 mat=parkconcrete
-slope rect=156,-21,162,-13 y=0,1.6 up=w mat=ramp
+box rect=149.5,-21,153.5,-13 top=1.6 mat=parkconcrete
+slope rect=153.5,-21,159.5,-13 y=0,1.6 up=w mat=ramp
 
 # Funbox: ledges on both long sides, kickers at the ends, a rail on top.
 box at=150,0 size=4,8 top=0.8 mat=parkconcrete grind=ew
@@ -253,7 +254,7 @@ gap name="PLAZA STAIRS" from=-5,-22,5,-11 to=-6,-7.2,6,6
 gap name="TIER DROP" from=-24,-14,24,-12 to=-24,-11.5,24,6
 gap name="BIG WEST SET" from=-38,-34,-28,-25 to=-39,-16,-27,-2
 gap name="TERRACE STAIRS" from=12,-40,22,-29 to=11,-24,23,-14
-gap name="BIG JUMP" from=141,-22,145.4,-12 to=151.5,-22,166,-12
+gap name="BIG JUMP" from=141,-22,145.4,-12 to=149.3,-22,163,-12
 gap name="SMALL JUMP" from=157,17,161.2,23 to=163,17,173,23
 gap name="PARK STAIRS" from=156,-40,168,-33.5 to=155,-29.6,169,-18
 gap name="ROUND BOWL" from=153.5,28.5,166.5,41.5 to=153.5,28.5,166.5,41.5 hidden=1
