@@ -17,6 +17,25 @@ static const box_t k_ledge = {PARK_LEDGE_X - 0.6f, PARK_LEDGE_X + 0.6f,
 static const box_t k_rail = {PARK_RAIL_X - 0.1f, PARK_RAIL_X + 0.1f,
                              PARK_RAIL_Z - 3.0f, PARK_RAIL_Z + 3.0f, 0.7f};
 
+#define LEDGE_TOP 0.5f
+#define LEDGE_X0 (PARK_LEDGE_X - 0.6f)
+#define LEDGE_X1 (PARK_LEDGE_X + 0.6f)
+#define LEDGE_Z0 (PARK_LEDGE_Z - 2.5f)
+#define LEDGE_Z1 (PARK_LEDGE_Z + 2.5f)
+const park_seg_t k_park_segs[PARK_SEGS] = {
+    /* the rail's top, along its middle */
+    {{PARK_RAIL_X, 0.7f, PARK_RAIL_Z - 3.0f},
+     {PARK_RAIL_X, 0.7f, PARK_RAIL_Z + 3.0f}, 0},
+    /* the ledge: both long edges, then both ends */
+    {{LEDGE_X0, LEDGE_TOP, LEDGE_Z0}, {LEDGE_X0, LEDGE_TOP, LEDGE_Z1}, 0},
+    {{LEDGE_X1, LEDGE_TOP, LEDGE_Z0}, {LEDGE_X1, LEDGE_TOP, LEDGE_Z1}, 0},
+    {{LEDGE_X0, LEDGE_TOP, LEDGE_Z0}, {LEDGE_X1, LEDGE_TOP, LEDGE_Z0}, 0},
+    {{LEDGE_X0, LEDGE_TOP, LEDGE_Z1}, {LEDGE_X1, LEDGE_TOP, LEDGE_Z1}, 0},
+    /* the coping */
+    {{-PARK_QP_HALF_W, PARK_QP_R, QP_COPING_Z},
+     {PARK_QP_HALF_W, PARK_QP_R, QP_COPING_Z}, PARK_SEG_LIP},
+};
+
 static float absf(float v) { return v < 0.0f ? -v : v; }
 
 /* Distance from the ramp's axis in the y-z plane. */

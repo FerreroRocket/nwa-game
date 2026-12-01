@@ -12,6 +12,16 @@
  *   0      grab: in the air, hold 0 and press a direction (8 nose,
  *          2 tail, 6 indy, 4 melon, 9 mute, 1 stalefish); lasts while 0
  *          is held
+ *          grinds: come down on a rail or ledge edge (park.h) moving
+ *          along it; the board's angle picks a grind (along it) or a
+ *          slide (across it, spun in the air), and the key held as it
+ *          locks on the variant: along, 2 = 5-0, 8 = nosegrind, else
+ *          50-50; across, 2 = lipslide, else boardslide. LEFT/RIGHT keep
+ *          the balance meter centred; pop gestures pop off
+ *          manuals: hold 2 (manual) or 8 (nose manual) on the ground for
+ *          0.3 s, or land holding it; LEFT/RIGHT balance; let go to end
+ *          it, or flick out of it (2->8 ollie, 2->7 kickflip, ...)
+ *   EXE    quick reset: respawn at the last safe spot
  *   UP     unused
  *   SHIFT  toggle the debug readout (ms per frame: render and display push;
  *          speed and grounded/airborne; triangles; band height; RAM)
@@ -66,6 +76,7 @@ static struct {
   chase_cam_t cam;
   tricks_t tricks;
   rig_t rig;
+  uint32_t respawns_seen;
   int band_h;
   bool frame_open;     /* a tick ran since the last render */
   uint32_t perf_start; /* start of this frame's first game_update */
@@ -76,10 +87,13 @@ static struct {
 } s;
 
 void game_init(uint32_t seed) {
-  (void)seed; /* nothing random yet */
   s.debug = false;
   s.prev = 0;
+  /* The skater's random state (balance wobble, bail scatter) comes only
+   * from the seed. */
+  s.sk.rng = 0x2545F491u ^ (seed * 2654435761u);
   skater_reset(&s.sk, START_X, START_Z, 0.0f);
+  s.respawns_seen = 0;
   cam_reset(&s.cam, &s.sk);
   tricks_reset(&s.tricks, &s.sk);
   rig_reset(&s.rig);
@@ -90,14 +104,20 @@ void game_init(uint32_t seed) {
   s.perf_start = platform_perf_micros();
 }
 
-/* The rider's pose: pushing, crouched on a pop key, riding; in the air a
- * grab's pose or a tuck. */
+/* The rider's pose: pushing, crouched on a pop key, riding, a grind's or
+ * manual's pose; in the air a grab's pose or a tuck; bailing. */
 static void update_rig(void) {
   const skater_t *sk = &s.sk;
   const tricks_t *tr = &s.tricks;
   int target = POSE_RIDE, stick = tr->flick.stick;
   float blend = POSE_BLEND_TIME;
-  if (sk->grounded) {
+  if (skater_bailing(sk)) {
+    target = POSE_BAIL;
+  } else if (tr->ride_id >= 0) {
+    target = k_tricks[tr->ride_id].pose;
+  } else if (sk->grind >= 0) {
+    target = sk->grind_perp ? POSE_BOARDSLIDE : POSE_GRIND_5050;
+  } else if (sk->grounded) {
     if (sk->push_t >= 0.0f)
       target = RIG_PUSH;
     else if (stick == 2 || stick == 8)
@@ -138,9 +158,17 @@ bool game_update(buttons_t held) {
   in.left = (held & BTN_LEFT) != 0;
   in.right = (held & BTN_RIGHT) != 0;
   in.brake = (held & BTN_DOWN) != 0;
+  if (pressed & BTN_EXE) skater_respawn(&s.sk);
   tricks_input(&s.tricks, &s.sk, held, &in);
   skater_step(&s.sk, in);
   tricks_after_step(&s.tricks, &s.sk);
+  if (s.sk.respawns != s.respawns_seen) {
+    /* Respawned (after a bail, or reset): the camera and rider start
+     * afresh there. */
+    s.respawns_seen = s.sk.respawns;
+    cam_reset(&s.cam, &s.sk);
+    rig_reset(&s.rig);
+  }
   update_rig();
   cam_update(&s.cam, &s.sk);
   return true;
@@ -172,6 +200,35 @@ static void draw_park(void) {
  * board (grabs); a flip trick turns the board on top of that
  * (tricks_board_pose); the body leans into carves and tucks up over a
  * flip. */
+/* Bailing: the loose board on its own, and the rider (POSE_BAIL) rolled
+ * over about the bail axis, pivoting about the hips, which come down to
+ * lie on the ground as the roll reaches flat. */
+#define BAIL_PIVOT_H 0.55f /* pivot above the contact point, upright */
+#define BAIL_LIE_H 0.14f   /* ... and lying flat */
+static void draw_bail(const skater_t *sk, const rig_out_t *pose) {
+  vec3_t bu = sk->board_up, bb = v3_scale(sk->board_fwd, -1.0f);
+  mat4_t board = m4_from_basis(v3_cross(bu, bb), bu, bb,
+                               v3_sub(sk->board_pos,
+                                      v3_scale(bu, RIG_BOARD_PIVOT)));
+  r_draw(&mesh_board, &board);
+
+  vec3_t up = sk->up, back = v3_scale(sk->fwd, -1.0f);
+  vec3_t right = v3_cross(up, back), axis = sk->bail_axis;
+  float th = sk->tumble, c = m_cosf(th);
+  vec3_t r_right = v3_rotate(right, axis, th), r_up = v3_rotate(up, axis, th);
+  vec3_t r_back = v3_rotate(back, axis, th);
+  vec3_t pivot = v3_add(
+      sk->pos,
+      v3(0.0f, BAIL_LIE_H + (BAIL_PIVOT_H - BAIL_LIE_H) * (c < 0.0f ? -c : c),
+         0.0f));
+  mat4_t frame = m4_from_basis(r_right, r_up, r_back,
+                               v3_sub(pivot, v3_scale(r_up, BAIL_PIVOT_H)));
+  for (int i = 0; i < RIG_PARTS; i++) {
+    mat4_t m = m4_mul(&frame, &pose->part[i]);
+    r_draw(k_rig_meshes[i], &m);
+  }
+}
+
 static void draw_skater(const skater_t *sk, const tricks_t *tr,
                         const rig_t *rig) {
   vec3_t up = sk->up, back = v3_scale(sk->fwd, -1.0f);
@@ -179,6 +236,10 @@ static void draw_skater(const skater_t *sk, const tricks_t *tr,
   mat4_t frame = m4_from_basis(right, up, back, sk->pos);
   static rig_out_t pose; /* ~850 B: kept off Epsilon's shared stack */
   rig_build(rig, &pose);
+  if (skater_bailing(sk)) {
+    draw_bail(sk, &pose);
+    return;
+  }
   board_pose_t p = tricks_board_pose(tr);
   mat4_t board = m4_mul(&frame, &pose.board);
   if (p.flip != 0.0f || p.spin != 0.0f || p.pitch != 0.0f ||
@@ -281,7 +342,10 @@ static void draw_debug(const surface_t *sf) {
   p = put_uint(p, tenths / 10);
   *p++ = '.';
   p = put_uint(p, tenths % 10);
-  p = put_str(p, s.sk.grounded ? " M/S GND" : " M/S AIR");
+  p = put_str(p, skater_bailing(&s.sk) ? " M/S BAIL"
+                 : s.sk.grind >= 0     ? " M/S GRIND"
+                 : s.sk.grounded       ? " M/S GND"
+                                       : " M/S AIR");
   if (s.sk.fakie) p = put_str(p, " FAKIE");
   *p = '\0';
   p = put_str(text[3], "KEYS ");
@@ -340,17 +404,53 @@ static void centred_text(const surface_t *sf, int y, const char *str,
   shadow_text(sf, (FB_W - text_width(str)) / 2, y, str, color);
 }
 
+/* "NAME 1.2S": a held trick and for how long. */
+static char *put_held(char *p, int id, float t) {
+  uint32_t tenths = (uint32_t)(t * 10.0f);
+  p = put_str(p, k_tricks[id].name);
+  *p++ = ' ';
+  p = put_uint(p, tenths / 10);
+  *p++ = '.';
+  p = put_uint(p, tenths % 10);
+  return put_str(p, "S");
+}
+
+/* Balance meter (grinds, manuals), low in the middle: a bar with a centre
+ * mark and a marker at the balance, green near the centre, amber, then
+ * red toward the ends. */
+#define METER_W 61
+#define METER_Y (FB_H - 14)
+static void draw_meter(const surface_t *sf, float x) {
+  const int x0 = (FB_W - METER_W) / 2;
+  fill_rect(sf, x0 - 1, METER_Y - 1, METER_W + 2, 5, RGB565(16, 20, 28));
+  fill_rect(sf, x0, METER_Y, METER_W, 3, RGB565(90, 96, 110));
+  fill_rect(sf, x0 + METER_W / 2, METER_Y - 2, 1, 7, RGB565(230, 230, 230));
+  float ax = x < 0.0f ? -x : x;
+  color_t c = ax < 0.5f   ? RGB565(120, 240, 140)
+              : ax < 0.8f ? RGB565(255, 210, 90)
+                          : RGB565(255, 110, 100);
+  int mx = x0 + METER_W / 2 + (int)(x * (float)(METER_W / 2) +
+                                    (x < 0.0f ? -0.5f : 0.5f));
+  fill_rect(sf, mx - 1, METER_Y - 3, 3, 9, RGB565(16, 20, 28));
+  fill_rect(sf, mx, METER_Y - 2, 1, 7, c);
+}
+
 /* Trick HUD: total score top right (once there is one), and below the
- * middle of the sky the tricks of the current (or just landed) air:
- *   KICKFLIP + GRAB          the tricks, in order (FAKIE if taken off fakie)
- *   400 X2                   in the air: their sum x their number
- *   INDY 0.8S                a grab being held, and for how long
- *   CLEAN +800               landed: quality and points (SKETCHY halves,
- *                            BAD scores nothing) */
+ * middle of the sky the combo in progress (or just finished):
+ *   KICKFLIP + 50-50          its tricks, in order (FAKIE if it started
+ *                             fakie)
+ *   400 X2                    while it's open: their sum x their number
+ *   50-50 1.2S                a grab, grind or manual being held, and for
+ *                             how long (with the balance meter for the
+ *                             last two, at the bottom)
+ *   CLEAN +800                finished: quality and points (SKETCHY
+ *                             halves)
+ *   BAIL                      lost to a bail: no points */
 #define HUD_POPUP_Y 30
 static void draw_hud(const surface_t *sf) {
   const tricks_t *tr = &s.tricks;
-  char buf[64], *p;
+  const skater_t *sk = &s.sk;
+  char buf[96], *p;
   if (tr->total) {
     p = put_str(buf, "SCORE ");
     p = put_uint(p, tr->total);
@@ -358,55 +458,61 @@ static void draw_hud(const surface_t *sf) {
     shadow_text(sf, FB_W - text_width(buf) - 3, 2, buf,
                 RGB565(255, 255, 255));
   }
-  bool airborne = tr->in_air && tr->combo_n;
-  if (!airborne && tr->popup_t <= 0.0f) return;
-  if (!tr->combo_n) return;
+  if (sk->grind >= 0 || (sk->manual && sk->grounded)) draw_meter(sf, sk->bal.x);
+  bool live = tr->combo_open && tr->combo_n;
+  if (!live && tr->popup_t <= 0.0f) return;
+  bool bail = !live && tr->last_quality == LAND_BAD;
+  int y = HUD_POPUP_Y;
 
-  /* The names, joined; if too wide, only the newest ones that fit. */
-  const int max_w = FB_W - 8;
-  int first = 0;
-  for (;;) {
-    p = buf;
-    if (tr->fakie) p = put_str(p, "FAKIE ");
-    if (first) p = put_str(p, "... ");
-    for (int i = first; i < tr->combo_n; i++) {
-      if (i > first) p = put_str(p, " + ");
-      p = put_str(p, k_tricks[tr->combo[i]].name);
+  if (tr->combo_n) {
+    /* The names, joined; if too wide, only the newest ones that fit. */
+    const int max_w = FB_W - 8;
+    int first = 0;
+    for (;;) {
+      p = buf;
+      if (tr->combo_fakie) p = put_str(p, "FAKIE ");
+      if (first) p = put_str(p, "... ");
+      for (int i = first; i < tr->combo_n; i++) {
+        if (i > first) p = put_str(p, " + ");
+        p = put_str(p, k_tricks[tr->combo[i]].name);
+      }
+      *p = '\0';
+      if (text_width(buf) <= max_w || first == tr->combo_n - 1) break;
+      first++;
     }
-    *p = '\0';
-    if (text_width(buf) <= max_w || first == tr->combo_n - 1) break;
-    first++;
+    centred_text(sf, y, buf, bail ? RGB565(170, 170, 170)
+                                  : RGB565(255, 255, 255));
+    y += 8;
   }
-  centred_text(sf, HUD_POPUP_Y, buf, RGB565(255, 255, 255));
 
-  if (airborne) {
+  if (live) {
     p = put_uint(buf, (uint32_t)(tricks_combo_base(tr) + 0.5f));
     p = put_str(p, " X");
     p = put_uint(p, (uint32_t)tr->combo_n);
     *p = '\0';
-    centred_text(sf, HUD_POPUP_Y + 8, buf, RGB565(255, 230, 120));
-    if (tr->grabbing && tr->grab_slot >= 0) {
-      /* The grab being held, and for how long: INDY 0.8S */
-      uint32_t tenths = (uint32_t)(tr->grab_t * 10.0f);
-      p = put_str(buf, k_tricks[tr->grab_id].name);
-      *p++ = ' ';
-      p = put_uint(p, tenths / 10);
-      *p++ = '.';
-      p = put_uint(p, tenths % 10);
-      p = put_str(p, "S");
+    centred_text(sf, y, buf, RGB565(255, 230, 120));
+    p = NULL;
+    if (tr->grabbing && tr->grab_slot >= 0)
+      p = put_held(buf, tr->grab_id, tr->grab_t);
+    else if (tr->ride_id >= 0)
+      p = put_held(buf, tr->ride_id, tr->ride_t);
+    if (p) {
       *p = '\0';
-      centred_text(sf, HUD_POPUP_Y + 16, buf, RGB565(120, 220, 255));
+      centred_text(sf, y + 8, buf, RGB565(120, 220, 255));
     }
     return;
   }
-  static const char *const k_quality[] = {"CLEAN +", "SKETCHY +",
-                                          "BAD LANDING"};
+  if (bail) {
+    centred_text(sf, y, "BAIL", RGB565(255, 110, 100));
+    return;
+  }
+  static const char *const k_quality[] = {"CLEAN +", "SKETCHY +", ""};
   static const color_t k_quality_color[] = {
       RGB565(120, 240, 140), RGB565(255, 210, 90), RGB565(255, 110, 100)};
   p = put_str(buf, k_quality[tr->last_quality]);
-  if (tr->last_quality != LAND_BAD) p = put_uint(p, tr->last_award);
+  p = put_uint(p, tr->last_award);
   *p = '\0';
-  centred_text(sf, HUD_POPUP_Y + 8, buf, k_quality_color[tr->last_quality]);
+  centred_text(sf, y, buf, k_quality_color[tr->last_quality]);
 }
 
 /* Each finished band: overlay, then straight to the display. */

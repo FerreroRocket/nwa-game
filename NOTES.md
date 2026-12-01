@@ -212,7 +212,66 @@
   clean landing (or, at 8.5 m/s and 15 deg, past the ramp's end).
   `ramp_grab` retimed (+138, clean). Goldens re-recorded, checked by eye.
 
+- 2026-12-01: Milestone 6, grinds, manuals, bails. **Grinds:** const
+  segments in park.c (rail top, the ledge's 4 top edges, the coping,
+  flagged for lip tricks and not locked onto yet). In the air the board
+  locks on within 0.55 m sideways, 0.25 m below to 0.1 m above the top,
+  rising no faster than 0.5 m/s, moving along it at >= 1 m/s within 40
+  degrees (tuning.h). Board within 45 degrees of the segment = grind, else
+  slide; the stick held as it locks picks the variant (table in tricks.c:
+  none 50-50 / 2 5-0 / 8 nosegrind; across: none boardslide / 2
+  lipslide; mirrored fakie). On it: speed along it only, -0.6 m/s^2;
+  any pop gesture pops off (+1.2 m/s back out to the side it came from, no
+  relock for 0.4 s); rolls off the ends; drops off below 0.5 m/s.
+  **Manuals:** hold 2 (manual) / 8 (nose manual) on the ground 0.3 s, or
+  land holding it (combo continues); let go = ends after 0.2 s and scores;
+  flicks pop out of it. **Balance meter** (grinds and manuals,
+  LEFT/RIGHT, so no carving in a manual): inverted pendulum that tips
+  faster over time plus a seeded random wobble; alone it fails in
+  1.4-2.5 s, steered 10-20 s. Grinds/manuals score start + per second.
+  **Combos** now run across airs, grinds and manuals until rolling away
+  (COMBO_MAX 16). **Bails:** landing tilted > 45 degrees, > 60 degrees off
+  the direction of travel, board not caught (flip or grab), balance
+  failed, or a wall hit head-on (>= 3.5 m/s into it, >= 75% of the speed).
+  The rider tumbles (point sliding on the surfaces, rolled over in
+  POSE_BAIL, settles lying), the board flies off spinning and bounces,
+  "BAIL", combo lost; respawn after 1.5 s standing at the last safe spot
+  (sampled every 0.5 s rolling on flat ground; 0.5-1 s back). **EXE** =
+  quick reset. The `skater_t.rng` is seeded from `game_init`. New poses:
+  three grinds, two slides, two manuals, bail. HUD: held trick + time,
+  balance meter at the bottom. Readout shows GRIND / BAIL. Camera treats
+  grinding and bailing as grounded. Replays (goldens checked by eye):
+  `grind_rail` (ollie, 50-50 along the rail, roll off, 680),
+  `kickflip_boardslide` (kickflip + quarter-turn onto the ledge edge,
+  ollie out and spin back, 1160), `manual_link` (kickflip, land into a
+  manual, kickflip out, 1190), `bail_grab` (indy held into the landing:
+  bail, respawn). `slide` now bails into the ledge at 4.5 m/s and
+  respawns (extended to 210 frames). Tests: lock windows and every grind
+  variant (+ fakie), loose board locking on bails, coping never locks,
+  bleed/roll-off/pop-off, balance timing over 20 seeds, manuals (both,
+  fakie, no carving, release, landing into one, flick out, other key),
+  every bail cause, respawn place/time, quick reset, the replays.
+  `GRIND_SNAP_ABOVE` is 0.1 so a max-pop kickflip onto the ledge is
+  caught before it locks (at 0.15 it locked at ~0.40 s, before the
+  0.42 s catch: always a bail). Static RAM 29,480 B; binary 40.8 KB; host
+  update+render cost unchanged (+-2%).
+
 ## Known issues / open questions
+
+- Milestone 6 untested on the calculator (balance feel, reset key).
+- The rail top (0.7 m) is above the highest pop (0.66 m): only the lock
+  window (0.25 m below) gets you on it, so a slow flick hits its side.
+- Lipslide vs boardslide is picked by the stick (2), not by which way
+  the board turned; their poses differ only in the shoulders. The
+  manual's nose-up board is hard to see from behind.
+- On a ledge edge the board grinds right on the edge line, half its
+  wheels inside the box mesh. The tumble is a rigid roll of one pose: it
+  can clip into the ground or the ledge; the board can rest upside down.
+- Holding 2 or 8 on the ground longer than 0.3 s (pre-loading a pop) now
+  starts a manual (popping from it still works); still holding 8 from an
+  ollie at the landing gives a nose manual.
+- Safe spots are only sampled on flat ground; before any, respawn is the
+  start point. The park's outer walls also count for head-on bails.
 
 - Pose readability at 160x120 (checked in the goldens): the rider is ~15
   px tall from the chase camera (smaller in the air, where it rises).
@@ -250,14 +309,14 @@
   the 30 fps pacing / catch-up ticks are unmeasured there.
 - The park has a quarter pipe, not a half-pipe; "ride up the half-pipe" is
   the quarter pipe. A quick ollie pops 0.69 m, above the ledge (0.5 m;
-  landing on it not tested yet) but not the rail (0.7 m). The rail collides
-  as a solid box.
+  landing on its top, away from the edges, not tested yet) but not over
+  the rail (0.7 m), which collides as a solid box.
 - Airs off the vertical keep the board perpendicular to the ground (as it
   left the wall); the camera swings 60 degrees to the side for them. Its
   raise/swing fallbacks (behind walls) can still move it quickly, eased.
 - Angled airs at top speed (8.5 m/s, ~10+ degrees) carry the skater past
   the end of the 6 m wide quarter pipe; they come down on the flat with
-  the board vertical: a bail (tested). A wider ramp, or easing the speed
+  the board vertical: a bail and tumble (tested). A wider ramp, or easing the speed
   along the coping in the air, would fix it.
 - Below ~7 m/s at the ramp the skater stalls high on the wall, grounded,
   and rolls back: no air, so no grab. It needs about four pushes of
@@ -288,8 +347,7 @@
   less than the centre. Depth precision: 1/w in 16 bits, near 0.3 m;
   ~0.08 m steps at 40 m. Fine for now; avoid coplanar faces.
 - `R_MAX_VERTS` is 64 per mesh (vertex scratch); larger meshes are skipped.
-- Goldens are ~12 MB (ten replays; 1x shots plus one 2x each; ollie_indy
-  and kickflip_grab every 5 frames, push3 every 3).
+- Goldens are ~18 MB (fourteen replays; 1x shots plus one 2x each).
 - After a powerslide stop, the camera swings to the (sideways) board's
   heading: near standstill it follows the board.
 

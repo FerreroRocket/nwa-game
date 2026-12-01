@@ -560,7 +560,7 @@ static void sim_reset(sim_t *m, float x, float z, float yaw) {
 }
 
 static skater_input_t inp(bool push, bool left, bool right, bool brake) {
-  skater_input_t in = {push, left, right, brake, 0.0f, false};
+  skater_input_t in = {push, left, right, brake, 0.0f, false, 0};
   return in;
 }
 
@@ -1009,6 +1009,8 @@ static void trick_sim_reset(trick_sim_t *m, float speed, bool fakie) {
 static void trick_sim_frames(trick_sim_t *m, buttons_t held, int frames) {
   for (int i = 0; i < frames * TICKS_PER_FRAME; i++) {
     skater_input_t in = {0};
+    in.left = (held & BTN_LEFT) != 0;
+    in.right = (held & BTN_RIGHT) != 0;
     tricks_input(&m->tr, &m->sk, held, &in);
     skater_step(&m->sk, in);
     tricks_after_step(&m->tr, &m->sk);
@@ -1087,8 +1089,8 @@ static void test_tricks_pop_height(void) {
   CHECK(slow.max_y > 0.28f && slow.max_y < fast.max_y - 0.15f);
 }
 
-/* Landing before the catch is BAD (no score, speed cut, no bail); a slow
- * flick's kickflip is caught just in time (SKETCHY); combos multiply. */
+/* Landing before the catch is a bail (combo lost); a slow flick's
+ * kickflip is caught just in time (SKETCHY); combos multiply. */
 static void test_tricks_catch_and_combo(void) {
   trick_sim_t m;
   /* An indy held all the way down: the board is still in the hand on
@@ -1096,13 +1098,14 @@ static void test_tricks_catch_and_combo(void) {
   trick_sim_reset(&m, 4.0f, false);
   trick_sim_frames(&m, BTN_NUM(2), 2);
   trick_sim_frames(&m, BTN_NUM(8), 2);
-  for (int i = 0; i < 60 && !m.sk.grounded; i++)
+  for (int i = 0; i < 60 && !m.sk.grounded && !skater_bailing(&m.sk); i++)
     trick_sim_frames(&m, BTN_NUM(0) | BTN_NUM(6), 1);
-  CHECK(m.sk.grounded && m.sk.land_quality == LAND_BAD);
+  CHECK(skater_bailing(&m.sk) && m.sk.land_quality == LAND_BAD);
+  CHECK(m.sk.bails == 1 && m.sk.bail_reason == BAIL_LOOSE);
   CHECK(m.tr.combo_n == 2 && m.tr.combo[1] == TRICK_INDY);
-  CHECK(m.tr.total == 0 && m.tr.last_award == 0);
-  CHECK(m.sk.bails == 0);
-  CHECK(near_eq(m.sk.land_speed_out, 4.0f * LAND_UNCAUGHT_KEEP, 0.1f));
+  CHECK(!m.tr.combo_open && m.tr.combos_lost == 1);
+  CHECK(m.tr.total == 0 && m.tr.last_award == 0 &&
+        m.tr.last_quality == LAND_BAD);
 
   /* A kickflip off the slowest flick that still counts. */
   trick_sim_reset(&m, 4.0f, false);
@@ -1316,7 +1319,7 @@ static void test_qp_air_grabs(void) {
         grabbed |= tr.grabbing;
         counted |= tr.combo_n > 0;
         if (cam.vert > swing) swing = cam.vert;
-        if (air && sk.grounded) break;
+        if (air && (sk.grounded || skater_bailing(&sk))) break;
       }
       CHECK(air > 30 && grabbed && counted);
       CHECK(swing > 0.8f && cam_bad == 0);
@@ -1327,9 +1330,10 @@ static void test_qp_air_grabs(void) {
       if (side_exit)
         printf("qp air %.0f deg %.1f m/s: past the ramp's end (x %.1f)\n",
                k_deg[a], k_speed[v], sk.pos.x);
-      CHECK(sk.grounded);
-      CHECK(side_exit ? sk.pos.x > PARK_QP_HALF_W || sk.pos.x < -PARK_QP_HALF_W
-                      : sk.land_quality == LAND_CLEAN);
+      CHECK(side_exit ? skater_bailing(&sk) && sk.bail_reason == BAIL_TILT &&
+                            (sk.pos.x > PARK_QP_HALF_W ||
+                             sk.pos.x < -PARK_QP_HALF_W)
+                      : sk.grounded && sk.land_quality == LAND_CLEAN);
       CHECK(!side_exit || (k_deg[a] != 0.0f && k_speed[v] > 8.0f));
     }
   }
@@ -1366,6 +1370,388 @@ static void test_replay_grabs_and_pushes(void) {
 }
 
 /* Same seed + same inputs must give the same frames. */
+/* ------------------------------------------- grinds, manuals, bails ---- */
+
+/* In the air beside the rail (k_park_segs[0]: x 4.5, top 0.7, z -2..4),
+ * board bottom at height y, x across, moving at vel, nose turned `yaw`
+ * from -z, regular or fakie. */
+static void grind_sim_reset(trick_sim_t *m, float x, float y, vec3_t vel,
+                            float yaw, bool fakie) {
+  memset(m, 0, sizeof *m);
+  skater_reset(&m->sk, x, 3.5f, yaw);
+  m->sk.pos.y = y;
+  m->sk.vel = vel;
+  m->sk.grounded = false;
+  m->sk.fakie = fakie;
+  tricks_reset(&m->tr, &m->sk);
+  m->tr.fakie = fakie;
+}
+
+/* Ticks with `held` until the board locks onto a segment or 0.5 s pass;
+ * returns the grind trick, or -1. */
+static int grind_sim_lock(trick_sim_t *m, buttons_t held) {
+  for (int i = 0; i < TICK_HZ / 2 && m->sk.grind < 0; i++) {
+    skater_input_t in = {0};
+    tricks_input(&m->tr, &m->sk, held, &in);
+    skater_step(&m->sk, in);
+    tricks_after_step(&m->tr, &m->sk);
+  }
+  return m->sk.grind >= 0 ? m->tr.ride_id : -1;
+}
+
+/* The lock-on windows, and the grind picked by the board's angle and the
+ * stick (in the rider's stance, mirrored fakie). */
+static void test_grind_lock(void) {
+  const vec3_t along = {0.0f, 0.0f, -5.0f};
+  trick_sim_t m;
+  static const struct {
+    float yaw;
+    bool fakie;
+    int key, trick;
+  } k[] = {
+      {0.0f, false, 0, TRICK_5050},
+      {0.0f, false, 2, TRICK_5_0},
+      {0.0f, false, 8, TRICK_NOSEGRIND},
+      {0.0f, false, 6, TRICK_5050}, /* other keys: the plain one */
+      {M_PI_F, true, 0, TRICK_5050},
+      {M_PI_F, true, 8, TRICK_5_0}, /* fakie: 8 is the tail */
+      {0.5f * M_PI_F, false, 0, TRICK_BOARDSLIDE},
+      {-0.5f * M_PI_F, false, 0, TRICK_BOARDSLIDE},
+      {0.5f * M_PI_F, false, 2, TRICK_LIPSLIDE},
+      {0.3f, false, 0, TRICK_5050},          /* within 45: along */
+      {0.3f * M_PI_F, false, 0, TRICK_BOARDSLIDE}, /* past 45: across */
+  };
+  for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+    grind_sim_reset(&m, 4.1f, 0.66f, along, k[i].yaw, k[i].fakie);
+    int got = grind_sim_lock(&m, k[i].key ? BTN_NUM(k[i].key) : 0);
+    CHECK(got == k[i].trick);
+    if (got != k[i].trick)
+      fprintf(stderr, "  grind case %d gave %d\n", (int)i, got);
+    /* Squared up on the rail, moving along it at the speed it had. */
+    CHECK(near_eq(m.sk.pos.x, PARK_RAIL_X, 1e-4f) &&
+          near_eq(m.sk.pos.y, 0.7f, 1e-4f));
+    CHECK(near_eq(m.sk.vel.z, -5.0f, 0.05f) && m.sk.vel.x == 0.0f);
+    float fz = m.sk.fwd.z < 0.0f ? -m.sk.fwd.z : m.sk.fwd.z;
+    CHECK(k_tricks[got < 0 ? 0 : got].perp ? fz < 1e-4f : fz > 0.9999f);
+    CHECK(m.tr.combo_open && m.sk.bails == 0);
+  }
+  /* Outside the windows: nothing locks. */
+  static const struct {
+    float x, y;
+    vec3_t vel;
+  } miss[] = {
+      {3.85f, 0.66f, {0.0f, 0.0f, -5.0f}},  /* 0.65 m off to the side */
+      {4.1f, 0.85f, {0.0f, -0.1f, -5.0f}},  /* 0.15 m above */
+      {4.1f, 0.40f, {0.0f, -0.1f, -5.0f}},  /* 0.3 m below */
+      {4.1f, 0.62f, {0.0f, 2.0f, -5.0f}},   /* still rising fast */
+      {4.1f, 0.66f, {3.5f, 0.0f, -3.5f}},   /* 45 degrees across it */
+      {4.1f, 0.66f, {0.0f, 0.0f, -0.6f}},   /* too slow along it */
+  };
+  for (size_t i = 0; i < sizeof miss / sizeof miss[0]; i++) {
+    grind_sim_reset(&m, miss[i].x, miss[i].y, miss[i].vel, 0.0f, false);
+    skater_input_t in = {0};
+    tricks_input(&m.tr, &m.sk, 0, &in);
+    skater_step(&m.sk, in);
+    CHECK(m.sk.grind < 0);
+  }
+  /* A board still flipping locks on and bails. */
+  grind_sim_reset(&m, 4.1f, 0.66f, along, 0.0f, false);
+  m.tr.cur = TRICK_KICKFLIP;
+  m.tr.t = 0.1f;
+  grind_sim_lock(&m, 0);
+  CHECK(skater_bailing(&m.sk) && m.sk.bail_reason == BAIL_LOOSE);
+  /* The coping is for lip tricks later: never locked onto. */
+  grind_sim_reset(&m, 0.0f, 0.0f, along, 0.5f * M_PI_F, false);
+  m.sk.pos = v3(0.0f, 2.0f, -8.0f + 0.2f);
+  m.sk.vel = v3(-4.0f, 0.0f, 0.0f);
+  for (int i = 0; i < 10; i++) {
+    skater_input_t in = {0};
+    skater_step(&m.sk, in);
+    CHECK(m.sk.grind < 0);
+  }
+}
+
+/* On the rail: the speed bleeds slowly, the score grows, it rolls off the
+ * end and lands clean; or pops off with an ollie, to the side it came
+ * from, and doesn't lock straight back on. */
+static void test_grind_ride(void) {
+  trick_sim_t m;
+  grind_sim_reset(&m, 4.1f, 0.66f, v3(0.0f, 0.0f, -5.0f), 0.0f, false);
+  CHECK(grind_sim_lock(&m, 0) == TRICK_5050);
+  float v0 = skater_speed(&m.sk);
+  trick_sim_frames(&m, 0, 15); /* 0.5 s */
+  float bleed = (v0 - skater_speed(&m.sk)) / 0.5f;
+  CHECK(m.sk.grind == 0 && bleed > 0.3f && bleed < 1.0f);
+  CHECK(near_eq(m.tr.combo_score[0], 100.0f + 150.0f * 0.5f, 2.0f));
+  for (int i = 0; i < 90 && m.sk.landings == 0; i++) trick_sim_frames(&m, 0, 1);
+  CHECK(m.sk.grind < 0 && m.sk.landings == 1 && m.sk.pos.z < -2.0f);
+  CHECK(m.sk.land_quality == LAND_CLEAN && m.sk.bails == 0);
+  CHECK(!m.tr.combo_open && m.tr.total > 0 && m.tr.combo_n == 1);
+  printf("50-50: %.2f m/s^2 bleed, rolled off the end for %u points\n",
+         bleed, (unsigned)m.tr.total);
+
+  /* Pop off with an ollie, halfway. */
+  grind_sim_reset(&m, 4.1f, 0.66f, v3(0.0f, 0.0f, -5.0f), 0.0f, false);
+  grind_sim_lock(&m, 0);
+  trick_sim_frames(&m, 0, 5);
+  trick_sim_frames(&m, BTN_NUM(2), 2);
+  trick_sim_frames(&m, BTN_NUM(8), 1);
+  CHECK(m.sk.grind < 0 && !m.sk.grounded && m.sk.vel.y > 2.0f);
+  CHECK(m.sk.vel.x < -1.0f); /* back out to the side it came from (-x) */
+  int locks = (int)m.sk.grinds;
+  for (int i = 0; i < 60 && m.sk.landings == 0; i++) trick_sim_frames(&m, 0, 1);
+  CHECK((int)m.sk.grinds == locks && m.sk.land_quality == LAND_CLEAN);
+  CHECK(m.tr.combo_n == 2 && m.tr.combo[0] == TRICK_5050 &&
+        m.tr.combo[1] == TRICK_OLLIE && m.tr.total > 0);
+}
+
+/* The balance meter: left alone it fails in 1.2-3 s (a bail, the combo
+ * lost); steering against it keeps a manual going far longer; the harder
+ * it gets the more it drifts. */
+static void test_balance(void) {
+  float lo = 99.0f, hi = 0.0f;
+  for (uint32_t seed = 1; seed <= 20; seed++) {
+    for (int steer = 0; steer < 2; steer++) {
+      trick_sim_t m;
+      memset(&m, 0, sizeof m);
+      m.sk.rng = seed * 2654435761u;
+      skater_reset(&m.sk, 0.0f, 25.0f, 0.5f * M_PI_F);
+      tricks_reset(&m.tr, &m.sk);
+      int t = 0;
+      for (; t < 12 * TICK_HZ && !skater_bailing(&m.sk); t++) {
+        m.sk.vel = v3_scale(m.sk.fwd, 2.0f); /* keep rolling, on flat */
+        buttons_t held = BTN_NUM(2);
+        float e = m.sk.bal.x + 0.3f * m.sk.bal.v;
+        if (steer && e > 0.15f) held |= BTN_LEFT;
+        if (steer && e < -0.15f) held |= BTN_RIGHT;
+        skater_input_t in = {0};
+        in.left = (held & BTN_LEFT) != 0;
+        in.right = (held & BTN_RIGHT) != 0;
+        tricks_input(&m.tr, &m.sk, held, &in);
+        skater_step(&m.sk, in);
+        tricks_after_step(&m.tr, &m.sk);
+      }
+      float on = (float)t / TICK_HZ - MANUAL_HOLD_TIME;
+      if (!steer) {
+        CHECK(skater_bailing(&m.sk) && m.sk.bail_reason == BAIL_BALANCE);
+        CHECK(m.tr.combos_lost == 1 && m.tr.total == 0);
+        if (on < lo) lo = on;
+        if (on > hi) hi = on;
+      } else {
+        CHECK(on > 8.0f);
+      }
+    }
+  }
+  printf("balance: left alone, fails after %.2f..%.2f s\n", lo, hi);
+  CHECK(lo > 1.2f && hi < 3.0f);
+}
+
+/* Manuals: holding 2 (or 8) on the ground for MANUAL_HOLD_TIME starts
+ * one (mirrored fakie); letting go ends it and scores; LEFT/RIGHT don't
+ * carve on it; landing holding 2 goes straight into one and keeps the
+ * combo; flicking out of one pops and keeps the combo. */
+static void test_manuals(void) {
+  trick_sim_t m;
+  for (int fakie = 0; fakie < 2; fakie++) {
+    for (int nose = 0; nose < 2; nose++) {
+      int key = nose ? 8 : 2;
+      if (fakie) key = flick_mirror(key);
+      trick_sim_reset(&m, 3.0f, fakie);
+      trick_sim_frames(&m, BTN_NUM(key), 8); /* 0.27 s */
+      CHECK(m.sk.manual == 0 && m.tr.combo_n == 0);
+      trick_sim_frames(&m, BTN_NUM(key), 2);
+      CHECK(m.sk.manual == (nose ? -1 : 1) && m.sk.grounded);
+      CHECK(m.tr.ride_id == (nose ? TRICK_NOSE_MANUAL : TRICK_MANUAL));
+      vec3_t f = m.sk.fwd;
+      trick_sim_frames(&m, BTN_NUM(key) | BTN_LEFT, 10);
+      CHECK(v3_dot(f, m.sk.fwd) > 0.9999f); /* balance, not carving */
+      trick_sim_frames(&m, 0, 3); /* let go: ends after 0.2 s */
+      CHECK(m.sk.manual != 0);
+      trick_sim_frames(&m, 0, 5);
+      CHECK(m.sk.manual == 0 && !m.tr.combo_open && m.tr.total > 0);
+      CHECK(m.tr.last_quality == LAND_CLEAN && m.sk.bails == 0);
+    }
+  }
+  /* A kickflip, holding 2 for the landing: manual, combo still open; then
+   * 2 -> 8 pops an ollie out of it, which lands clean: three tricks. */
+  trick_sim_reset(&m, 4.0f, false);
+  trick_sim_frames(&m, BTN_NUM(2), 2);
+  trick_sim_frames(&m, BTN_NUM(7), 2);
+  trick_sim_frames(&m, 0, 8);
+  for (int i = 0; i < 40 && m.sk.landings == 0; i++)
+    trick_sim_frames(&m, BTN_NUM(2), 1);
+  CHECK(m.sk.manual == 1 && m.tr.combo_open && m.tr.combo_n == 2 &&
+        m.tr.combo[1] == TRICK_MANUAL && m.tr.total == 0);
+  trick_sim_frames(&m, BTN_NUM(2), 10);
+  trick_sim_frames(&m, BTN_NUM(8), 2);
+  CHECK(!m.sk.grounded && m.sk.manual == 0 && m.tr.combo_open);
+  for (int i = 0; i < 40 && m.sk.landings == 1; i++) trick_sim_frames(&m, 0, 1);
+  CHECK(m.sk.landings == 2 && m.sk.land_quality == LAND_CLEAN);
+  CHECK(m.tr.combo_n == 3 && m.tr.combo[2] == TRICK_OLLIE &&
+        !m.tr.combo_open);
+  CHECK(near_eq((float)m.tr.total, 3.0f * tricks_combo_base(&m.tr), 1.0f));
+  /* Another key ends a manual at once (4 is no gesture from 2). */
+  trick_sim_reset(&m, 3.0f, false);
+  trick_sim_frames(&m, BTN_NUM(2), 12);
+  CHECK(m.sk.manual == 1);
+  trick_sim_frames(&m, BTN_NUM(4), 1);
+  CHECK(m.sk.manual == 0 && !m.tr.combo_open);
+}
+
+/* Steps a skater alone, no input, until it respawns (or 3 s). Returns
+ * seconds bailing. */
+static float run_until_respawn(skater_t *sk) {
+  int t = 0;
+  for (; t < 3 * TICK_HZ && skater_bailing(sk); t++) {
+    skater_input_t in = {0};
+    skater_step(sk, in);
+    CHECK(sk->pos.y > -0.01f && sk->board_pos.y > -0.01f);
+  }
+  return (float)t / TICK_HZ;
+}
+
+/* The bail causes, the tumble and the respawn at the last safe spot. */
+static void test_bails(void) {
+  trick_sim_t m;
+  /* An ollie spun a quarter turn lands across the motion: a bail. */
+  trick_sim_reset(&m, 5.0f, false);
+  trick_sim_frames(&m, BTN_NUM(2), 2);
+  trick_sim_frames(&m, BTN_NUM(8), 2);
+  for (int i = 0; i < 40 && m.sk.landings == 0; i++)
+    trick_sim_frames(&m, i < 8 ? BTN_LEFT : 0, 1); /* ~76 degrees */
+  CHECK(skater_bailing(&m.sk) && m.sk.bail_reason == BAIL_YAW);
+  CHECK(m.tr.last_quality == LAND_BAD && m.tr.total == 0);
+  /* ... but 30 degrees off is fine, and a half turn (fakie) too. */
+  for (int k = 0; k < 2; k++) {
+    trick_sim_reset(&m, 5.0f, false);
+    trick_sim_frames(&m, BTN_NUM(2), 2);
+    trick_sim_frames(&m, BTN_NUM(8), 2);
+    int spin = k ? 38 : 6; /* ticks x 5 rad/s / 60: ~180 / ~30 degrees */
+    for (int i = 0; i < 80 && m.sk.landings == 0; i++) {
+      skater_input_t in = {0};
+      in.left = i < spin;
+      tricks_input(&m.tr, &m.sk, 0, &in);
+      skater_step(&m.sk, in);
+      tricks_after_step(&m.tr, &m.sk);
+    }
+    CHECK(m.sk.landings == 1 && m.sk.bails == 0);
+  }
+
+  /* Hitting a wall head-on at speed bails; slowly or glancing, not. */
+  static const struct {
+    float speed, deg;
+    bool bail;
+  } k_wall[] = {{6.0f, 0.0f, true}, {4.0f, 20.0f, true},
+                {3.0f, 0.0f, false}, {7.0f, 60.0f, false}};
+  for (size_t i = 0; i < sizeof k_wall / sizeof k_wall[0]; i++) {
+    /* Toward the ledge's +x side (x = -3.9) from x = -3, at z 1. */
+    skater_t sk;
+    memset(&sk, 0, sizeof sk);
+    float yaw = 0.5f * M_PI_F + DEG2RAD(k_wall[i].deg);
+    skater_reset(&sk, -3.0f, PARK_LEDGE_Z, yaw);
+    sk.vel = v3_scale(sk.fwd, k_wall[i].speed);
+    for (int t = 0; t < TICK_HZ && !sk.wall_hits; t++) {
+      skater_input_t in = {0};
+      skater_step(&sk, in);
+    }
+    CHECK(sk.wall_hits > 0 && (sk.bails > 0) == k_wall[i].bail);
+    if (k_wall[i].bail) CHECK(sk.bail_reason == BAIL_WALL);
+  }
+
+  /* Respawn: BAIL_TIME after the bail, standing still where it was rolling
+   * on flat ground SAFE_SPOT_EVERY .. 2x before; the counters carry on. */
+  skater_t sk;
+  memset(&sk, 0, sizeof sk);
+  skater_reset(&sk, 8.0f, PARK_LEDGE_Z, 0.5f * M_PI_F);
+  sk.vel = v3_scale(sk.fwd, 6.0f);
+  static vec3_t track[4 * TICK_HZ];
+  int t = 0;
+  for (; t < 4 * TICK_HZ && !sk.bails; t++) {
+    track[t] = sk.pos;
+    skater_input_t in = {0};
+    skater_step(&sk, in);
+  }
+  CHECK(sk.bails == 1);
+  vec3_t board0 = sk.board_pos;
+  float bailing = run_until_respawn(&sk);
+  CHECK(near_eq(bailing, BAIL_TIME, 1.5f / TICK_HZ));
+  CHECK(v3_length(v3_sub(sk.board_pos, board0)) > 0.5f || sk.respawns);
+  CHECK(sk.respawns == 1 && sk.bails == 1 && sk.grounded &&
+        !skater_bailing(&sk) && skater_speed(&sk) == 0.0f);
+  /* 0.5 .. 1 s of the run-up back (it slows a little). */
+  CHECK(sk.pos.x > track[t - 1].x + 2.5f && sk.pos.x < track[t - 1].x + 6.0f);
+  printf("bail: respawned %.1f m back from the wall\n",
+         sk.pos.x - track[t - 1].x);
+  CHECK(near_eq(sk.pos.z, PARK_LEDGE_Z, 1e-3f) && sk.fwd.x < -0.999f);
+  /* It can ride off again. */
+  for (int i = 0; i < TICK_HZ; i++) {
+    skater_input_t in = {0};
+    in.push = true;
+    skater_step(&sk, in);
+  }
+  CHECK(skater_speed(&sk) > 1.0f && sk.bails == 1);
+}
+
+/* Through the game: the quick-reset key respawns at once, mid-air too, and
+ * the combo in progress is dropped without a bail. */
+static void test_quick_reset(void) {
+  game_init(5);
+  for (int f = 0; f < 50; f++) game_frame(BTN_OK);
+  game_frame(BTN_NUM(2));
+  game_frame(BTN_NUM(8));
+  CHECK(!game_skater()->grounded && game_tricks()->combo_open);
+  game_frame(BTN_EXE);
+  CHECK(game_skater()->grounded && game_skater()->respawns == 1 &&
+        game_skater()->bails == 0 && skater_speed(game_skater()) == 0.0f);
+  CHECK(!game_tricks()->combo_open && game_tricks()->total == 0);
+  /* Holding it doesn't keep resetting. */
+  game_frame(BTN_EXE);
+  CHECK(game_skater()->respawns == 1);
+}
+
+/* The new replays (shots: tests/golden/). */
+static void test_replay_grinds_bails(void) {
+  const tricks_t *tr;
+  CHECK(run_replay("tests/replays/grind_rail.txt") == 140);
+  tr = game_tricks();
+  CHECK(tr->combo_n == 2 && tr->combo[0] == TRICK_OLLIE &&
+        tr->combo[1] == TRICK_5050);
+  CHECK(game_skater()->grinds == 1 && game_skater()->bails == 0 &&
+        tr->last_quality == LAND_CLEAN && tr->total > 600u);
+  printf("grind_rail: %u points\n", (unsigned)tr->total);
+
+  CHECK(run_replay("tests/replays/kickflip_boardslide.txt") == 150);
+  tr = game_tricks();
+  CHECK(tr->combo_n == 3 && tr->combo[0] == TRICK_KICKFLIP &&
+        tr->combo[1] == TRICK_BOARDSLIDE && tr->combo[2] == TRICK_OLLIE);
+  CHECK(game_skater()->bails == 0 && tr->last_quality == LAND_CLEAN);
+  printf("kickflip_boardslide: %u points\n", (unsigned)tr->total);
+
+  CHECK(run_replay("tests/replays/manual_link.txt") == 110);
+  tr = game_tricks();
+  CHECK(tr->combo_n == 3 && tr->combo[0] == TRICK_KICKFLIP &&
+        tr->combo[1] == TRICK_MANUAL && tr->combo[2] == TRICK_KICKFLIP);
+  CHECK(game_skater()->pops == 2 && game_skater()->bails == 0 &&
+        tr->last_quality == LAND_CLEAN && tr->airs_landed == 1);
+  printf("manual_link: %u points\n", (unsigned)tr->total);
+
+  uint32_t n = run_replay("tests/replays/bail_grab.txt");
+  CHECK(n == 124);
+  int bail_f = -1, respawn_f = -1;
+  for (uint32_t f = 0; f < n; f++) {
+    if (bail_f < 0 && s_replay_sk[f].bails) bail_f = (int)f;
+    if (respawn_f < 0 && s_replay_sk[f].respawns) respawn_f = (int)f;
+  }
+  CHECK(bail_f > 0 && s_replay_sk[bail_f].bail_reason == BAIL_LOOSE);
+  CHECK(respawn_f - bail_f >= 44 && respawn_f - bail_f <= 46);
+  CHECK(game_tricks()->total == 0 && game_tricks()->combos_lost == 1);
+
+  n = run_replay("tests/replays/slide.txt");
+  CHECK(n == 210 && game_skater()->bails == 1 &&
+        game_skater()->bail_reason == BAIL_WALL &&
+        game_skater()->respawns == 1);
+}
+
 static void test_game_deterministic(void) {
   static color_t a[FB_H][FB_W], b[FB_H][FB_W];
   buttons_t inputs[] = {0, BTN_RIGHT, BTN_RIGHT, BTN_DOWN, BTN_OK, 0};
@@ -1414,6 +1800,13 @@ int main(void) {
   test_push_cycle();
   test_replay_grabs_and_pushes();
   test_qp_air_grabs();
+  test_grind_lock();
+  test_grind_ride();
+  test_balance();
+  test_manuals();
+  test_bails();
+  test_quick_reset();
+  test_replay_grinds_bails();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

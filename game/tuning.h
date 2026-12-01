@@ -82,23 +82,25 @@
 #define WALL_BOUNCE 0.3f
 
 /* Air. LEFT/RIGHT spin the board about its own up axis. A landing whose
- * board up is within LAND_MAX_TILT of the surface normal is clean and keeps
- * all the speed along the surface; otherwise it's a bail and keeps
- * BAIL_KEEP of it. Leaving a ramp's coping going up, the board is put
+ * board up is within LAND_MAX_TILT of the surface normal keeps the speed
+ * along the surface; otherwise it's a bail, and the rider tumbles on with
+ * BAIL_KEEP of it (also for every other bail). Leaving a ramp's coping going up, the board is put
  * LIP_ASSIST in front of the coping, moving straight up, so it comes back
  * down into the transition. */
 #define AIR_SPIN_RATE 5.0f
 #define LAND_MAX_TILT DEG2RAD(45.0f)
-#define BAIL_KEEP 0.3f
+#define BAIL_KEEP 0.6f
 #define LIP_ASSIST 0.03f
 
-/* Landing quality (also see the tricks below). BAD: the board wasn't caught
- * yet (a trick still turning it, or still grabbed), or a bail by tilt as
- * above; an uncaught board keeps LAND_UNCAUGHT_KEEP of the speed (no bail
- * animation yet). SKETCHY: caught less than LAND_LATE_CATCH before touching
- * down, or tilted more than LAND_CLEAN_TILT; keeps LAND_SKETCHY_KEEP.
- * Otherwise CLEAN, keeping all of it. */
-#define LAND_UNCAUGHT_KEEP 0.6f
+/* Landing quality (also see the tricks below). BAD is a bail (below): the
+ * board tilted past LAND_MAX_TILT, or turned more than LAND_MAX_YAW off the
+ * direction of travel (either end leading; only when moving faster than
+ * LAND_YAW_MIN_SPEED along the surface), or not caught yet (a trick still
+ * turning it, or still grabbed). SKETCHY: caught less than LAND_LATE_CATCH
+ * before touching down, or tilted more than LAND_CLEAN_TILT; keeps
+ * LAND_SKETCHY_KEEP. Otherwise CLEAN, keeping all of it. */
+#define LAND_MAX_YAW DEG2RAD(60.0f)
+#define LAND_YAW_MIN_SPEED 1.5f
 #define LAND_LATE_CATCH 0.12f
 #define LAND_CLEAN_TILT DEG2RAD(20.0f)
 #define LAND_SKETCHY_KEEP 0.9f
@@ -126,6 +128,80 @@
  * is BAD. While 0 is held in the air, flicks are ignored. */
 #define GRAB_MIN_TIME 0.15f
 #define GRAB_SCORE_PER_S 100.0f
+
+/* Grinds and slides (park.h: the segments). In the air, the board locks
+ * onto a segment when all of these hold: it is within GRIND_SNAP_DIST of
+ * the segment's line sideways, at least GRIND_END_MARGIN in from its ends;
+ * the board's bottom is between GRIND_SNAP_BELOW below and GRIND_SNAP_ABOVE
+ * above it (so a pop that just fails to clear a rail still makes it); it is
+ * no longer rising faster than GRIND_SNAP_VY (so a trick off a pop has its
+ * air first); it moves along the segment at GRIND_MIN_SPEED or more, within
+ * GRIND_MAX_APPROACH of its direction. The board's angle to the segment
+ * decides parallel (grinds) or across (slides), at 45 degrees. On it: only
+ * the speed along it is kept, bleeding off at GRIND_FRICTION m/s^2 (plus
+ * gravity along a slope); below GRIND_STALL_SPEED the board drops off to
+ * the side. Popping off (any pop gesture) adds GRIND_EXIT_SIDE m/s toward
+ * the side it came from; that segment can't be locked again for
+ * GRIND_RELOCK_TIME. Rolling off an end just falls. */
+#define GRIND_SNAP_DIST 0.55f
+#define GRIND_END_MARGIN 0.1f
+#define GRIND_SNAP_BELOW 0.25f
+#define GRIND_SNAP_ABOVE 0.1f
+#define GRIND_SNAP_VY 0.5f
+#define GRIND_MIN_SPEED 1.0f
+#define GRIND_MAX_APPROACH DEG2RAD(40.0f)
+#define GRIND_FRICTION 0.6f
+#define GRIND_STALL_SPEED 0.5f
+#define GRIND_EXIT_SIDE 1.2f
+#define GRIND_RELOCK_TIME 0.4f
+
+/* Manuals: on the ground, hold 2 (manual, on the back wheels) or 8 (nose
+ * manual) in the rider's stance for MANUAL_HOLD_TIME without flicking; or
+ * land holding it, which starts one at once and keeps the combo going.
+ * While manualling LEFT/RIGHT balance instead of carving, and OK/DOWN do
+ * nothing. Letting go of the key ends it after MANUAL_RELEASE_TIME (time to
+ * finish a flick out of it, which pops as usual); pressing another key
+ * that isn't a gesture ends it at once. */
+#define MANUAL_HOLD_TIME 0.3f
+#define MANUAL_RELEASE_TIME 0.2f
+
+/* Balance meter, for grinds and manuals: a position x (-1 left .. +1
+ * right; at +-1 you bail) that tips away from the centre like an inverted
+ * pendulum, harder the longer you've been on (BAL_TIP + BAL_TIP_GROW * t,
+ * per s^2), and is pushed by a wobble that picks a new random strength
+ * every BAL_WOBBLE_PERIOD (BAL_WOBBLE * (1 + BAL_WOBBLE_GROW * t)). Holding
+ * LEFT or RIGHT pushes it that way at BAL_STEER; its speed is damped at
+ * BAL_DAMP per s. It starts BAL_START off centre, drifting at BAL_START_V,
+ * to a random side. With no input it fails in 1.4-2.5 s; steering
+ * against it, a manual lasts 10-20 s (scores: the table in tricks.c). */
+#define BAL_TIP 2.0f
+#define BAL_TIP_GROW 0.8f
+#define BAL_WOBBLE 0.5f
+#define BAL_WOBBLE_GROW 0.3f
+#define BAL_WOBBLE_PERIOD 0.4f
+#define BAL_STEER 4.0f
+#define BAL_DAMP 1.2f
+#define BAL_START 0.05f
+#define BAL_START_V 0.3f
+
+/* Bails: a BAD landing, a failed balance meter, or hitting a wall
+ * head-on: at WALL_BAIL_SPEED or more into it, and with at least
+ * WALL_BAIL_HEAD_ON of the speed going into it. The rider tumbles (a point
+ * sliding with BAIL_FRICTION m/s^2 on whatever it lies on, rolling over at
+ * its speed / BAIL_ROLL_RADIUS rad/s, then settling flat), the board flies
+ * off (BAIL_BOARD_UP m/s up, BAIL_BOARD_SIDE sideways, spinning, bouncing
+ * BAIL_BOARD_BOUNCE), the combo is lost, and after BAIL_TIME the skater
+ * respawns standing still at the last safe spot: where it was rolling
+ * normally on flat ground between SAFE_SPOT_EVERY and twice that before. */
+#define WALL_BAIL_SPEED 3.5f
+#define WALL_BAIL_HEAD_ON 0.75f
+#define BAIL_TIME 1.5f
+#define BAIL_FRICTION 4.0f
+#define BAIL_ROLL_RADIUS 0.45f
+#define BAIL_BOARD_UP 3.0f
+#define BAIL_BOARD_SIDE 2.2f
+#define BAIL_BOARD_BOUNCE 0.4f
+#define SAFE_SPOT_EVERY 0.5f
 
 /* Rider poses (rig.c): cross-fade times into a new pose. */
 #define POSE_BLEND_TIME 0.1f

@@ -31,12 +31,16 @@ game/            all game code; platform-independent C11
   game.c         input, scene drawing, debug readout
   tuning.h       every physics and camera tuning constant
   skater.c       board physics: push, carve, powerslide, friction, riding
-                 the surfaces, pop, air, landing quality
+                 the surfaces, pop, air, landing quality; grind lock-on and
+                 riding, manuals, balance meter, bails (tumble, loose
+                 board, respawn at the last safe spot)
   flick.c        number pad as a trick stick: history ring + gesture match
-  tricks.c       trick table, board flip/spin + catch, grabs, combo, score
+  tricks.c       trick table (flicks, grabs, grinds, manuals), board
+                 flip/spin + catch, combos across airs/grinds/manuals, score
   rig.c          rider skeleton: const poses + push keyframes, cross-fade,
                  two-bone IK, board held in the grabbing hand
   park.c         park layout + colliders (exact shapes matching the meshes)
+                 + grind segments (rail, ledge edges, coping)
   camera.c       chase camera, kept out of geometry
   render/        software 3D: math3d (vec/mat4), raster (clip, queue,
                  banded fill, z-buffer, fog), mesh.h, surface.h (a band of

@@ -1,7 +1,9 @@
 # Push, powerslide to a stop (DOWN, after a tap of LEFT: the board swings
 # its nose left, to face the ledge), then push again the way the board
-# points, into the side of the ledge: it blocks, and the camera stays out
-# of it. Golden images: tests/golden/slide/, a shot every 30 frames.
+# points, into the side of the ledge at 4.5 m/s: head-on, so a bail (the
+# rider tumbles back off it, the board flies), and the camera stays out of
+# it; 1.5 s later the skater respawns standing at the last safe spot.
+# Golden images: tests/golden/slide/, a shot every 30 frames.
 # 30 frames = 1 s. Readout on (SHIFT, frame 1).
 seed 1
 1 SHIFT down
@@ -14,4 +16,4 @@ seed 1
 95 DOWN up
 100 OK down
 140 OK up
-180 end
+210 end

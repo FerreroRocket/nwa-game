@@ -1,0 +1,21 @@
+# Push, carve left a little, ollie (2 -> 8) and grab an indy (0 + 6), but
+# hold it all the way down: the board is still in the hand on landing, so
+# it's a bail. The rider tumbles over forward and comes to rest lying
+# down, the board flies off spinning and bounces, the combo is lost
+# ("BAIL"); 1.5 s later the skater respawns standing still at the last
+# safe spot, behind where it bailed.
+# Golden images: tests/golden/bail_grab/, a shot every 4 frames.
+seed 3
+2 OK down
+36 OK up
+40 LEFT down
+50 LEFT up
+50 2 down
+53 2 up
+53 8 down
+55 8 up
+55 0 down
+55 6 down
+80 6 up
+80 0 up
+124 end

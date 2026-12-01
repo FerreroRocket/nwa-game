@@ -11,6 +11,7 @@
 #define GAME_PARK_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "render/math3d.h"
 
@@ -46,6 +47,20 @@ typedef struct {
   vec3_t normal; /* unit, pointing out of the surface */
   float dist;    /* signed distance of the query point above the surface */
 } park_hit_t;
+
+/* Grind segments: straight edges the board can lock onto (skater.c), as
+ * static const data matching the meshes: the rail's top, the ledge's four
+ * top edges, and the quarter pipe's coping. The board grinds along the
+ * segment itself (on a ledge, right on its edge). */
+enum {
+  PARK_SEG_LIP = 1, /* the coping: for lip tricks (not locked onto yet) */
+};
+typedef struct {
+  vec3_t a, b;
+  uint8_t flags;
+} park_seg_t;
+#define PARK_SEGS 6
+extern const park_seg_t k_park_segs[PARK_SEGS];
 
 /* Surface id at point p: false if p isn't over that surface (outside its
  * extent). */

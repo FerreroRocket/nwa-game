@@ -1,0 +1,27 @@
+# Push, swing left to line up just outside the ledge's right-hand edge,
+# straighten up, then a kickflip (2 -> 7) and spin the board a quarter
+# turn left in the air (LEFT): it's caught, then locks onto the edge
+# across it: a boardslide. Halfway along, an ollie (2 -> 8) pops off it,
+# out to the side it came from, and RIGHT spins the board back in line
+# for a clean landing: KICKFLIP + BOARDSLIDE + OLLIE X3.
+# Golden images: tests/golden/kickflip_boardslide/, a shot every 6 frames.
+seed 1
+2 OK down
+8 LEFT down
+22 LEFT up
+43 RIGHT down
+58 RIGHT up
+64 2 down
+66 2 up
+66 7 down
+70 OK up
+70 7 up
+70 LEFT down
+80 LEFT up
+92 2 down
+94 2 up
+94 8 down
+94 RIGHT down
+96 8 up
+104 RIGHT up
+150 end

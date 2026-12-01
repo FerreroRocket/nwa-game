@@ -30,6 +30,7 @@ const mesh_t *const k_rig_meshes[RIG_PARTS] = {
 #define ARM_UP0 V(0.02f, 1.58f, -0.46f) /* free front hand, thrown up */
 #define ARM_UP1 V(0.02f, 1.58f, 0.46f)  /* free back hand */
 #define FREE V(0.0f, 0.0f, 0.0f)        /* (the grabbing hand: unused) */
+#define ARMS_WIDE V(0.10f, 1.18f, -0.72f), V(0.06f, 1.18f, 0.72f)
 
 /* Ankles sit 0.05 above the sole: 0.16 is standing on the deck (0.11). */
 const pose_t k_poses[POSE_COUNT] = {
@@ -67,6 +68,38 @@ const pose_t k_poses[POSE_COUNT] = {
      * tail, tail up and heel edge up, front arm up. */
     {V(-0.02f, 0.72f, 0.0f), 0.30f, -0.20f, 0.0f, {FEET}, {ARM_UP0, FREE},
      GRAB_LIFT_POS, V(-0.30f, 0.0f, -0.40f), 1, V(-0.13f, 0.09f, 0.22f)},
+    /* Grinds and slides: knees bent, arms out wide for balance (the body
+     * also leans with the balance meter, game.c). The rider's contact
+     * point is on the segment. 50-50: both trucks on it. */
+    {V(0.03f, 0.72f, 0.0f), 0.25f, 0.0f, 0.0f, {FEET}, {ARMS_WIDE},
+     V(0.0f, -0.03f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
+    /* 5-0: on the back truck, nose up, weight back. */
+    {V(0.03f, 0.74f, 0.10f), 0.2f, -0.15f, 0.0f, {FEET}, {ARMS_WIDE},
+     V(0.0f, 0.01f, -0.27f), V(0.22f, 0.0f, 0.0f), NO_GRAB},
+    /* Nosegrind: on the front truck, tail up, weight forward. */
+    {V(0.03f, 0.74f, -0.10f), 0.2f, 0.15f, 0.0f, {FEET}, {ARMS_WIDE},
+     V(0.0f, 0.01f, 0.27f), V(-0.22f, 0.0f, 0.0f), NO_GRAB},
+    /* Boardslide: the deck across the segment (the board's middle on it),
+     * low and centred. */
+    {V(0.02f, 0.70f, 0.0f), 0.3f, 0.0f, 0.0f, {FEET}, {ARMS_WIDE},
+     V(0.0f, -0.07f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
+    /* Lipslide: as a boardslide, the shoulders turned the other way. */
+    {V(0.02f, 0.70f, 0.0f), 0.3f, 0.0f, -0.5f, {FEET}, {ARMS_WIDE},
+     V(0.0f, -0.07f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
+    /* Manual: on the back wheels, nose up, hips back, arms forward. */
+    {V(0.02f, 0.80f, 0.10f), 0.15f, -0.2f, 0.0f, {FEET},
+     {V(0.30f, 1.15f, -0.60f), V(0.10f, 1.10f, 0.62f)},
+     V(0.0f, 0.06f, 0.0f), V(0.22f, 0.0f, 0.0f), NO_GRAB},
+    /* Nose manual: on the front wheels, tail up, hips forward. */
+    {V(0.02f, 0.80f, -0.10f), 0.25f, 0.2f, 0.0f, {FEET},
+     {V(0.10f, 1.10f, -0.62f), V(0.30f, 1.15f, 0.60f)},
+     V(0.0f, 0.06f, 0.0f), V(-0.22f, 0.0f, 0.0f), NO_GRAB},
+    /* BAIL: thrown off, tumbling (game.c rolls the whole body over):
+     * knees pulled up, arms flung out. The board isn't under the feet. */
+    {V(0.0f, 0.70f, 0.0f), 0.5f, 0.0f, 0.0f,
+     {V(0.15f, 0.30f, -0.25f), V(-0.05f, 0.38f, 0.22f)},
+     {V(0.35f, 1.40f, -0.55f), V(0.20f, 1.35f, 0.60f)},
+     V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
 };
 
 /* The push, regular stance (the back foot, index 1, pushes): body and feet

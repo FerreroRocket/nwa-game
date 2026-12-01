@@ -1,0 +1,20 @@
+# Push, swing right to line up beside the rail, straighten up, then an
+# ollie (2 -> 8) right beside it: at the top of the pop the board locks
+# onto the rail along it, a 50-50 (nothing held). A tap of LEFT pulls the
+# balance meter (bottom) back toward the centre; the speed bleeds off a
+# little; it rolls off the far end and lands clean: OLLIE + 50-50 X2.
+# Golden images: tests/golden/grind_rail/, a shot every 6 frames.
+seed 1
+2 OK down
+8 RIGHT down
+22 RIGHT up
+43 LEFT down
+56 LEFT up
+60 2 down
+63 2 up
+63 8 down
+66 8 up
+70 OK up
+96 LEFT down
+101 LEFT up
+140 end

@@ -74,7 +74,9 @@ static bool find_landing(vec3_t p, vec3_t v, park_hit_t *out) {
 
 void skater_reset(skater_t *sk, float x, float z, float yaw) {
   skater_t zero = {0};
+  uint32_t rng = sk->rng;
   *sk = zero;
+  sk->rng = rng;
   sk->pos = v3(x, 0.0f, z);
   sk->vel = v3(0.0f, 0.0f, 0.0f);
   sk->up = v3(0.0f, 1.0f, 0.0f);
@@ -85,7 +87,44 @@ void skater_reset(skater_t *sk, float x, float z, float yaw) {
   sk->fakie = false;
   sk->catch_age = CATCH_AGE_MAX;
   sk->push_t = -1.0f;
+  sk->grind = -1;
+  sk->relock_seg = -1;
+  sk->bail_t = -1.0f;
+  for (int i = 0; i < 2; i++) {
+    sk->safe_pos[i] = sk->pos;
+    sk->safe_dir[i] = sk->fwd;
+    sk->safe_surface[i] = SURF_GROUND;
+  }
 }
+
+void skater_respawn(skater_t *sk) {
+  vec3_t pos = sk->safe_pos[1], dir = sk->safe_dir[1];
+  int surface = sk->safe_surface[1];
+  /* Everything but the counters and the random state starts afresh. */
+  skater_t keep = *sk;
+  skater_reset(sk, pos.x, pos.z, m_atan2f(-dir.x, -dir.z));
+  sk->pos = pos;
+  sk->surface = surface;
+  for (int i = 0; i < 2; i++) {
+    sk->safe_pos[i] = pos;
+    sk->safe_surface[i] = surface;
+  }
+  sk->landings = keep.landings;
+  sk->bails = keep.bails;
+  sk->bail_reason = keep.bail_reason;
+  sk->wall_hits = keep.wall_hits;
+  sk->pops = keep.pops;
+  sk->pushes = keep.pushes;
+  sk->grinds = keep.grinds;
+  sk->respawns = keep.respawns + 1;
+  sk->land_quality = keep.land_quality;
+}
+
+bool skater_on_surface(const skater_t *sk) {
+  return sk->bail_t < 0.0f && (sk->grounded || sk->grind >= 0);
+}
+
+bool skater_bailing(const skater_t *sk) { return sk->bail_t >= 0.0f; }
 
 float skater_speed(const skater_t *sk) { return v3_length(sk->vel); }
 
@@ -100,10 +139,316 @@ static float angle_about(vec3_t a, vec3_t b, vec3_t n) {
   return m_atan2f(v3_dot(v3_cross(a, b), n), v3_dot(a, b));
 }
 
+/* xorshift32: deterministic from the seed (game_init). */
+static uint32_t rng_next(skater_t *sk) {
+  uint32_t x = sk->rng ? sk->rng : 0x9E3779B9u;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  sk->rng = x;
+  return x;
+}
+
+/* Uniform in -1..1. */
+static float rng_signed(skater_t *sk) {
+  return (float)(rng_next(sk) >> 8) * (2.0f / 16777215.0f) - 1.0f;
+}
+
+static void bal_start(skater_t *sk) {
+  balance_t *b = &sk->bal;
+  float side = rng_signed(sk) < 0.0f ? -1.0f : 1.0f;
+  b->x = side * BAL_START;
+  b->v = side * BAL_START_V;
+  b->t = 0.0f;
+  b->wobble = rng_signed(sk);
+  b->wobble_t = BAL_WOBBLE_PERIOD;
+}
+
+/* One tick of the balance meter; steer is +1 LEFT / -1 RIGHT. True when it
+ * fails. */
+static bool bal_step(skater_t *sk, float steer) {
+  const float dt = TICK_DT;
+  balance_t *b = &sk->bal;
+  b->t += dt;
+  b->wobble_t -= dt;
+  if (b->wobble_t <= 0.0f) {
+    b->wobble = rng_signed(sk);
+    b->wobble_t += BAL_WOBBLE_PERIOD;
+  }
+  float acc = (BAL_TIP + BAL_TIP_GROW * b->t) * b->x +
+              BAL_WOBBLE * (1.0f + BAL_WOBBLE_GROW * b->t) * b->wobble -
+              BAL_STEER * steer;
+  b->v += acc * dt;
+  b->v -= b->v * BAL_DAMP * dt;
+  b->x += b->v * dt;
+  if (b->x >= 1.0f || b->x <= -1.0f) {
+    b->x = clampf(b->x, -1.0f, 1.0f);
+    return true;
+  }
+  return false;
+}
+
+/* Walls for the board at p (velocity v). True for a head-on crash. */
+static bool hit_walls(skater_t *sk, vec3_t *p, vec3_t *v) {
+  vec3_t before = *v;
+  if (!park_walls(p, v, BOARD_RADIUS, WALL_BOUNCE)) return false;
+  sk->wall_hits++;
+  float into = v3_length(v3_sub(*v, before)) / (1.0f + WALL_BOUNCE);
+  return into >= WALL_BAIL_SPEED &&
+         into >= WALL_BAIL_HEAD_ON * v3_length(before);
+}
+
+/* Horizontal unit direction of v, or of `fallback` if v is (nearly)
+ * vertical. */
+static vec3_t flat_dir(vec3_t v, vec3_t fallback) {
+  const vec3_t up = {0.0f, 1.0f, 0.0f};
+  return ortho_dir(up, v, fallback, v3(0.0f, 0.0f, -1.0f));
+}
+
+/* Off the board: the rider tumbles on from pos with BAIL_KEEP of vel, and
+ * the board flies off. */
+static void start_bail(skater_t *sk, bail_reason_t why) {
+  const vec3_t up = {0.0f, 1.0f, 0.0f};
+  vec3_t dir = flat_dir(sk->vel, sk->fwd);
+  vec3_t side = v3_cross(up, dir);
+  float scatter = rng_signed(sk);
+  sk->bails++;
+  sk->bail_reason = why;
+  sk->bail_t = 0.0f;
+  sk->grind = -1;
+  sk->manual = 0;
+  sk->push_t = -1.0f;
+  sk->grounded = false;
+  sk->air_time = 0.0f;
+  /* The board: from where it is, up and off to a random side, spinning
+   * about its long axis and up. */
+  sk->board_pos = v3_add(sk->pos, v3_scale(sk->up, 0.06f));
+  sk->board_vel =
+      v3_add(v3_add(v3_scale(sk->vel, 0.8f), v3_scale(up, BAIL_BOARD_UP)),
+             v3_scale(side, BAIL_BOARD_SIDE * (scatter < 0.0f ? -1.0f : 1.0f)));
+  sk->board_fwd = sk->fwd;
+  sk->board_up = sk->up;
+  sk->board_spin = v3_add(v3_scale(sk->fwd, 9.0f * scatter + 3.0f),
+                          v3_scale(sk->up, 4.0f));
+  /* The rider: upright, rolling over forward along the motion. */
+  sk->vel = v3_scale(sk->vel, BAIL_KEEP);
+  sk->fwd = flat_dir(sk->fwd, dir);
+  sk->up = up;
+  sk->bail_axis = v3_normalize(v3_cross(up, dir));
+  sk->tumble = 0.0f;
+  sk->lean = 0.0f;
+}
+
+/* A loose point (the tumbling rider, or the board's centre held `lift`
+ * above what it rests on) under gravity: walls, then the shallowest surface
+ * it went into, bouncing `bounce` of the speed into it and sliding with
+ * `friction` m/s^2. True if it touched a surface. */
+static bool loose_step(vec3_t *p, vec3_t *v, float lift, float bounce,
+                       float friction) {
+  const float dt = TICK_DT;
+  *v = v3_add(*v, v3_scale(k_gravity, dt));
+  vec3_t q = v3_add(*p, v3_scale(*v, dt));
+  park_walls(&q, v, 0.2f, WALL_BOUNCE);
+  park_hit_t best = {0};
+  bool found = false;
+  for (int id = 0; id < SURF_COUNT; id++) {
+    park_hit_t h;
+    if (!park_surface(id, q, &h)) continue;
+    float d = h.dist - lift;
+    if (d >= 0.0f || d < -0.4f) continue;
+    if (!found || h.dist > best.dist) {
+      best = h;
+      found = true;
+    }
+  }
+  if (found) {
+    vec3_t n = best.normal;
+    q = v3_add(best.point, v3_scale(n, lift));
+    float vn = v3_dot(*v, n);
+    if (vn < 0.0f)
+      *v = v3_sub(*v, v3_scale(n, vn * (vn < -1.0f ? 1.0f + bounce : 1.0f)));
+    vec3_t vt = tangent(*v, n);
+    float st = v3_length(vt), f = friction * dt;
+    *v = v3_add(v3_scale(n, v3_dot(*v, n)),
+                st > f ? v3_scale(vt, (st - f) / st) : v3(0.0f, 0.0f, 0.0f));
+  }
+  *p = q;
+  return found;
+}
+
+static void bail_step(skater_t *sk) {
+  const float dt = TICK_DT;
+  sk->bail_t += dt;
+  loose_step(&sk->pos, &sk->vel, 0.0f, 0.0f, BAIL_FRICTION);
+  /* Roll over at the sliding speed; once slow, settle lying flat (a
+   * quarter turn, or three, ... : the nearest). */
+  float speed = v3_length(sk->vel);
+  if (speed > 1.0f) {
+    float rate = speed / BAIL_ROLL_RADIUS;
+    sk->tumble += (rate < 12.0f ? rate : 12.0f) * dt;
+  } else {
+    /* (tumble only grows from 0, so this rounds a value >= 0) */
+    float k = (float)(int)((sk->tumble - 0.5f * M_PI_F) / M_PI_F + 0.5f);
+    float target = 0.5f * M_PI_F + k * M_PI_F;
+    if (target < sk->tumble - 0.01f) target += M_PI_F; /* only forward */
+    sk->tumble += (target - sk->tumble) * lag_k(0.08f);
+  }
+
+  /* The board. */
+  bool down = loose_step(&sk->board_pos, &sk->board_vel, 0.06f,
+                         BAIL_BOARD_BOUNCE, BAIL_FRICTION);
+  float spin = v3_length(sk->board_spin);
+  if (spin > 1e-4f) {
+    vec3_t axis = v3_scale(sk->board_spin, 1.0f / spin);
+    sk->board_fwd = v3_normalize(v3_rotate(sk->board_fwd, axis, spin * dt));
+    sk->board_up = v3_normalize(v3_rotate(sk->board_up, axis, spin * dt));
+  }
+  if (down) {
+    /* On the ground: the spin dies away and it falls flat, wheels down or
+     * up, whichever is nearer. */
+    sk->board_spin = v3_scale(sk->board_spin, 0.85f);
+    vec3_t up = v3(0.0f, sk->board_up.y < 0.0f ? -1.0f : 1.0f, 0.0f);
+    sk->board_up = v3_normalize(v3_lerp(sk->board_up, up, lag_k(0.06f)));
+    sk->board_fwd = ortho_dir(sk->board_up, sk->board_fwd,
+                              v3(0.0f, 0.0f, -1.0f), v3(1.0f, 0.0f, 0.0f));
+  }
+  if (sk->bail_t >= BAIL_TIME) skater_respawn(sk);
+}
+
+/* In the air: lock onto the best grind segment for the board at p moving
+ * at v, if one is in all the windows (tuning.h, "Grinds"). Returns the
+ * segment, or -1. */
+static int find_grind(const skater_t *sk, vec3_t p, vec3_t v) {
+  if (v.y > GRIND_SNAP_VY) return -1;
+  const float min_cos = m_cosf(GRIND_MAX_APPROACH);
+  float hs = m_sqrtf(v.x * v.x + v.z * v.z);
+  int best = -1;
+  float best_d = 0.0f;
+  for (int i = 0; i < PARK_SEGS; i++) {
+    const park_seg_t *g = &k_park_segs[i];
+    if (g->flags & PARK_SEG_LIP) continue;
+    if (i == sk->relock_seg && sk->relock_t > 0.0f) continue;
+    vec3_t d = v3_sub(g->b, g->a);
+    float len = v3_length(d);
+    vec3_t u = v3_scale(d, 1.0f / len);
+    float t = v3_dot(v3_sub(p, g->a), u);
+    if (t < GRIND_END_MARGIN || t > len - GRIND_END_MARGIN) continue;
+    vec3_t c = v3_add(g->a, v3_scale(u, t));
+    float h = p.y - c.y;
+    if (h < -GRIND_SNAP_BELOW || h > GRIND_SNAP_ABOVE) continue;
+    float dx = p.x - c.x, dz = p.z - c.z;
+    float dist = m_sqrtf(dx * dx + dz * dz);
+    if (dist > GRIND_SNAP_DIST) continue;
+    float along = v3_dot(v, u);
+    if (along < 0.0f) along = -along;
+    if (along < GRIND_MIN_SPEED || along < min_cos * hs) continue;
+    if (best < 0 || dist < best_d) {
+      best = i;
+      best_d = dist;
+    }
+  }
+  return best;
+}
+
+/* Locks onto segment i: on its line, moving along it at the speed the
+ * board had along it, the board squared up to it (along or across). */
+static void lock_grind(skater_t *sk, int i, vec3_t p, vec3_t v) {
+  const vec3_t up = {0.0f, 1.0f, 0.0f};
+  const park_seg_t *g = &k_park_segs[i];
+  vec3_t u = v3_normalize(v3_sub(g->b, g->a));
+  vec3_t c = v3_add(g->a, v3_scale(u, v3_dot(v3_sub(p, g->a), u)));
+  vec3_t across = v3_normalize(v3_cross(up, u));
+  float side = v3_dot(v3_sub(p, c), across);
+  vec3_t f = flat_dir(sk->fwd, u);
+  float fu = v3_dot(f, u);
+  sk->grind_perp = fu * fu < 0.5f; /* more than 45 degrees off */
+  if (sk->grind_perp)
+    f = v3_scale(across, v3_dot(f, across) < 0.0f ? -1.0f : 1.0f);
+  else
+    f = v3_scale(u, fu < 0.0f ? -1.0f : 1.0f);
+  float s = v3_dot(v, u);
+  sk->grind = i;
+  sk->grind_side = side < 0.0f ? -1.0f : 1.0f;
+  sk->pos = c;
+  sk->vel = v3_scale(u, s);
+  sk->up = up;
+  sk->fwd = f;
+  if (!sk->grind_perp) sk->fakie = v3_dot(f, sk->vel) < 0.0f;
+  sk->grounded = false;
+  sk->air_time = 0.0f;
+  sk->grinds++;
+  bal_start(sk);
+}
+
+/* Off the segment, into the air: popping (pop > 0), rolling off an end,
+ * or dropping off to the side (side > 0). */
+static void leave_grind(skater_t *sk, float pop, bool to_side) {
+  const vec3_t up = {0.0f, 1.0f, 0.0f};
+  const park_seg_t *g = &k_park_segs[sk->grind];
+  vec3_t u = v3_normalize(v3_sub(g->b, g->a));
+  vec3_t across = v3_normalize(v3_cross(up, u));
+  if (pop > 0.0f) {
+    sk->vel = v3_add(sk->vel, v3_scale(up, pop));
+    sk->pops++;
+  }
+  if (to_side)
+    sk->vel = v3_add(sk->vel,
+                     v3_scale(across, sk->grind_side * GRIND_EXIT_SIDE));
+  sk->relock_seg = sk->grind;
+  sk->relock_t = GRIND_RELOCK_TIME;
+  sk->grind = -1;
+  sk->grounded = false;
+  sk->air_time = 0.0f;
+  sk->takeoff_speed = v3_length(sk->vel);
+}
+
+static void grind_step(skater_t *sk, skater_input_t in, float steer) {
+  const float dt = TICK_DT;
+  const park_seg_t *g = &k_park_segs[sk->grind];
+  vec3_t d = v3_sub(g->b, g->a);
+  float len = v3_length(d);
+  vec3_t u = v3_scale(d, 1.0f / len);
+  /* Speed along it: gravity along a slope, then grinding friction and
+   * drag. */
+  float s = v3_dot(sk->vel, u) + v3_dot(k_gravity, u) * dt;
+  float f = (GRIND_FRICTION + AIR_DRAG * s * s) * dt;
+  s = s > 0.0f ? (s > f ? s - f : 0.0f) : (s < -f ? s + f : 0.0f);
+  float t = v3_dot(v3_sub(sk->pos, g->a), u) + s * dt;
+  sk->pos = v3_add(g->a, v3_scale(u, t));
+  sk->vel = v3_scale(u, s);
+  if (bal_step(sk, steer)) {
+    start_bail(sk, BAIL_BALANCE);
+    return;
+  }
+  if (in.pop > 0.0f)
+    leave_grind(sk, in.pop, true);
+  else if (t < 0.0f || t > len)
+    leave_grind(sk, 0.0f, false);
+  else if (s < GRIND_STALL_SPEED && s > -GRIND_STALL_SPEED)
+    leave_grind(sk, 0.0f, true);
+}
+
 static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   const float dt = TICK_DT;
   vec3_t n = sk->up, v = sk->vel;
   float speed = v3_length(v);
+
+  /* Manual: start or end it as asked. On it, LEFT/RIGHT balance (no
+   * carving) and there's no pushing or braking. */
+  if (in.manual && !sk->manual && in.pop <= 0.0f) {
+    sk->manual = in.manual;
+    bal_start(sk);
+  }
+  if (!in.manual) sk->manual = 0;
+  if (sk->manual) {
+    if (bal_step(sk, steer)) {
+      start_bail(sk, BAIL_BALANCE);
+      return;
+    }
+    steer = 0.0f;
+    in.push = false;
+    in.brake = false;
+  }
 
   /* Turn the board. The velocity is left alone: the wheels deal with it
    * below. */
@@ -222,7 +567,7 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
 
   /* Move, then walls, then back onto the surface. */
   vec3_t p = v3_add(sk->pos, v3_scale(v, dt));
-  if (park_walls(&p, &v, BOARD_RADIUS, WALL_BOUNCE)) sk->wall_hits++;
+  bool crash = hit_walls(sk, &p, &v);
   park_hit_t h;
   if (!pop && find_ground(p, n, &h)) {
     /* Follow the surface: velocity turned into its plane, speed kept. */
@@ -241,8 +586,10 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     sk->grounded = false;
     sk->air_time = 0.0f;
     sk->push_t = -1.0f;
+    sk->manual = 0;
     sk->takeoff_speed = v3_length(v);
   }
+  if (crash) start_bail(sk, BAIL_WALL);
 }
 
 static void air_step(skater_t *sk, skater_input_t in, float steer) {
@@ -252,6 +599,20 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
   vec3_t v = v3_add(sk->vel, v3_scale(k_gravity, dt));
   vec3_t p = v3_add(sk->pos, v3_scale(v, dt));
   sk->air_time += dt;
+  if (sk->relock_t > 0.0f) sk->relock_t -= dt;
+
+  /* A grind segment in reach: lock on. Like a landing, it's a bail if the
+   * board isn't caught or is tilted too far. */
+  int seg = find_grind(sk, p, v);
+  if (seg >= 0) {
+    float cos_tilt = sk->up.y;
+    lock_grind(sk, seg, p, v);
+    if (in.board_free)
+      start_bail(sk, BAIL_LOOSE);
+    else if (cos_tilt < m_cosf(LAND_MAX_TILT))
+      start_bail(sk, BAIL_TILT);
+    return;
+  }
 
   park_hit_t h;
   if (find_landing(p, v, &h)) {
@@ -260,21 +621,41 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
     float cos_tilt = v3_dot(sk->up, h.normal);
     sk->land_tilt = m_atan2f(v3_length(v3_cross(sk->up, h.normal)), cos_tilt);
     sk->land_catch_age = in.board_free ? 0.0f : sk->catch_age;
-    if (cos_tilt < m_cosf(LAND_MAX_TILT)) {
-      vt = v3_scale(vt, BAIL_KEEP);
-      sk->bails++;
+    /* How far the board's line is off the direction of travel (either end
+     * may lead). */
+    float vts = v3_length(vt);
+    bool yaw_off = false;
+    if (vts > LAND_YAW_MIN_SPEED) {
+      vec3_t f = tangent(sk->fwd, h.normal);
+      float fl = v3_length(f);
+      float c = fl > 1e-6f ? v3_dot(f, vt) / (fl * vts) : 0.0f;
+      yaw_off = (c < 0.0f ? -c : c) < m_cosf(LAND_MAX_YAW);
+    }
+    bail_reason_t bail = BAIL_NONE;
+    if (cos_tilt < m_cosf(LAND_MAX_TILT))
+      bail = BAIL_TILT;
+    else if (in.board_free)
+      bail = BAIL_LOOSE;
+    else if (yaw_off)
+      bail = BAIL_YAW;
+    sk->landings++;
+    sk->air_time = 0.0f;
+    if (bail != BAIL_NONE) {
       sk->land_quality = LAND_BAD;
-    } else if (in.board_free) {
-      vt = v3_scale(vt, LAND_UNCAUGHT_KEEP);
-      sk->land_quality = LAND_BAD;
-    } else if (sk->catch_age < LAND_LATE_CATCH ||
-               cos_tilt < m_cosf(LAND_CLEAN_TILT)) {
+      sk->land_speed_out = 0.0f;
+      sk->pos = h.point;
+      sk->vel = vt;
+      sk->surface = h.id;
+      start_bail(sk, bail);
+      return;
+    }
+    if (sk->catch_age < LAND_LATE_CATCH ||
+        cos_tilt < m_cosf(LAND_CLEAN_TILT)) {
       vt = v3_scale(vt, LAND_SKETCHY_KEEP);
       sk->land_quality = LAND_SKETCHY;
     } else {
       sk->land_quality = LAND_CLEAN;
     }
-    sk->landings++;
     sk->land_speed_out = v3_length(vt);
     sk->fwd = ortho_dir(h.normal, sk->fwd, vt, sk->up);
     sk->up = h.normal;
@@ -282,25 +663,53 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
     sk->vel = vt;
     sk->grounded = true;
     sk->surface = h.id;
-    sk->air_time = 0.0f;
+    /* Landing holding a manual key: straight into it. */
+    if (in.manual) {
+      sk->manual = in.manual;
+      bal_start(sk);
+    }
     return;
   }
-  if (park_walls(&p, &v, BOARD_RADIUS, WALL_BOUNCE)) sk->wall_hits++;
+  bool crash = hit_walls(sk, &p, &v);
   sk->pos = p;
   sk->vel = v;
+  if (crash) start_bail(sk, BAIL_WALL);
 }
 
 void skater_step(skater_t *sk, skater_input_t in) {
+  if (sk->bail_t >= 0.0f) {
+    bail_step(sk);
+    return;
+  }
   float steer = (in.left ? 1.0f : 0.0f) - (in.right ? 1.0f : 0.0f);
   if (in.board_free)
     sk->catch_age = 0.0f;
   else if (sk->catch_age < CATCH_AGE_MAX)
     sk->catch_age += TICK_DT;
+  /* Lean into carves; balancing, lean with the meter (RIGHT pushes it
+   * right, and leans the way a right carve does). */
   float lean_target = sk->grounded ? steer : 0.0f;
+  if (sk->grind >= 0 || sk->manual) lean_target = clampf(-1.5f * sk->bal.x, -1.0f, 1.0f);
   sk->lean += (lean_target - sk->lean) * lag_k(LEAN_LAG);
-  if (sk->grounded) {
+  if (sk->grind >= 0) {
+    grind_step(sk, in, steer);
+  } else if (sk->grounded) {
     ground_step(sk, in, steer);
   } else {
     air_step(sk, in, steer);
+  }
+
+  /* Safe spots: rolling normally on flat ground. */
+  if (sk->grounded && sk->bail_t < 0.0f && !sk->manual && sk->up.y > 0.99f) {
+    sk->safe_t += TICK_DT;
+    if (sk->safe_t >= SAFE_SPOT_EVERY) {
+      sk->safe_t = 0.0f;
+      sk->safe_pos[1] = sk->safe_pos[0];
+      sk->safe_dir[1] = sk->safe_dir[0];
+      sk->safe_surface[1] = sk->safe_surface[0];
+      sk->safe_pos[0] = sk->pos;
+      sk->safe_dir[0] = sk->fakie ? v3_scale(sk->fwd, -1.0f) : sk->fwd;
+      sk->safe_surface[0] = sk->surface;
+    }
   }
 }

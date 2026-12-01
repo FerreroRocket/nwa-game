@@ -1,0 +1,20 @@
+# Push, carve left a little, kickflip (2 -> 7); in the air hold 2 and
+# keep holding it through the landing: straight into a manual (nose up,
+# balance meter at the bottom), which keeps the combo going. From the
+# manual, 7 (with 2 just let go: 2 -> 7) kickflips out of it, and that
+# lands clean: KICKFLIP + MANUAL + KICKFLIP X3.
+# Golden images: tests/golden/manual_link/, a shot every 4 frames.
+seed 1
+2 OK down
+26 LEFT down
+30 OK up
+34 LEFT up
+34 2 down
+36 2 up
+36 7 down
+39 7 up
+48 2 down
+76 2 up
+76 7 down
+79 7 up
+110 end

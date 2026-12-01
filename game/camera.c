@@ -82,7 +82,7 @@ static vec3_t ideal_target(const chase_cam_t *c) {
 void cam_reset(chase_cam_t *c, const skater_t *sk) {
   c->yaw = yaw_of(sk->fwd.x, sk->fwd.z);
   c->ride_y = sk->pos.y;
-  c->air = sk->grounded ? 0.0f : 1.0f;
+  c->air = skater_on_surface(sk) ? 0.0f : 1.0f;
   c->vert = 0.0f;
   c->vert_side = 1.0f;
   c->focus = focus_target(c, sk);
@@ -97,7 +97,9 @@ void cam_update(chase_cam_t *c, const skater_t *sk) {
   float hx = sk->vel.x, hz = sk->vel.z;
   float hs = m_sqrtf(hx * hx + hz * hz);
   float weight = 0.0f;
-  if (sk->grounded) {
+  /* Grinding and tumbling count as on the ground here. */
+  bool grounded = sk->grounded || sk->grind >= 0 || skater_bailing(sk);
+  if (grounded) {
     if (hs >= 0.5f) {
       weight = clampf(hs / CAM_TRACK_SPEED, 0.0f, 1.0f);
     } else {
@@ -112,12 +114,12 @@ void cam_update(chase_cam_t *c, const skater_t *sk) {
     c->yaw = m_wrap_pi(c->yaw + diff * lag_k(CAM_YAW_LAG) * weight);
   }
 
-  c->air += ((sk->grounded ? 0.0f : 1.0f) - c->air) * lag_k(CAM_AIR_LAG);
+  c->air += ((grounded ? 0.0f : 1.0f) - c->air) * lag_k(CAM_AIR_LAG);
   /* An air off the vertical: the board's up is near horizontal, so from
    * behind the rider points straight at the camera. Swing round to the
    * side the rider faces (chosen as the swing starts) to see them in
    * profile; back once landed. */
-  bool vert_air = !sk->grounded && sk->up.y < 0.5f && sk->up.y > -0.5f;
+  bool vert_air = !grounded && sk->up.y < 0.5f && sk->up.y > -0.5f;
   if (vert_air && c->vert < 0.01f) {
     vec3_t chest = v3_cross(sk->up, v3_scale(sk->fwd, -1.0f));
     float cam_right_x = m_cosf(c->yaw), cam_right_z = -m_sinf(c->yaw);
