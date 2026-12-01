@@ -8,7 +8,8 @@ rides a city with a chase camera, drawn by the software 3D renderer in
 `game/render/`: a plaza (tiers, stairs, handrails, hubba, banks, benches,
 curbs), a street east to a skatepark (half pipe, two bowls, jumps, funbox,
 stairs, rails) and a street west to a mega ramp (20 m tower, 18 m gap,
-giant quarter pipe, lift back up) with a big bowl. Physics runs at 60 Hz,
+giant quarter pipe, a yellow line back to the lift) with a big bowl.
+Lamp posts and tree trunks are solid. Physics runs at 60 Hz,
 rendering at 30 fps.
 
 - **Title:** SKATE, CHALLENGES, FLY-THROUGH TEST (times every frame along
@@ -17,9 +18,10 @@ rendering at 30 fps.
   travel to an area, quit to the title.
 - **Challenges:** 11, in all three areas (score in time, a trick at a
   spot, grind a rail end to end, a minimum combo, clear a gap). Pick one
-  from the list, or stop at a floating diamond (riding through one shows
-  its name; pausing there offers START CHALLENGE); completed ones turn
-  green and are saved, along with your best scores. The title screen's
+  from the list, or use a floating diamond: riding through one only shows
+  its name in a banner; stop inside it, or pause there and pick START
+  CHALLENGE, to begin. Completed ones turn green and are saved, along
+  with your best scores. The title screen's
   bottom line says where.
 - **Saving on the calculator:** EADK has no storage API, so the game uses
   the community [NumWorks Extapp Storage](https://framagit.org/Yaya.Cout/numworks-extapp-storage)
@@ -57,7 +59,8 @@ rendering at 30 fps.
   down into it.
 - **Combos** run across airs, grinds and manuals until you roll away.
 - **Bails:** landing tilted, sideways, with the board not caught or still
-  grabbed, losing your balance, or hitting a wall head-on. The combo is
+  grabbed, losing your balance, or hitting a wall, lamp post or tree
+  head-on. The combo is
   lost and you respawn after 1.5 s. **EXE** resets at once.
 - **Shift** toggles a readout (ms per frame, split into render and
   display push; speed and state; keys held; triangles; band height; RAM
@@ -68,7 +71,8 @@ rendering at 30 fps.
 make device    # build/device/app.nwa: upload at https://my.numworks.com/apps
 make run       # or install it over USB
 make desktop   # build/desktop/game: play on PC
-make test      # converter + unit tests, frame-time estimate, replay/golden checks
+make test      # converter + unit tests (every challenge completed by a
+               # scripted rider), frame-time estimate, replay/golden checks
 make bench     # frame-time estimate for the city, plus device RAM/flash
 make all       # everything; run before committing
 ```
