@@ -73,6 +73,7 @@ typedef struct {
   float lean;          /* -1..1, eased carve input (visual) */
   float air_time;      /* s airborne so far (0 when grounded) */
   float catch_age;     /* s since the board was last loose; capped */
+  bool flow;           /* this air took off from a slope (tuning.h) */
 
   /* Grinding: locked onto k_park_segs[grind] (park.h), else -1. While
    * grinding, `grounded` is false (skater_on_surface() is true). */

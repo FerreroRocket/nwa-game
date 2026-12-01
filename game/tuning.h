@@ -81,6 +81,11 @@
 #define STEP_HEIGHT 0.08f
 #define WALL_BOUNCE 0.3f
 
+/* Dropping in: rolling off a deck over a vertical coping slower than
+ * DROP_IN_MAX_SPEED puts the board on the wall below the coping, its speed
+ * turned down the face (faster, it flies off into the air). */
+#define DROP_IN_MAX_SPEED 5.0f
+
 /* Air. LEFT/RIGHT spin the board about its own up axis. A landing whose
  * board up is within LAND_MAX_TILT of the surface normal keeps the speed
  * along the surface; otherwise it's a bail, and the rider tumbles on with
@@ -88,6 +93,17 @@
  * LIP_ASSIST in front of the coping, moving straight up, so it comes back
  * down into the transition. */
 #define AIR_SPIN_RATE 5.0f
+/* Airs off a sloped takeoff (a kicker, a bank, part way up a transition:
+ * board up between FLOW_MIN_UP and FLOW_MAX_UP from vertical) "flow":
+ * the board pitches with the trajectory, then, within FLOW_ALIGN_HEIGHT
+ * of the surface FLOW_PROBE_TIME ahead, lines up with that surface,
+ * easing at FLOW_LAG either way. Airs off a vert wall (up near
+ * horizontal) and pops on the flat keep the board as it was. */
+#define FLOW_MIN_UP 0.5f
+#define FLOW_MAX_UP 0.995f
+#define FLOW_LAG 0.2f
+#define FLOW_PROBE_TIME 0.3f
+#define FLOW_ALIGN_HEIGHT 2.5f
 #define LAND_MAX_TILT DEG2RAD(45.0f)
 #define BAIL_KEEP 0.6f
 #define LIP_ASSIST 0.03f

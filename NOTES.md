@@ -289,6 +289,25 @@
   measured 6.5 ms (`tests/bench.c`). Replay `challenge_stairs` goes from
   the title through the menus to a completed, saved challenge. Static RAM
   40,700 B; binary 104 KB (2 flash sectors).
+- 2026-12-01: Milestone 7b. **East street** (plaza to skatepark): road
+  with lane dashes, sidewalks, shops, parked cars, a planter ledge.
+  **Skatepark** behind a fence: half pipe (2.8 m + 0.2 vert, 16 m wide,
+  banks to both decks), rectangle bowl (four walls + round corners) and a
+  round bowl (360-degree corner piece), each with a bank up to its deck;
+  big jump (5 m roll-in up a 30 m ramp, 43-degree kicker, 7 m gap to a
+  table + landing) and a small jump; funbox (ledges, kickers, rail);
+  4-stair with handrail and hubba; 20 m flat rail; long ledge. 4 new
+  challenges (score, big jump gap, bowl grab, long rail). **Physics:**
+  airs off a sloped takeoff "flow" (board pitches with the trajectory,
+  then lines up with the surface ahead; `FLOW_*`), so kicker jumps land
+  clean; rolling off a deck over a vertical coping under 5 m/s drops in
+  down the wall (`DROP_IN_MAX_SPEED`) instead of falling to the flat;
+  bowl corners have deck surfaces and outer walls. Lab goldens and tests
+  unchanged by both. Gaps can be `hidden=1` (challenge zones). Tests: a
+  scripted rider completes BIG JUMP, LONG RAIL and BOWL GRAB;
+  `challenge_bowl` replay (title -> menus -> bowl grab, done).
+  Estimated worst frame **21.6 ms** (avg 15.5) over the 1847-frame
+  fly-through; static RAM 40,704 B; binary 147.7 KB (3 sectors).
 
 ## Known issues / open questions
 
@@ -300,6 +319,10 @@
   point). Run FLY-THROUGH TEST on the calculator for real ones.
 - Lifts (`lift` in the format) are parsed but not used until 7c.
 - Trees and lamps have no collision (the camera can pass through them).
+- "End to end" grinds allow 1.5 m of slack at each end (the lock-on needs
+  the board coming down, so a lock right at the end is hard).
+- The big jump needs a run-up of about two pushes on its deck; one push
+  falls short into the gap.
 
 - Milestone 6 untested on the calculator (balance feel, reset key).
 - The rail top (0.7 m) is above the highest pop (0.66 m): only the lock

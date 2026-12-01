@@ -1,7 +1,7 @@
 # The city: a plaza in the middle (this file, 7a), a street east to the
 # skatepark (7b) and a street west to the mega ramp (7c).
 # x east, z south (north = -z), y up; metres. Format: levels/README.md.
-level name=city bounds=-70,-60,70,50 fog=14,46 ground=road
+level name=city bounds=-70,-60,200,50 fog=14,46 ground=road
 
 # ------------------------------------------------------------ city plaza
 # Ground paint: sidewalks round the block, the plaza's paving inside.
@@ -74,21 +74,135 @@ building rect=46,10,70,50 h=20 mat=bldg4 floors=5
 building rect=-44,38,-8,50 h=14 mat=bldg4 floors=3
 building rect=8,38,44,50 h=18 mat=bldg3 floors=4
 
+
+# ------------------------------------------------------- the east street
+# From the plaza (x 42) to the skatepark gate (x 112): road z -7..7 with
+# dashed lane markings, sidewalks, shops, parked cars, a planter ledge.
+floor rect=42,7,112,12 mat=sidewalk
+floor rect=42,-12,112,-7 mat=sidewalk
+floor rect=46,0,50,1 mat=lane
+floor rect=56,0,60,1 mat=lane
+floor rect=66,0,70,1 mat=lane
+floor rect=76,0,80,1 mat=lane
+floor rect=86,0,90,1 mat=lane
+floor rect=96,0,100,1 mat=lane
+floor rect=106,0,110,1 mat=lane
+building rect=72,-40,88,-12 h=22 mat=bldg1 floors=5
+building rect=90,-36,106,-12 h=14 mat=bldg3 floors=3
+building rect=72,12,92,40 h=16 mat=bldg2 floors=4
+building rect=94,12,106,36 h=20 mat=bldg4 floors=5
+box rect=60,-6.6,64.2,-4.8 top=0.9 mat=red
+box rect=61,-6.4,63.4,-5 top=1.4 mat=glass
+box rect=84,4.8,88.2,6.6 top=0.9 mat=blue
+box rect=84.8,5,87.2,6.4 top=1.4 mat=glass
+box rect=74,10.2,90,10.8 top=0.45 mat=granite grind=all
+bench at=98,9.6 size=2.6,0.6 grind=ns
+lamp at=54,-10
+lamp at=54,10
+lamp at=80,-10
+lamp at=100,10
+tree at=66,10
+tree at=96,-10
+
+# ------------------------------------------------------------ skatepark
+# Behind a low fence, gate on the street side (z -10..10).
+floor rect=112,-46,196,46 mat=parkconcrete
+box rect=112,-46,196,-45.6 top=1.0 mat=metal
+box rect=112,45.6,196,46 top=1.0 mat=metal
+box rect=195.6,-45.6,196,45.6 top=1.0 mat=metal
+box rect=112,-45.6,112.4,-10 top=1.0 mat=metal
+box rect=112,10,112.4,45.6 top=1.0 mat=metal
+building rect=112,-60,196,-50 h=10 mat=bldg2 floors=2
+
+# Half pipe (north): two 2.8 m transitions with 0.2 m of vert, 4 m flat
+# bottom, 16 m wide, open at both ends; banks up to both decks.
+qp rect=118,-44,134,-39.7 face=s r=2.8 h=3.0 mat=ramp
+qp rect=118,-35.7,134,-31.4 face=n r=2.8 h=3.0 mat=ramp
+slope rect=134,-44,142,-42.5 y=0,3.0 up=w mat=parkconcrete
+slope rect=134,-32.9,142,-31.4 y=0,3.0 up=w mat=parkconcrete
+
+# Stair set (north-east): a 1 m platform, four stairs down with a
+# handrail and a hubba, a bank up to it.
+box rect=152,-44,170,-34 top=1.0 mat=parkconcrete
+stairs rect=158,-34,166,-30 top=1.0 steps=4 down=s mat=parkconcrete
+rail name=parkrail a=157.65,1.6,-33.6 b=157.65,0.55,-29.4 mat=metal
+slope rect=166.2,-34.4,167,-29.5 y=0.3,1.3 up=n grind=ew mat=darkgranite
+slope rect=170,-44,178,-34 y=0,1.0 up=w mat=parkconcrete
+
+# The big jump: a 5 m roll-in deck (a 30 m ramp up to it, shallow enough
+# to push up), the roll-in, a 1.2 m kicker (43 degrees), a 7 m gap to a
+# 1.6 m table and its landing.
+box rect=120,-28,128,-12 top=5.0 mat=parkconcrete
+slope rect=128,-28,158,-24 y=0,5.0 up=w mat=parkconcrete
+slope rect=128,-21,142,-13 y=0,5.0 up=w mat=parkconcrete
+qp rect=142,-21,145.2,-13 face=w r=4.5 h=1.2 mat=ramp
+box rect=152,-21,156,-13 top=1.6 mat=parkconcrete
+slope rect=156,-21,162,-13 y=0,1.6 up=w mat=ramp
+
+# Funbox: ledges on both long sides, kickers at the ends, a rail on top.
+box at=150,0 size=4,8 top=0.8 mat=parkconcrete grind=ew
+slope rect=148,4,152,7 y=0,0.8 up=n mat=ramp
+slope rect=148,-7,152,-4 y=0,0.8 up=s mat=ramp
+rail name=boxrail a=150,1.25,-3.6 b=150,1.25,3.6 mat=yellow
+
+# A long flat rail and a long ledge.
+rail name=longrail a=122,0.55,6 b=142,0.55,6 posts=5 mat=yellow
+box rect=124,16,140,16.8 top=0.45 mat=granite grind=all
+
+# The small jump: a kicker and a landing ramp, a 4.7 m gap.
+qp rect=158,18,161,22 face=w r=3.5 h=0.9 mat=ramp
+slope rect=165,18,171,22 y=0,0.9 up=w mat=ramp
+
+# Bowls (south). A rectangle bowl: 10 x 6 m flat, 2 m transitions, round
+# corners, a bank up to its deck.
+qp rect=122,27,132,30 face=s r=2 h=2 walls=n mat=ramp sides=0
+qp rect=122,36,132,39 face=n r=2 h=2 walls=s mat=ramp sides=0
+qp rect=119,30,122,36 face=e r=2 h=2 walls=w mat=ramp sides=0
+qp rect=132,30,135,36 face=w r=2 h=2 walls=e mat=ramp sides=0
+corner at=122,30 r0=0 r=2 h=2 quad=nw deck=1 walls=nw mat=ramp
+corner at=132,30 r0=0 r=2 h=2 quad=ne deck=1 walls=ne mat=ramp
+corner at=122,36 r0=0 r=2 h=2 quad=sw deck=1 walls=sw mat=ramp
+corner at=132,36 r0=0 r=2 h=2 quad=se deck=1 walls=se mat=ramp
+slope rect=112.4,30,119,36 y=0,2.0 up=e mat=parkconcrete
+# A round bowl, 6 m across the flat, and a bank up to it.
+corner at=160,35 r0=3 r=2 h=2 quad=all deck=1.5 walls=all mat=blue
+slope rect=146,32,153.5,38 y=0,2.0 up=e mat=parkconcrete
+
+lamp at=114,-12
+lamp at=114,12
+tree at=190,-40
+tree at=190,40
+tree at=142,40
+
 spawn name=plaza at=-14,0,22 yaw=0
 spawn name=tier at=0,1.0,-28 yaw=180
 spawn name=westplat at=-31,2.0,-34 yaw=180
 spawn name=terrace at=16,2.2,-38 yaw=180
+spawn name=park at=116,0,0 yaw=-90
+spawn name=rollin at=122,5.0,-17 yaw=-90
+spawn name=bowl at=160,2.0,29.3 yaw=180
+spawn name=parkrail at=108,0,6 yaw=-90
 area id=plaza name="CITY PLAZA" spawn=plaza
+area id=park name="SKATEPARK" spawn=park
 
 gap name="PLAZA STAIRS" from=-5,-22,5,-11 to=-6,-7.2,6,6
 gap name="TIER DROP" from=-24,-14,24,-12 to=-24,-11.5,24,6
 gap name="BIG WEST SET" from=-38,-34,-28,-25 to=-39,-16,-27,-2
 gap name="TERRACE STAIRS" from=12,-40,22,-29 to=11,-24,23,-14
+gap name="BIG JUMP" from=141,-22,145.4,-12 to=151.5,-22,166,-12
+gap name="SMALL JUMP" from=157,17,161.2,23 to=163,17,173,23
+gap name="PARK STAIRS" from=156,-40,168,-33.5 to=155,-29.6,169,-18
+gap name="ROUND BOWL" from=153.5,28.5,166.5,41.5 to=153.5,28.5,166.5,41.5 hidden=1
 
 challenge name="PLAZA WARM-UP" area=plaza type=score target=2500 time=120 spawn=plaza at=-4,0,22 intro="SCORE 2,500 POINTS|BEFORE THE CLOCK RUNS OUT."
 challenge name="STAIR KICKFLIP" area=plaza type=trick trick=KICKFLIP gap="PLAZA STAIRS" time=90 spawn=tier at=-3,1.0,-17 intro="KICKFLIP DOWN THE PLAZA STAIRS|FROM THE UPPER TIER."
 challenge name="WEST RAIL" area=plaza type=grind rail=westrail time=90 spawn=westplat at=-33,2.0,-30 intro="GRIND THE LONG HANDRAIL BY THE|TEN-STAIR FROM TOP TO BOTTOM."
 challenge name="COMBO STARTER" area=plaza type=combo target=1500 time=120 spawn=plaza at=14,0,12 intro="LAND A COMBO WORTH 1,500.|LINK TRICKS WITH GRINDS AND|MANUALS TO BUILD THE MULTIPLIER."
+
+challenge name="PARK SESSION" area=park type=score target=6000 time=120 spawn=park at=118,0,-4 intro="SCORE 6,000 POINTS|IN THE SKATEPARK."
+challenge name="BIG JUMP" area=park type=gap gap="BIG JUMP" time=60 spawn=rollin at=124,5.0,-14 intro="DROP IN AND CLEAR THE BIG JUMP|TO THE TABLE OR ITS LANDING."
+challenge name="BOWL GRAB" area=park type=trick trick=ANY_GRAB gap="ROUND BOWL" time=90 spawn=bowl at=156,2.0,30 intro="LAND ANY GRAB IN THE ROUND BOWL.|HOLD 0 AND A DIRECTION IN THE AIR."
+challenge name="LONG RAIL" area=park type=grind rail=longrail time=60 spawn=parkrail at=110,0,3 intro="GRIND THE 20 M FLAT RAIL|FROM ONE END TO THE OTHER."
 
 # The benchmark's fly path: eye and look-at points, flown at 9 m/s.
 fly eye=0,3,24 look=0,1,4
@@ -102,3 +216,14 @@ fly eye=20,5,-38 look=27,1.5,-16
 fly eye=27,3,-12 look=10,0,4
 fly eye=12,3,14 look=-6,0,18
 fly eye=0,3,24 look=0,1,4
+fly eye=36,3,0 look=60,1,0
+fly eye=100,3.5,0 look=130,1,0
+fly eye=118,8,-16 look=150,1,-17
+fly eye=146,5,-26 look=126,1,-37
+fly eye=165,3,-26 look=162,1,-40
+fly eye=186,4,-5 look=160,1,0
+fly eye=176,3,14 look=150,1,20
+fly eye=142,4,22 look=127,0,33
+fly eye=150,5,28 look=160,0,35
+fly eye=166,4,44 look=150,1,30
+fly eye=118,3,4 look=100,1,0

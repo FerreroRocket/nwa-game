@@ -602,6 +602,10 @@ const save_t *game_save(void) { return &s.save; }
 int game_state(void) { return (int)s.state; }
 void game_debug_fly(const char *level) { start_fly(level_by_name(level)); }
 bool game_debug_fly_done(void) { return s.fly_done; }
+void game_debug_challenge(int i) {
+  start_session(&k_level_city, 0);
+  start_challenge(i);
+}
 
 
 /* The level: whole chunks culled first, then each mesh by r_draw. Beyond

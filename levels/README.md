@@ -26,7 +26,7 @@ errors.
 | `checker`, `prop` | `n size` / `mesh at=x,y,z yaw` | the lab only: instances of `game/meshes.c` meshes. |
 | `spawn` | `name at=x,y,z yaw=deg` | 0 = facing north; first spawn = start. |
 | `area` | `id name spawn` | travel menu entry. |
-| `gap` | `name from=rect to=rect` | take off in `from`, land in `to`. List specific gaps first. |
+| `gap` | `name from=rect to=rect hidden=0` | take off in `from`, land in `to`. List specific gaps first. `hidden=1`: a zone for challenges, no popup. |
 | `challenge` | `name area type spawn at=x,y,z intro="a|b" time=120` + `target=` (score, combo), `trick=` (+ `gap=`), `gap=`, `rail=` | types: `score`, `trick` (`KICKFLIP`, ... or `ANY_GRAB`, `ANY_FLIP`), `grind` (end to end), `combo`, `gap`. `at` is the marker. |
 | `zone` | rect, `fog=start,end lod= blend=10` | draw distance while the camera is inside. |
 | `lift` | rect, `spawn` | stop on it to be carried to `spawn`. |

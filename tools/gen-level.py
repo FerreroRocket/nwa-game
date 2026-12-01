@@ -53,7 +53,7 @@ MATS = {
     'slate': ((138, 142, 150), (100, 104, 114)),
     'darkgranite': ((120, 122, 128), (96, 98, 104)),
     'concrete': ((182, 180, 172), (146, 144, 138)),
-    'parkconcrete': ((170, 176, 180), (128, 134, 140)),
+    'parkconcrete': ((146, 146, 142), (110, 112, 114)),
     'brick': ((176, 96, 72), (150, 80, 62)),
     'wood': ((166, 120, 72), (120, 84, 50)),
     'metal': ((150, 156, 166), (110, 116, 126)),
@@ -723,7 +723,8 @@ class Level:
     def k_gap(self, it):
         self.gaps.append((it.get('name', required=True),
                           it.nums('from', 4, required=True),
-                          it.nums('to', 4, required=True)))
+                          it.nums('to', 4, required=True),
+                          1 if it.get('hidden', '0') == '1' else 0))
 
     def k_challenge(self, it):
         c = {k: it.get(k) for k in ('name', 'area', 'type', 'spawn', 'intro',
@@ -1214,8 +1215,8 @@ def emit_level(lv, out, mesh_names):
     table(f"{p}_areas", 'lvl_area_t',
           [f"{{{cstr(n)}, {s}}}" for n, s in lv.area_rows])
     table(f"{p}_gaps", 'lvl_gap_t',
-          ["{%s, %s}" % (cstr(n), ", ".join(cfloat(v) for v in a + b))
-           for n, a, b in lv.gaps])
+          ["{%s, %s, %d}" % (cstr(n), ", ".join(cfloat(v) for v in a + b), hid)
+           for n, a, b, hid in lv.gaps])
     table(f"{p}_challenges", 'lvl_challenge_t',
           ["{%s, %s, %d, %d, %d, %s, %d, %d, %du, %d, %s, %s, %s}" % (
               cstr(c['name']), cstr(c['intro']), c['kind'], c['area'],

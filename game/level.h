@@ -95,6 +95,7 @@ typedef struct {
   const char *name;
   float fx0, fz0, fx1, fz1;
   float tx0, tz0, tx1, tz1;
+  uint8_t hidden; /* only a zone for challenges: no "GAP!" popup */
 } lvl_gap_t;
 
 typedef enum {

@@ -406,6 +406,7 @@ static void leave_grind(skater_t *sk, float pop, bool to_side) {
                      v3_scale(across, sk->grind_side * GRIND_EXIT_SIDE));
   sk->relock_seg = sk->grind;
   sk->relock_t = GRIND_RELOCK_TIME;
+  sk->flow = false;
   sk->grind = -1;
   sk->grounded = false;
   sk->air_time = 0.0f;
@@ -589,9 +590,29 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     sk->up = h.normal;
     sk->fwd = ortho_dir(h.normal, sk->fwd, v, n);
     sk->surface = h.id;
+  } else if (!pop && v3_length(v) < DROP_IN_MAX_SPEED &&
+             park_drop_in(sk->surface, p, &h)) {
+    /* Dropping in: onto the wall just below the coping, the speed turned
+     * down the face (what's along the coping stays along it). */
+    const vec3_t up = {0.0f, 1.0f, 0.0f};
+    vec3_t along = v3_cross(h.normal, up);
+    float al = v3_length(along);
+    along = al > 1e-4f ? v3_scale(along, 1.0f / al) : v3(1.0f, 0.0f, 0.0f);
+    vec3_t down = tangent(v3(0.0f, -1.0f, 0.0f), h.normal);
+    down = v3_normalize(down);
+    float sp = v3_length(v), va = v3_dot(v, along);
+    float vd = m_sqrtf(sp * sp - va * va > 0.0f ? sp * sp - va * va : 0.0f);
+    v = v3_add(v3_scale(along, va), v3_scale(down, vd));
+    sk->pos = h.point;
+    sk->vel = v;
+    sk->up = h.normal;
+    sk->fwd = ortho_dir(h.normal, sk->fakie ? v3_scale(v, -1.0f) : v,
+                        sk->fwd, down);
+    sk->surface = h.id;
   } else {
     /* Popped, or nothing in reach: airborne, as we are. */
     if (!pop) park_lip_assist(sk->surface, &p, &v);
+    sk->flow = n.y > FLOW_MIN_UP && n.y < FLOW_MAX_UP;
     sk->pos = p;
     sk->vel = v;
     sk->grounded = false;
@@ -603,10 +624,53 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   if (crash) start_bail(sk, BAIL_WALL);
 }
 
+/* The surface below p (the highest one under it), if any within reach. */
+static bool surface_below(vec3_t p, park_hit_t *out) {
+  park_hit_t hits[PARK_MAX_HITS];
+  int n = park_surfaces(p, hits, PARK_MAX_HITS);
+  bool found = false;
+  for (int i = 0; i < n; i++) {
+    if (hits[i].dist < -0.2f || hits[i].normal.y < 0.3f) continue;
+    if (!found || hits[i].dist < out->dist) {
+      *out = hits[i];
+      found = true;
+    }
+  }
+  return found;
+}
+
+/* A flowing air (tuning.h, FLOW_*): turns the board (up and nose
+ * together) a step toward lining up with the trajectory, or with the
+ * surface it's about to land on. */
+static void flow_step(skater_t *sk) {
+  const vec3_t up = {0.0f, 1.0f, 0.0f};
+  float speed = v3_length(sk->vel);
+  if (speed < 1.0f) return;
+  vec3_t dir = v3_scale(sk->vel, 1.0f / speed);
+  vec3_t target = v3_sub(up, v3_scale(dir, dir.y)); /* up, square to v */
+  float tl = v3_length(target);
+  if (tl < 0.2f) return; /* going (nearly) straight up or down */
+  target = v3_scale(target, 1.0f / tl);
+  vec3_t ahead = v3_add(sk->pos, v3(sk->vel.x * FLOW_PROBE_TIME, 0.0f,
+                                    sk->vel.z * FLOW_PROBE_TIME));
+  park_hit_t h;
+  if (surface_below(ahead, &h) && h.dist < FLOW_ALIGN_HEIGHT)
+    target = h.normal;
+  vec3_t axis = v3_cross(sk->up, target);
+  float s = v3_length(axis), c = v3_dot(sk->up, target);
+  if (s < 1e-5f) return;
+  float angle = m_atan2f(s, c) * (TICK_DT / (FLOW_LAG + TICK_DT));
+  axis = v3_scale(axis, 1.0f / s);
+  sk->up = v3_normalize(v3_rotate(sk->up, axis, angle));
+  sk->fwd = ortho_dir(sk->up, v3_rotate(sk->fwd, axis, angle), sk->fwd,
+                      sk->vel);
+}
+
 static void air_step(skater_t *sk, skater_input_t in, float steer) {
   const float dt = TICK_DT;
   if (steer != 0.0f)
     sk->fwd = v3_rotate(sk->fwd, sk->up, steer * AIR_SPIN_RATE * dt);
+  if (sk->flow) flow_step(sk);
   vec3_t v = v3_add(sk->vel, v3_scale(k_gravity, dt));
   vec3_t p = v3_add(sk->pos, v3_scale(v, dt));
   sk->air_time += dt;

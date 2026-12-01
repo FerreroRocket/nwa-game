@@ -7,7 +7,7 @@
 /* Grinding "end to end": covering all but this much of the segment (the
  * lock-on window starts GRIND_END_MARGIN in, and a pop near the end still
  * counts). */
-#define GRIND_SLACK 1.0f
+#define GRIND_SLACK 1.5f
 
 void chal_reset(chal_t *c, const level_t *lv, const skater_t *sk,
                 const tricks_t *tr) {
@@ -113,13 +113,13 @@ chal_event_t chal_step(chal_t *c, const skater_t *sk, const tricks_t *tr) {
       int gap_hit = -1;
       /* The first one listed (levels list the specific ones first). */
       for (int g = 0; g < lv->n_gaps && gap_hit < 0; g++) {
-        if (cleared(&lv->gaps[g], c->takeoff, to)) {
+        if (!lv->gaps[g].hidden && cleared(&lv->gaps[g], c->takeoff, to)) {
           gap_hit = g;
           c->last_gap = g;
           c->gap_popup_t = GAP_POPUP_TIME;
         }
       }
-      if (ch && ch->kind == CH_GAP && gap_hit >= 0 &&
+      if (ch && ch->kind == CH_GAP &&
           cleared(&lv->gaps[ch->gap], c->takeoff, to))
         done = true;
       if (ch && ch->kind == CH_TRICK &&

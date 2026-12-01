@@ -20,5 +20,7 @@ int game_state(void);
  * has been flown. */
 void game_debug_fly(const char *level);
 bool game_debug_fly_done(void);
+/* Starts city challenge i at once (no menus). */
+void game_debug_challenge(int i);
 
 #endif

@@ -222,10 +222,23 @@ static bool col_surface(int ci, int part, vec3_t p, park_hit_t *hit) {
       return true;
     }
     case COL_CORNER: {
-      if (part == PART_DECK) return false;
       qp_local_t q;
       float ux, uz, rho;
+      if (p.x < c->x0 || p.x > c->x1 || p.z < c->z0 || p.z > c->z1)
+        return false;
       if (!corner_local(c, p, &q, &ux, &uz, &rho)) return false;
+      if (part == PART_DECK) {
+        /* The square round the coping, flat at the coping's height. */
+        float ext = c->h >= c->r ? c->r
+                                 : m_sqrtf(c->r * c->r -
+                                           (c->r - c->h) * (c->r - c->h));
+        if (rho < c->c + ext) return false;
+        hit->id = id;
+        hit->point = v3(p.x, c->y0 + c->h, p.z);
+        hit->normal = v3(0.0f, 1.0f, 0.0f);
+        hit->dist = p.y - (c->y0 + c->h);
+        return true;
+      }
       float nf, nu, lz, y;
       if (!trans_hit(c, q, part, hit, &nf, &nu, &lz, &y)) return false;
       /* "Front" is toward the axis. */
@@ -376,6 +389,21 @@ static bool col_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float r,
       }
       return false;
     }
+    case COL_CORNER: {
+      /* Only the solid deck beyond the coping blocks, through the sides
+       * of the square in `walls` (the bowl's outside). */
+      if (p->y >= c->y0 + c->h - STEP_HEIGHT) return false;
+      if (!in_rect(*p, c->x0 - r, c->x1 + r, c->z0 - r, c->z1 + r))
+        return false;
+      float dx = p->x - c->a, dz = p->z - c->b;
+      float ext = c->h >= c->r ? c->r
+                               : m_sqrtf(c->r * c->r - (c->r - c->h) * (c->r - c->h));
+      float rc = c->c + ext + STEP_HEIGHT;
+      if (dx * dx + dz * dz < rc * rc) return false;
+      push_out(p, v, c->x0 - r, c->x1 + r, c->z0 - r, c->z1 + r, c->walls,
+               bounce);
+      return true;
+    }
     default:
       return false;
   }
@@ -446,6 +474,27 @@ void park_lip_assist(int id, vec3_t *p, vec3_t *v) {
   }
 }
 
+bool park_drop_in(int from_id, vec3_t p, park_hit_t *hit) {
+  if (from_id < 1) return false;
+  int ci = (from_id - 1) / PARTS, part = (from_id - 1) % PARTS;
+  if (ci >= s_lv->n_cols || part != PART_DECK) return false;
+  const lvl_col_t *c = &s_lv->cols[ci];
+  if (c->h < c->r) return false;
+  vec3_t q = v3(p.x, c->y0 + c->h - 0.05f, p.z);
+  if (c->kind == COL_QP) {
+    float sign, w = qp_axis(c, p, &sign);
+    if (sign > 0.0f ? w <= c->b : w >= c->b) return false; /* on the deck */
+  } else if (c->kind == COL_CORNER) {
+    float dx = p.x - c->a, dz = p.z - c->b;
+    float rc = c->c + c->r;
+    if (dx * dx + dz * dz >= rc * rc) return false;
+  } else {
+    return false;
+  }
+  int top = c->h > c->r ? PART_VERT : PART_TOP;
+  return col_surface(ci, top, q, hit);
+}
+
 /* ------------------------------------------------------------- solidity */
 
 static bool col_solid(const lvl_col_t *c, vec3_t p, float m) {
@@ -481,6 +530,9 @@ static bool col_solid(const lvl_col_t *c, vec3_t p, float m) {
     case COL_CORNER: {
       qp_local_t q;
       float ux, uz, rho;
+      if (p.x <= c->x0 - m || p.x >= c->x1 + m || p.z <= c->z0 - m ||
+          p.z >= c->z1 + m)
+        return false;
       if (p.y >= c->y0 + c->h + m || !corner_local(c, p, &q, &ux, &uz, &rho))
         return false;
       if (q.lz > m) return false; /* in front of the foot */

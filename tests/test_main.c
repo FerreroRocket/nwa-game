@@ -599,7 +599,10 @@ static skater_input_t inp(bool push, bool left, bool right, bool brake) {
 static void sim_run(sim_t *m, float seconds, skater_input_t in) {
   int ticks = (int)(seconds * TICK_HZ + 0.5f);
   for (int i = 0; i < ticks; i++) {
+    uint32_t respawns = m->sk.respawns;
     skater_step(&m->sk, in);
+    /* After a respawn the camera starts afresh, as in the game. */
+    if (m->sk.respawns != respawns) cam_reset(&m->cam, &m->sk);
     cam_update(&m->cam, &m->sk);
     bool bad_eye = park_solid(m->cam.eye, CAM_MARGIN - 0.01f);
     bool bad_near = v3_length(v3_sub(m->cam.eye, m->cam.focus)) < 0.5f;
@@ -2007,6 +2010,104 @@ static void test_city_bank(void) {
   park_set_level(&k_level_lab);
 }
 
+/* City challenge index by name, or -1. */
+static int city_challenge(const char *name) {
+  for (int i = 0; i < k_level_city.n_challenges; i++)
+    if (!strcmp(k_level_city.challenges[i].name, name)) return i;
+  return -1;
+}
+
+/* A frame of play with `held`, plus a flick a -> b spread over the next
+ * frames if asked: returns buttons for frame k of the flick. */
+static buttons_t flick_keys(int k, int a, int b) {
+  return k == 0 ? BTN_NUM(a) : k == 1 ? BTN_NUM(b) : 0;
+}
+
+/* Drives a challenge with a simple rider: push (OK) while `push(f)`, flick
+ * `from -> to` when `pop(f)` first holds, hold `extra` keys while
+ * `hold(f)`, steer against the balance meter on grinds and manuals.
+ * Returns the frame it completed on, or -1. */
+typedef struct {
+  int ch;
+  float push_until_x, pop_at_x; /* along the run (x) */
+  int from, to;
+  buttons_t air_keys;           /* held while airborne after the pop */
+  int frames;
+} drive_t;
+
+static int drive_challenge(const drive_t *d) {
+  s_save_len = 0;
+  (game_init)(0);
+  game_debug_challenge(d->ch);
+  int flick = -1, done_at = -1;
+  for (int f = 0; f < d->frames; f++) {
+    const skater_t *sk = game_skater();
+    buttons_t held = 0;
+    if (sk->pos.x < d->push_until_x && sk->grounded) held |= BTN_OK;
+    if (flick < 0 && d->pop_at_x > 0.0f && sk->pos.x >= d->pop_at_x &&
+        sk->grounded)
+      flick = 0;
+    if (flick >= 0 && flick < 2) held |= flick_keys(flick++, d->from, d->to);
+    else if (flick >= 2) flick++;
+    if (flick > 3 && !sk->grounded && sk->grind < 0) held |= d->air_keys;
+    if (sk->grind >= 0 || (sk->grounded && sk->manual)) {
+      if (sk->bal.x > 0.05f) held |= BTN_LEFT;
+      if (sk->bal.x < -0.05f) held |= BTN_RIGHT;
+    }
+    game_frame(held);
+    if (getenv("DRIVE_TRACE"))
+      printf("%d: x %.2f y %.2f z %.2f v %.2f g%d grind %d bal %.2f bails %u "
+             "keys %x\n", f, sk->pos.x, sk->pos.y, sk->pos.z,
+             v3_length(sk->vel), sk->grounded, sk->grind, sk->bal.x,
+             sk->bails, held);
+    if (game_save()->done >> d->ch & 1u) {
+      done_at = f;
+      break;
+    }
+  }
+  park_set_level(&k_level_lab);
+  return done_at;
+}
+
+/* Each skatepark challenge can be done the way a player would. */
+static void test_park_challenges(void) {
+  /* BIG JUMP: two pushes on the roll-in deck, drop, fly the gap. */
+  drive_t big = {city_challenge("BIG JUMP"), 127.0f, 0.0f, 0, 0, 0, 400};
+  int f = drive_challenge(&big);
+  CHECK(big.ch >= 0 && f > 0);
+  printf("park: BIG JUMP done at frame %d", f);
+  /* LONG RAIL: run up along the rail's line, ollie on, balance to the
+   * far end. */
+  drive_t rail = {city_challenge("LONG RAIL"), 117.0f, 118.6f, 2, 8, 0, 400};
+  f = drive_challenge(&rail);
+  CHECK(rail.ch >= 0 && f > 0);
+  printf(", LONG RAIL at %d", f);
+  /* BOWL GRAB: drop in from the deck, push across the flat, air out of
+   * the far wall, indy (0 + 6) on the way up, let go before landing. */
+  int ch = city_challenge("BOWL GRAB");
+  CHECK(ch >= 0);
+  s_save_len = 0;
+  (game_init)(0);
+  game_debug_challenge(ch);
+  f = -1;
+  float max_y = 0.0f;
+  for (int i = 0; i < 600 && f < 0; i++) {
+    const skater_t *sk = game_skater();
+    buttons_t held = 0;
+    bool flat = sk->grounded && sk->up.y > 0.95f;
+    if (flat && (sk->pos.y > 1.5f || sk->vel.z > 0.0f)) held |= BTN_OK;
+    if (!sk->grounded && sk->grind < 0 && sk->pos.y > 2.2f && sk->vel.y > -3.0f)
+      held |= BTN_NUM(0) | BTN_NUM(6);
+    if (sk->pos.y > max_y) max_y = sk->pos.y;
+    if (getenv("DRIVE_DUMP")) printf("held %d %u\n", i, held);
+    game_frame(held);
+    if (game_save()->done >> ch & 1u) f = i;
+  }
+  CHECK(f > 0);
+  printf(", BOWL GRAB at %d (%.1f m up)\n", f, max_y);
+  park_set_level(&k_level_lab);
+}
+
 int main(void) {
   test_upscale();
   test_png_checksums();
@@ -2056,6 +2157,7 @@ int main(void) {
   test_challenge_kinds();
   test_city_fuzz();
   test_city_bank();
+  test_park_challenges();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

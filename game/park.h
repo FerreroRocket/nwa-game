@@ -90,6 +90,12 @@ bool park_walls(vec3_t *p, vec3_t *v, float radius, float bounce);
  * toward the deck, so the rider falls back into the transition. */
 void park_lip_assist(int id, vec3_t *p, vec3_t *v);
 
+/* Rolling off the deck (surface from_id) of a quarter pipe or bowl corner
+ * with a vertical top, over its coping: the transition just below the
+ * coping where p is (for a drop-in). False if from_id isn't such a deck or
+ * p isn't past its coping. */
+bool park_drop_in(int from_id, vec3_t p, park_hit_t *hit);
+
 /* True if p is within `margin` of any geometry (ground included). */
 bool park_solid(vec3_t p, float margin);
 

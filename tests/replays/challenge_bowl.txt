@@ -1,0 +1,32 @@
+# BOWL GRAB from the title: CHALLENGES, down to BOWL GRAB, start. On the
+# round bowl's deck: push, drop in (down the wall), push across the flat,
+# air out of the far wall with an indy (0 + 6) held on the way up, let go,
+# land in the transition: ANY GRAB in the ROUND BOWL gap = complete.
+# (Inputs from the controller in tests/test_main.c test_park_challenges.)
+5 DOWN down
+6 DOWN up
+8 OK down
+9 OK up
+11 DOWN down
+12 DOWN up
+14 DOWN down
+15 DOWN up
+17 DOWN down
+18 DOWN up
+20 DOWN down
+21 DOWN up
+23 DOWN down
+24 DOWN up
+26 DOWN down
+27 DOWN up
+29 OK down
+30 OK up
+32 OK down
+52 OK up
+68 OK down
+97 OK up
+108 0 down
+108 6 down
+139 0 up
+139 6 up
+182 end
