@@ -1904,6 +1904,15 @@ static void test_title_and_pause(void) {
 
 static int city_challenge(const char *name);
 
+/* City challenges some test has completed the way a player would (scripted
+ * riders or replays): every one must be (test_all_challenges_proved). */
+static uint32_t s_chal_proved;
+static void proved(const char *name, bool done) {
+  int ch = city_challenge(name);
+  CHECK(ch >= 0 && done);
+  if (ch >= 0 && done) s_chal_proved |= 1u << ch;
+}
+
 /* Challenge markers: riding through one only shows a banner (no card);
  * stopping in it opens the intro card; cancelled, it stays shut until the
  * rider moves again; the pause menu's START CHALLENGE (first, only in a
@@ -1976,6 +1985,7 @@ static void test_replay_challenge(void) {
     if (!strcmp(k_level_city.challenges[i].name, "STAIR KICKFLIP")) ch = i;
   CHECK(ch >= 0);
   CHECK(game_save()->done == 1u << ch);
+  proved("STAIR KICKFLIP", game_save()->done == 1u << ch);
   CHECK(game_chal()->active == -1); /* over */
   CHECK(game_tricks()->total == 150 && game_skater()->bails == 0);
   save_t sv;
@@ -2213,6 +2223,248 @@ static int big_jump_run(int pushes, float *land_x, int *bails) {
   return done_at;
 }
 
+/* ------------------------------------------------ challenge riders ---- */
+
+/* Scripted riders for the challenge tests: each frame's keys from what
+ * the skater is doing, the way a player would ride. */
+typedef struct {
+  int phase, t;     /* what it's doing, and frames at it */
+  int links;        /* manuals linked in the current line */
+  int lines;        /* lines landed */
+  int pushes;       /* pushes started this line */
+  bool was_pushing;
+  float ax, az, bx, bz; /* the corridor's ends; lines go back and forth */
+  bool to_b;
+} bot_t;
+
+enum { BOT_PUSH, BOT_POP, BOT_AIR, BOT_MANUAL, BOT_OUT, BOT_ROLL, BOT_TURN };
+
+/* Number key `d` in the rider's stance. */
+static buttons_t bot_key(const skater_t *sk, int d) {
+  return BTN_NUM(sk->fakie ? flick_mirror(d) : d);
+}
+
+/* LEFT/RIGHT against the balance meter (grinds and manuals). */
+static buttons_t bot_balance(const skater_t *sk) {
+  if (sk->bal.x > 0.05f) return BTN_LEFT;
+  if (sk->bal.x < -0.05f) return BTN_RIGHT;
+  return 0;
+}
+
+/* Heading error (rad, + = to the left) toward (x, z). */
+static float bot_aim_err(const skater_t *sk, float x, float z) {
+  float want = m_atan2f(-(x - sk->pos.x), -(z - sk->pos.z));
+  float err = want - heading(sk);
+  while (err > M_PI_F) err -= 2.0f * M_PI_F;
+  while (err < -M_PI_F) err += 2.0f * M_PI_F;
+  return err;
+}
+
+/* LEFT/RIGHT to steer toward (x, z), with a dead band. */
+static buttons_t bot_steer(const skater_t *sk, float x, float z, float band) {
+  float err = bot_aim_err(sk, x, z);
+  return err > band ? BTN_LEFT : err < -band ? BTN_RIGHT : 0;
+}
+
+static void bot_to(bot_t *b, int phase) {
+  b->phase = phase;
+  b->t = 0;
+}
+
+/* A line on flat ground, toward the far end of the corridor: push up to
+ * speed, kickflip, land into a manual (2 held through the landing),
+ * balance it for `manual_frames`, kickflip out of it, up to `links` times
+ * (fewer if the end is near), then land clean and roll away (the combo
+ * scores). Then a powerslide to a stop, a pivot toward the other end,
+ * and again.
+ * links = 0: single kickflips. */
+static buttons_t line_bot(bot_t *b, const skater_t *sk, int links,
+                          int manual_frames) {
+  buttons_t held = 0;
+  bool pushing = sk->push_t >= 0.0f;
+  if (pushing && !b->was_pushing) b->pushes++;
+  b->was_pushing = pushing;
+  b->t++;
+  float tx = b->to_b ? b->bx : b->ax, tz = b->to_b ? b->bz : b->az;
+  float dx = tx - sk->pos.x, dz = tz - sk->pos.z;
+  float left = sqrtf(dx * dx + dz * dz); /* m to the end */
+  switch (b->phase) {
+    case BOT_PUSH:
+      held |= bot_steer(sk, tx, tz, 0.05f);
+      if (skater_speed(sk) < 5.0f && b->pushes < 6) {
+        if (!pushing) held |= BTN_OK;
+      } else if (!pushing && sk->grounded && b->t > 2) {
+        bot_to(b, BOT_POP);
+        b->links = 0;
+      }
+      break;
+    case BOT_POP: /* 2 -> 7 from rolling */
+      held |= bot_key(sk, b->t == 1 ? 2 : 7);
+      if (b->t >= 2) bot_to(b, BOT_AIR);
+      break;
+    case BOT_AIR:
+      if (b->links < links && left > 9.0f)
+        held |= bot_key(sk, 2); /* land in a manual */
+      if (sk->grounded && b->t > 3) {
+        if (sk->manual) {
+          held |= bot_key(sk, 2);
+          bot_to(b, BOT_MANUAL);
+        } else {
+          bot_to(b, BOT_ROLL);
+        }
+      }
+      break;
+    case BOT_MANUAL:
+      held |= bot_key(sk, 2) | bot_balance(sk);
+      if (b->t >= manual_frames) bot_to(b, BOT_OUT);
+      if (!sk->manual) bot_to(b, BOT_ROLL);
+      break;
+    case BOT_OUT: /* 2 let go onto 7: kickflip out of the manual */
+      held |= bot_key(sk, 7) | bot_balance(sk);
+      b->links++;
+      bot_to(b, BOT_AIR);
+      break;
+    case BOT_ROLL:
+      held |= bot_steer(sk, tx, tz, 0.05f);
+      if (b->t > 10 && (left < 6.0f || b->t > 60)) {
+        b->lines++;
+        b->pushes = 0;
+        b->to_b = !b->to_b;
+        bot_to(b, BOT_TURN);
+      } else if (b->t > 10 && skater_speed(sk) < 2.5f) {
+        b->pushes = 0;
+        bot_to(b, BOT_PUSH); /* room left: another line this way */
+      }
+      break;
+    case BOT_TURN: /* powerslide to a stop, pivot toward the other end */
+      held |= BTN_DOWN;
+      if (skater_speed(sk) < 0.3f) {
+        held |= bot_steer(sk, tx, tz, 0.0f);
+        if (fabsf(bot_aim_err(sk, tx, tz)) < 0.12f) {
+          b->pushes = 0;
+          bot_to(b, BOT_PUSH);
+          held &= ~(buttons_t)(BTN_DOWN | BTN_LEFT | BTN_RIGHT);
+        }
+      }
+      break;
+  }
+  return held;
+}
+
+/* A session in a round bowl: in through the centre, pushing on the flat
+ * and pumping (UP) down the walls; each air off a wall a kickflip, then
+ * an indy (0 + 6) held until coming down. Returns the frame it completed
+ * on (-1: not), the score (*result), the airs and the bails. */
+static int run_bowl_bot(int ch, float cx, float cz, int frames,
+                        uint32_t *result, int *airs, int *bails) {
+  s_save_len = 0;
+  (game_init)(0);
+  game_debug_challenge(ch);
+  int done_at = -1, air_t = 0;
+  *result = 0;
+  *airs = 0;
+  for (int f = 0; f < frames && done_at < 0; f++) {
+    const skater_t *sk = game_skater();
+    buttons_t held = 0;
+    bool air = !sk->grounded && sk->grind < 0 && !skater_bailing(sk);
+    air_t = air ? air_t + 1 : 0;
+    if (air_t == 1) (*airs)++;
+    if (sk->grounded) {
+      bool flat = sk->up.y > 0.95f;
+      if (flat && skater_speed(sk) < 9.0f && sk->push_t < 0.0f)
+        held |= BTN_OK;
+      if (!flat && sk->vel.y < 0.0f) held |= BTN_UP; /* pump going down */
+      /* on the flat, heading for the centre until past it */
+      float dx = cx - sk->pos.x, dz = cz - sk->pos.z;
+      if (flat && dx * sk->vel.x + dz * sk->vel.z > 0.0f &&
+          dx * dx + dz * dz > 1.0f)
+        held |= bot_steer(sk, cx, cz, 0.05f);
+    } else if (air) {
+      if (air_t <= 2 && sk->vel.y > 0.0f)
+        held |= bot_key(sk, air_t == 1 ? 2 : 7); /* kickflip */
+      else if (air_t > 14 && sk->vel.y > -4.0f)
+        held |= BTN_NUM(0) | BTN_NUM(6); /* indy */
+    }
+    if (getenv("BOT_TRACE"))
+      printf("%d: x %.1f y %.1f z %.1f v %.1f g%d air %d bails %u total "
+             "%u keys %x\n", f, sk->pos.x, sk->pos.y, sk->pos.z,
+             skater_speed(sk), sk->grounded, air_t, sk->bails,
+             game_tricks()->total, held);
+    play_frame(held, f);
+    if (game_chal()->active == ch) *result = game_chal()->result;
+    if (game_save()->done >> ch & 1u) done_at = f;
+  }
+  *bails = (int)game_skater()->bails;
+  park_set_level(&k_level_lab);
+  return done_at;
+}
+
+/* A handrail down a stair set, the way a player rides it: steer onto
+ * its line along (x = rx) heading +z, pushing, ollie (2 -> 8) when z
+ * reaches pop_z, balance to the end, roll away. Returns the frame it
+ * completed on (-1: not) and the bails. */
+static int run_rail_bot(int ch, float rx, float pop_z, int frames,
+                        int *bails) {
+  s_save_len = 0;
+  (game_init)(0);
+  game_debug_challenge(ch);
+  int done_at = -1, flick = -1;
+  for (int f = 0; f < frames && done_at < 0; f++) {
+    const skater_t *sk = game_skater();
+    buttons_t held = 0;
+    if (flick < 0 && sk->grounded) {
+      /* onto the line 2 m before the pop, then along it */
+      float tz = sk->pos.z < pop_z - 2.5f ? pop_z - 2.0f : pop_z + 10.0f;
+      held |= bot_steer(sk, rx, tz, 0.02f);
+      if (skater_speed(sk) < 4.0f && sk->push_t < 0.0f) held |= BTN_OK;
+      if (sk->pos.z >= pop_z) flick = 0;
+    }
+    if (flick >= 0 && flick < 2) held |= bot_key(sk, flick++ == 0 ? 2 : 8);
+    if (sk->grind >= 0) held |= bot_balance(sk);
+    if (getenv("BOT_TRACE"))
+      printf("%d: x %.2f y %.2f z %.2f v %.1f g%d grind %d bal %.2f bails %u "
+             "keys %x\n", f, sk->pos.x, sk->pos.y, sk->pos.z, skater_speed(sk),
+             sk->grounded, sk->grind, sk->bal.x, sk->bails, held);
+    play_frame(held, f);
+    if (game_save()->done >> ch & 1u) done_at = f;
+  }
+  *bails = (int)game_skater()->bails;
+  park_set_level(&k_level_lab);
+  return done_at;
+}
+
+/* Runs challenge `ch` with line_bot between (ax, az) and (bx, bz) for up
+ * to `frames`; returns the frame it completed on (-1: not), the points
+ * (score) or best combo so far (*result) and the bails. */
+static int run_line_bot(int ch, float ax, float az, float bx, float bz,
+                        int links, int manual_frames, int frames,
+                        uint32_t *result, int *bails) {
+  s_save_len = 0;
+  (game_init)(0);
+  game_debug_challenge(ch);
+  bot_t b = {0};
+  b.ax = ax, b.az = az, b.bx = bx, b.bz = bz;
+  b.to_b = true;
+  int done_at = -1;
+  *result = 0;
+  for (int f = 0; f < frames && done_at < 0; f++) {
+    const skater_t *sk = game_skater();
+    buttons_t held = line_bot(&b, sk, links, manual_frames);
+    if (getenv("BOT_TRACE"))
+      printf("%d: ph %d x %.1f y %.1f z %.1f v %.1f g%d man %d bal %.2f "
+             "bails %u total %u res %u keys %x\n", f, b.phase, sk->pos.x,
+             sk->pos.y, sk->pos.z, skater_speed(sk), sk->grounded, sk->manual,
+             sk->bal.x, sk->bails, game_tricks()->total, game_chal()->result,
+             held);
+    play_frame(held, f);
+    if (game_chal()->active == ch) *result = game_chal()->result;
+    if (game_save()->done >> ch & 1u) done_at = f;
+  }
+  *bails = (int)game_skater()->bails;
+  park_set_level(&k_level_lab);
+  return done_at;
+}
+
 /* Each skatepark challenge can be done the way a player would. */
 static void test_park_challenges(void) {
   /* BIG JUMP: two pushes on the roll-in deck, drop, fly the gap. */
@@ -2229,13 +2481,14 @@ static void test_park_challenges(void) {
     /* on the table (149.5..153.5) or its landing (to 159.5), with room */
     CHECK(land_x > 150.0f && land_x < 158.0f);
     if (pushes == 1) f = done;
+    if (pushes == 1) proved("BIG JUMP", done > 0);
   }
   printf(", done at frame %d with one push", f);
   /* LONG RAIL: run up along the rail's line, ollie on, balance to the
    * far end. */
   drive_t rail = {city_challenge("LONG RAIL"), 117.0f, 118.6f, 2, 8, 0, 400};
   f = drive_challenge(&rail);
-  CHECK(rail.ch >= 0 && f > 0);
+  proved("LONG RAIL", f > 0);
   printf(", LONG RAIL at %d", f);
   /* BOWL GRAB: drop in from the deck, push across the flat, air out of
    * the far wall, indy (0 + 6) on the way up, let go before landing. */
@@ -2259,7 +2512,17 @@ static void test_park_challenges(void) {
     if (game_save()->done >> ch & 1u) f = i;
   }
   CHECK(f > 0);
-  printf(", BOWL GRAB at %d (%.1f m above the ground)\n", f, max_y);
+  proved("BOWL GRAB", f > 0);
+  printf(", BOWL GRAB at %d (%.1f m above the ground)", f, max_y);
+  /* PARK SESSION: combo lines on the flat inside the gate (toward the
+   * funbox and back). */
+  uint32_t r;
+  int bails;
+  f = run_line_bot(city_challenge("PARK SESSION"), 118.0f, 0.0f, 144.0f,
+                   0.0f, 2, 30, 30 * 120, &r, &bails);
+  proved("PARK SESSION", f > 0);
+  CHECK(bails == 0);
+  printf(", PARK SESSION at %d (%.0f s of 120)\n", f, f / 30.0f);
   park_set_level(&k_level_lab);
 }
 
@@ -2268,7 +2531,7 @@ static void test_park_challenges(void) {
 static void test_mega_challenges(void) {
   drive_t gap = {city_challenge("MEGA GAP"), -273.0f, 0.0f, 0, 0, 0, 400};
   int f = drive_challenge(&gap);
-  CHECK(gap.ch >= 0 && f > 0);
+  proved("MEGA GAP", f > 0);
   printf("mega: MEGA GAP done at frame %d", f);
   int ch = city_challenge("GIANT GRAB");
   CHECK(ch >= 0);
@@ -2290,7 +2553,19 @@ static void test_mega_challenges(void) {
     if (game_save()->done >> ch & 1u) f = i;
   }
   CHECK(f > 0);
-  printf(", GIANT GRAB at %d (%.1f m up)\n", f, top);
+  proved("GIANT GRAB", f > 0);
+  printf(", GIANT GRAB at %d (%.1f m up)", f, top);
+  /* BIG BOWL SESSION: through the middle, pumping, a kickflip and an indy
+   * on each air. (The walls are 5 m: it takes pumping to reach the
+   * coping; a grab-only rider scored ~2,900.) */
+  uint32_t r;
+  int airs, bails;
+  f = run_bowl_bot(city_challenge("BIG BOWL SESSION"), -215.0f, 30.0f,
+                   30 * 90, &r, &airs, &bails);
+  proved("BIG BOWL SESSION", f > 0);
+  CHECK(bails == 0);
+  printf(", BIG BOWL SESSION at %d (%.0f s of 90, %d airs)\n", f, f / 30.0f,
+         airs);
   park_set_level(&k_level_lab);
 }
 
@@ -2356,6 +2631,51 @@ static void test_mega_rollback(void) {
 
 /* After the challenge riders: the triangle queue's peak in play stays
  * inside the headroom make bench keeps for the fly-through. */
+/* The plaza's challenges (STAIR KICKFLIP: test_replay_challenge). The
+ * line rider goes back and forth along the open paving north of the
+ * plaza spawn (x -14, z 24 .. -4). */
+static void test_plaza_challenges(void) {
+  uint32_t r;
+  int bails;
+  /* PLAZA WARM-UP: combo lines do it; single kickflips (no links) can't
+   * reach the target in the time. */
+  int ch = city_challenge("PLAZA WARM-UP");
+  int f = run_line_bot(ch, -14.0f, 24.0f, -14.0f, -4.0f, 2, 30,
+                       30 * 120, &r, &bails);
+  proved("PLAZA WARM-UP", f > 0);
+  CHECK(bails == 0);
+  printf("plaza: WARM-UP at %d (%.0f s of %d)", f, f / 30.0f,
+         k_level_city.challenges[ch].time_s);
+  int single = run_line_bot(ch, -14.0f, 24.0f, -14.0f, -4.0f, 0, 30,
+                            30 * 120, &r, &bails);
+  CHECK(single < 0 && r < k_level_city.challenges[ch].target);
+  printf(" (single kickflips: %lu of %lu)", (unsigned long)r,
+         (unsigned long)k_level_city.challenges[ch].target);
+  /* COMBO STARTER: kickflip, manual, kickflip... in one combo. */
+  f = run_line_bot(city_challenge("COMBO STARTER"), -14.0f, 24.0f, -14.0f,
+                   -4.0f, 2, 30, 30 * 120, &r, &bails);
+  proved("COMBO STARTER", f > 0);
+  CHECK(bails == 0);
+  printf(", COMBO STARTER at %d", f);
+  /* WEST RAIL: from the platform, onto the handrail's line, ollie on at
+   * its top, all the way down. */
+  f = run_rail_bot(city_challenge("WEST RAIL"), -27.65f, -27.3f, 600, &bails);
+  proved("WEST RAIL", f > 0);
+  CHECK(bails == 0);
+  printf(", WEST RAIL at %d\n", f);
+}
+
+/* Every city challenge was completed by one of the tests above. */
+static void test_all_challenges_proved(void) {
+  int n = k_level_city.n_challenges;
+  for (int i = 0; i < n; i++)
+    if (!(s_chal_proved >> i & 1u))
+      printf("challenge %s: no test completes it\n",
+             k_level_city.challenges[i].name);
+  CHECK(s_chal_proved == (1u << n) - 1u);
+  printf("challenges: all %d completed by a test\n", n);
+}
+
 static void test_play_queue_headroom(void) {
   printf("play: triangle queue peak %lu of R_MAX_TRIS %d over %lu frames\n",
          (unsigned long)s_play_queue_peak, R_MAX_TRIS,
@@ -2816,7 +3136,9 @@ int main(void) {
   test_poles_block();
   test_park_challenges();
   test_mega_challenges();
+  test_plaza_challenges();
   test_play_queue_headroom();
+  test_all_challenges_proved();
   test_mega_rollback();
   test_sunken_bowls();
   test_city_no_cracks();

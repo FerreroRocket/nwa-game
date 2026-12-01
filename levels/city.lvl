@@ -264,7 +264,7 @@ gap name="MEGA GAP" from=-224,-37,-215.5,-23 to=-205,-37,-176,-23
 gap name="GIANT QUARTER" from=-172,-41,-161,-19 to=-172,-41,-161,-19 hidden=1
 gap name="BIG BOWL" from=-229.5,15.5,-200.5,44.5 to=-229.5,15.5,-200.5,44.5 hidden=1
 
-challenge name="PLAZA WARM-UP" area=plaza type=score target=2500 time=120 spawn=plaza at=-4,0,22 intro="SCORE 2,500 POINTS|BEFORE THE CLOCK RUNS OUT."
+challenge name="PLAZA WARM-UP" area=plaza type=score target=5000 time=90 spawn=plaza at=-4,0,22 intro="SCORE 5,000 POINTS|BEFORE THE CLOCK RUNS OUT."
 challenge name="STAIR KICKFLIP" area=plaza type=trick trick=KICKFLIP gap="PLAZA STAIRS" time=90 spawn=tier at=-3,1.0,-17 intro="KICKFLIP DOWN THE PLAZA STAIRS|FROM THE UPPER TIER."
 challenge name="WEST RAIL" area=plaza type=grind rail=westrail time=90 spawn=westplat at=-33,2.0,-30 intro="GRIND THE LONG HANDRAIL BY THE|TEN-STAIR FROM TOP TO BOTTOM."
 challenge name="COMBO STARTER" area=plaza type=combo target=1500 time=120 spawn=plaza at=14,0,12 intro="LAND A COMBO WORTH 1,500.|LINK TRICKS WITH GRINDS AND|MANUALS TO BUILD THE MULTIPLIER."

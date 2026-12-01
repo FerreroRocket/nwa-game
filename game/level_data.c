@@ -18457,7 +18457,7 @@ static const lvl_gap_t k_city_gaps[] = {
     {"BIG BOWL", -229.5f, 15.5f, -200.5f, 44.5f, -229.5f, 15.5f, -200.5f, 44.5f, 1},
 };
 static const lvl_challenge_t k_city_challenges[] = {
-    {"PLAZA WARM-UP", "SCORE 2,500 POINTS|BEFORE THE CLOCK RUNS OUT.", 0, 0, 0, 0, -1, -1, 2500u, 120, -4.0f, 0.0f, 22.0f},
+    {"PLAZA WARM-UP", "SCORE 5,000 POINTS|BEFORE THE CLOCK RUNS OUT.", 0, 0, 0, 0, -1, -1, 5000u, 90, -4.0f, 0.0f, 22.0f},
     {"STAIR KICKFLIP", "KICKFLIP DOWN THE PLAZA STAIRS|FROM THE UPPER TIER.", 1, 0, 1, TRICK_KICKFLIP, 0, -1, 0u, 90, -3.0f, 1.0f, -17.0f},
     {"WEST RAIL", "GRIND THE LONG HANDRAIL BY THE|TEN-STAIR FROM TOP TO BOTTOM.", 2, 0, 2, 0, -1, 2, 0u, 90, -33.0f, 2.0f, -30.0f},
     {"COMBO STARTER", "LAND A COMBO WORTH 1,500.|LINK TRICKS WITH GRINDS AND|MANUALS TO BUILD THE MULTIPLIER.", 3, 0, 0, 0, -1, -1, 1500u, 120, 14.0f, 0.0f, 12.0f},
