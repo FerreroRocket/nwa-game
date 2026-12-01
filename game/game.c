@@ -1511,8 +1511,12 @@ static void draw_marker_banner(const surface_t *sf) {
 
 static void draw_gap_popup(const surface_t *sf) {
   if (s.chal.gap_popup_t <= 0.0f || s.chal.last_gap < 0) return;
-  char buf[48], *p = put_str(buf, s.lv->gaps[s.chal.last_gap].name);
-  p = put_str(p, " GAP!");
+  const char *name = s.lv->gaps[s.chal.last_gap].name;
+  char buf[48], *p = put_str(buf, name);
+  /* "BIG JUMP GAP!", but "MEGA GAP!", not "MEGA GAP GAP!" */
+  int len = (int)(p - buf);
+  bool has_gap = len >= 3 && p[-3] == 'G' && p[-2] == 'A' && p[-1] == 'P';
+  p = put_str(p, has_gap ? "!" : " GAP!");
   *p = '\0';
   centred_text(sf, HUD_POPUP_Y - 9, buf, UI_GOOD);
 }

@@ -149,6 +149,7 @@ static void air_begin(skater_t *sk) {
   sk->takeoff_y = sk->pos.y;
   sk->air_spin = 0.0f;
   sk->body_flip = sk->body_flip_to = 0.0f;
+  sk->flip_dir = sk->flip_turns = 0;
   sk->aired_out = false;
 }
 
@@ -757,11 +758,27 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
     ease_up(sk, v3(0.0f, 1.0f, 0.0f), AIR_OUT_LAG);
   else if (sk->flow)
     flow_step(sk);
-  /* Body flip: start one (if none is turning), turn toward its end. */
-  if (in.flip && sk->body_flip == sk->body_flip_to)
-    sk->body_flip_to += (in.flip > 0 ? 2.0f : -2.0f) * M_PI_F;
+  /* Body flip: start one (if none is turning); held, add a turn as each
+   * one ends, so it keeps going round (no limit); turn toward the end. */
   {
-    float rem = sk->body_flip_to - sk->body_flip, step = BODY_FLIP_RATE * dt;
+    /* from the second turn on the rider tucks tighter: faster */
+    float rate = sk->flip_turns > 1 ? BODY_FLIP_TUCK_RATE : BODY_FLIP_RATE;
+    float rem = sk->body_flip_to - sk->body_flip, step = rate * dt;
+    int dir = in.flip > 0 ? 1 : in.flip < 0 ? -1 : 0;
+    bool idle = rem == 0.0f;
+    if (dir && (idle || (dir == sk->flip_dir && rem * dir <= step))) {
+      if (idle && dir != sk->flip_dir) {
+        /* a new flip (not one more turn of the same) */
+        sk->flip_seq++;
+        sk->flip_turns = 0;
+        sk->flip_dir = dir;
+      }
+      sk->body_flip_to += (float)dir * 2.0f * M_PI_F;
+      sk->flip_turns++;
+      rem = sk->body_flip_to - sk->body_flip;
+      rate = sk->flip_turns > 1 ? BODY_FLIP_TUCK_RATE : BODY_FLIP_RATE;
+      step = rate * dt;
+    }
     sk->body_flip = rem > step ? sk->body_flip + step
                     : rem < -step ? sk->body_flip - step
                                   : sk->body_flip_to;

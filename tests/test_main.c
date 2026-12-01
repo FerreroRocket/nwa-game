@@ -3351,6 +3351,18 @@ static buttons_t keys_late_backflip(int t, const skater_t *sk) {
   return t < 14 ? b : 0;
 }
 
+/* Grab (indy) and hold DOWN until s_flips turns have started, then let
+ * go of DOWN; let go of the grab once the flip is round. */
+static int s_flips;
+static buttons_t keys_multi_backflip(int t, const skater_t *sk) {
+  if (t < 2) return 0;
+  bool turning = sk->body_flip != sk->body_flip_to;
+  if (t > 4 && !turning) return 0;
+  buttons_t b = BTN_NUM(0) | BTN_NUM(6);
+  if (t >= 3 && sk->flip_turns < s_flips) b |= BTN_DOWN;
+  return b;
+}
+
 /* Air control: body spins named by their 180s, landing fakie after a
  * 180; a grab + DOWN backflip (and UP frontflip) off the big jump landed
  * clean; one started too late bails (under-rotated). */
@@ -3383,6 +3395,43 @@ static void test_spins_and_flips(void) {
          "bails %u\n", t, combo, sk->land_quality, sk->bails);
   CHECK(sk->bails == 0 && sk->land_quality == LAND_CLEAN);
   CHECK(strstr(combo, "FRONTFLIP") && strstr(combo, "MELON"));
+  /* Held, the flip keeps going round: double and triple backflips off
+   * the mega ramp, landed clean, named and scored by their turns. */
+  static const char *k_multi[] = {"DOUBLE BACKFLIP", "TRIPLE BACKFLIP"};
+  for (int i = 0; i < 2; i++) {
+    s_flips = 2 + i;
+    t = jump_run("city:megatop", 4, keys_multi_backflip, combo,
+                 sizeof combo);
+    sk = game_skater();
+    printf("mega ramp, indy + DOWN held for %d turns: %d frames of air, %s, "
+           "quality %d, bails %u, %u points\n", s_flips, t, combo,
+           sk->land_quality, sk->bails, game_tricks()->last_award);
+    CHECK(strstr(combo, k_multi[i]) && sk->bails == 0);
+    CHECK(sk->land_quality == LAND_CLEAN && game_tricks()->combo_n == 2);
+  }
+  /* No limit: dropped from 60 m over the plaza, five turns held: named a
+   * quad, scored one more turn on top. */
+  s_save_len = 0;
+  (game_init)(0);
+  game_start_level("city");
+  game_debug_place(-14.0f, 60.0f, 22.0f, 0.0f);
+  for (int f = 0; f < 30 * 6 && !game_skater()->landings; f++) {
+    const skater_t *k = game_skater();
+    buttons_t held = 0;
+    if (k->flip_turns < 5) held = BTN_NUM(0) | BTN_NUM(6) | BTN_DOWN;
+    game_frame(held);
+  }
+  for (int i = 0; i < 4; i++) game_frame(0);
+  sk = game_skater();
+  const tricks_t *tr = game_tricks();
+  printf("dropped 60 m, DOWN held for 5 turns: %s %.0f, quality %d, bails "
+         "%u\n", tr->combo_n ? k_tricks[tr->combo[0]].name : "-",
+         tr->combo_n ? tr->combo_score[0] : 0.0f, sk->land_quality,
+         sk->bails);
+  CHECK(tr->combo_n == 2 && tr->combo[0] == TRICK_QUAD_BACKFLIP);
+  CHECK(tr->combo_score[0] ==
+        (float)k_tricks[TRICK_QUAD_BACKFLIP].score + FLIP_EXTRA_SCORE);
+  CHECK(sk->bails == 0);
   t = jump_run("city:rollin", 1, keys_late_backflip, combo, sizeof combo);
   sk = game_skater();
   printf("big jump, backflip started late: %d frames of air, bails %u "
@@ -3464,6 +3513,15 @@ static void test_replay_air_control(void) {
     CHECK(k->landings == 1 && k->land_quality == LAND_CLEAN);
     CHECK(tr->last_award > 0);
   }
+  /* triple_backflip: DOWN held through three turns off the mega ramp */
+  n = run_replay("tests/replays/triple_backflip.txt");
+  k = &s_replay_sk[n ? n - 1 : 0];
+  printf("triple_backflip: %s, quality %d, %u points\n",
+         game_tricks()->combo_n ? k_tricks[game_tricks()->combo[0]].name : "-",
+         k->land_quality, game_tricks()->last_award);
+  CHECK(n == 275 && k->bails == 0 && k->land_quality == LAND_CLEAN);
+  CHECK(game_tricks()->combo_n == 2 &&
+        game_tricks()->combo[0] == TRICK_TRIPLE_BACKFLIP);
   /* flip_bail: the flip started too late: a bail for it */
   n = run_replay("tests/replays/flip_bail.txt");
   k = &s_replay_sk[n ? n - 1 : 0];

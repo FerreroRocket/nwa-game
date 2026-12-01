@@ -59,6 +59,12 @@ const trick_def_t k_tricks[TRICK_COUNT] = {
     BODY("BS 540",    KIND_SPIN,      400),
     BODY("FRONTFLIP", KIND_BODYFLIP,  500),
     BODY("BACKFLIP",  KIND_BODYFLIP,  500),
+    BODY("DOUBLE FRONTFLIP", KIND_BODYFLIP, 1200),
+    BODY("DOUBLE BACKFLIP",  KIND_BODYFLIP, 1200),
+    BODY("TRIPLE FRONTFLIP", KIND_BODYFLIP, 2000),
+    BODY("TRIPLE BACKFLIP",  KIND_BODYFLIP, 2000),
+    BODY("QUAD FRONTFLIP",   KIND_BODYFLIP, 3000),
+    BODY("QUAD BACKFLIP",    KIND_BODYFLIP, 3000),
 };
 
 void tricks_reset(tricks_t *tr, const skater_t *sk) {
@@ -70,6 +76,8 @@ void tricks_reset(tricks_t *tr, const skater_t *sk) {
   tr->grab_slot = -1;
   tr->ride_slot = -1;
   tr->spin_slot = -1;
+  tr->flip_slot = -1;
+  tr->flip_seq = sk->flip_seq;
   tr->landings_seen = sk->landings;
   tr->bails_seen = sk->bails;
   tr->respawns_seen = sk->respawns;
@@ -146,8 +154,6 @@ static bool board_caught(const tricks_t *tr) {
 void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
                   skater_input_t *in) {
   flick_push(&tr->flick, held);
-  buttons_t pressed = held & ~tr->prev;
-  tr->prev = held;
   if (skater_bailing(sk)) {
     settle(tr);
     return;
@@ -240,17 +246,18 @@ void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
     if (air) in->manual = want;
   }
 
-  /* Body flips: grabbing, UP = frontflip, DOWN = backflip (one at a
-   * time). Not grabbing, UP held off a vertical lip airs out. */
+  /* Body flips: grabbing, UP = frontflip, DOWN = backflip; held, it
+   * keeps going round (double, triple ...: tricks_after_step names it),
+   * grab or not. Not grabbing or flipping, UP held off a vertical lip
+   * airs out. */
   in->flip = 0;
-  if (air && tr->grabbing && sk->body_flip == sk->body_flip_to &&
-      (pressed & (BTN_UP | BTN_DOWN))) {
-    bool front = (pressed & BTN_UP) != 0;
+  bool flipping = sk->body_flip != sk->body_flip_to;
+  if (air && (tr->grabbing || flipping) && (held & (BTN_UP | BTN_DOWN))) {
+    bool front = (held & BTN_UP) != 0;
     /* backflip: the nose comes up first, or the tail if fakie */
     in->flip = (front ? -1 : 1) * (fakie ? -1 : 1);
-    combo_add(tr, front ? TRICK_FRONTFLIP : TRICK_BACKFLIP, fakie);
   }
-  in->air_out = (held & BTN_UP) && !tr->grabbing;
+  in->air_out = (held & BTN_UP) && !tr->grabbing && !flipping;
 
   /* The points of this air's tricks so far. */
   in->air_score = 0.0f;
@@ -259,6 +266,29 @@ void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
       in->air_score += tr->combo_score[i];
 
   in->board_free = !board_caught(tr) || tr->grabbing;
+}
+
+/* The body flip of this air: a combo entry as it starts, named and
+ * scored by its turns (double, triple, quad; more turns add
+ * FLIP_EXTRA_SCORE each). */
+static void update_flip(tricks_t *tr, const skater_t *sk) {
+  if (!sk->flip_turns) return;
+  bool fresh = sk->flip_seq != tr->flip_seq;
+  if (!fresh && sk->flip_turns <= tr->flip_n) return;
+  /* frontflip: nose down first, or the tail if fakie */
+  bool front = (sk->flip_dir < 0) != tr->fakie;
+  int n = sk->flip_turns < 4 ? sk->flip_turns : 4;
+  int id = TRICK_FRONTFLIP + 2 * (n - 1) + (front ? 0 : 1);
+  float score = (float)k_tricks[id].score +
+                FLIP_EXTRA_SCORE * (float)(sk->flip_turns - n);
+  if (fresh) {
+    tr->flip_seq = sk->flip_seq;
+    tr->flip_slot = combo_add(tr, id, tr->fakie);
+  } else if (tr->flip_slot >= 0) {
+    tr->combo[tr->flip_slot] = (uint8_t)id;
+  }
+  if (tr->flip_slot >= 0) tr->combo_score[tr->flip_slot] = score;
+  tr->flip_n = sk->flip_turns;
 }
 
 /* The body spin of this air: a combo entry once it's within SPIN_SLACK
@@ -324,12 +354,18 @@ void tricks_after_step(tricks_t *tr, const skater_t *sk) {
     tr->fakie = sk->fakie; /* popped or rolled off */
     tr->spin_slot = -1;
     tr->spin_n = 0;
+    tr->flip_slot = -1;
+    tr->flip_n = 0;
+    tr->flip_seq = sk->flip_seq;
     if (!tr->popped) tr->air_first = tr->combo_open ? tr->combo_n : 0;
   }
   if (air || tr->in_air) tr->popped = false;
   tr->in_air = air;
   /* Body spin, up to and including the landing tick. */
-  if (air || sk->landings != tr->landings_seen) update_spin(tr, sk);
+  if (air || sk->landings != tr->landings_seen) {
+    update_spin(tr, sk);
+    update_flip(tr, sk);
+  }
 
   /* Landed: rolling away finishes the combo, unless straight into a
    * manual. */

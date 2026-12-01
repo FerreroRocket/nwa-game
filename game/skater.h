@@ -37,9 +37,9 @@ typedef struct {
                       starts/ends one; airborne: landing starts one) */
   bool air_out;    /* UP held, not grabbing: off a vertical lip (at takeoff
                       or just after), air out onto the deck (tuning.h) */
-  int flip;        /* airborne: start a body flip about the axle axis,
-                      +1 nose up first, -1 nose down first (ignored
-                      while one is turning) */
+  int flip;        /* airborne, held: body flip about the axle axis, +1
+                      nose up first, -1 nose down first; starts one, and
+                      while held keeps adding turns (double, triple ...) */
   float air_score; /* points of the tricks in this air so far (auto-pump) */
 } skater_input_t;
 
@@ -96,6 +96,10 @@ typedef struct {
                           axle axis, up/fwd stay the unflipped frame */
   float body_flip_to;  /* where the flip in progress stops (a multiple of
                           2 pi); equal to body_flip when none is */
+  int flip_dir;        /* this air's flip: +1 / -1 (0: none yet) */
+  int flip_turns;      /* ... turns of it so far (started ones) */
+  uint32_t flip_seq;   /* counts flips started the other way or afresh
+                          (a new trick), for tricks.c */
   /* Auto-pump (tuning.h): reference energy per kg (v^2/2 + g y) from the
    * last re-entry landing or drop-in, its age (s; < 0: none), and the
    * speed the last re-entry landing gained (m/s, may be < 0). */

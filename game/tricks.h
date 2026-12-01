@@ -94,6 +94,12 @@ enum {
   TRICK_BS_540,
   TRICK_FRONTFLIP,
   TRICK_BACKFLIP,
+  TRICK_DOUBLE_FRONTFLIP,
+  TRICK_DOUBLE_BACKFLIP,
+  TRICK_TRIPLE_FRONTFLIP,
+  TRICK_TRIPLE_BACKFLIP,
+  TRICK_QUAD_FRONTFLIP, /* and more turns: + FLIP_EXTRA_SCORE each */
+  TRICK_QUAD_BACKFLIP,
   TRICK_COUNT
 };
 extern const trick_def_t k_tricks[TRICK_COUNT];
@@ -119,9 +125,12 @@ typedef struct {
    * it counts; where its entries start in the combo (for the auto-pump's
    * air score); a pop trick started it. */
   int spin_slot, spin_n;
+  /* ... its body flip's entry (-1: none), turns counted, the skater's
+   * flip_seq it belongs to. */
+  int flip_slot, flip_n;
+  uint32_t flip_seq;
   int air_first;
   bool popped;
-  buttons_t prev;     /* buttons held last tick (UP/DOWN presses) */
   float manual_hold;  /* s the stick has been on a manual key, grounded */
   float manual_off;   /* s a manual's key has been let go */
   bool in_air;        /* airborne, not bailing */
