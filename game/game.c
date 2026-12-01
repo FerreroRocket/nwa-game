@@ -26,7 +26,9 @@
  *          it, or flick out of it (2->8 ollie, 2->7 kickflip, ...)
  *   EXE    quick reset: respawn at the last safe spot
  *   BACK   pause menu: resume, restart, challenges, travel, quit to title
- *   UP     unused
+ *   UP     pump: on a transition or bank, hold it going down to gain
+ *          speed (pump each wall of a bowl to go higher); popping near
+ *          the top of a vert wall ollies up along it for a higher air
  *   SHIFT  toggle the debug readout (ms per frame: render and display push;
  *          speed and grounded/airborne; triangles; band height; RAM)
  *   ALPHA  cycle the band height (8, 15 or 20 rows; the image is the same)
@@ -452,7 +454,7 @@ static void update_rig(void) {
   } else if (sk->grounded) {
     if (sk->push_t >= 0.0f)
       target = RIG_PUSH;
-    else if (stick == 2 || stick == 8)
+    else if (stick == 2 || stick == 8 || sk->pumping)
       target = POSE_CROUCH;
   } else if (tr->grabbing) {
     target = k_tricks[tr->grab_id].pose;
@@ -558,6 +560,7 @@ static void update_play(buttons_t held, buttons_t pressed) {
   }
   skater_input_t in = {0};
   in.push = (held & BTN_OK) != 0;
+  in.pump = (held & BTN_UP) != 0;
   in.left = (held & BTN_LEFT) != 0;
   in.right = (held & BTN_RIGHT) != 0;
   in.brake = (held & BTN_DOWN) != 0;

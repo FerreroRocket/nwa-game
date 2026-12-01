@@ -443,12 +443,12 @@ bool park_walls(vec3_t *p, vec3_t *v, float r, float bounce) {
   return hit;
 }
 
-void park_lip_assist(int id, vec3_t *p, vec3_t *v) {
-  if (id < 1) return;
+bool park_lip_assist(int id, vec3_t *p, vec3_t *v) {
+  if (id < 1) return false;
   int ci = (id - 1) / PARTS, part = (id - 1) % PARTS;
-  if (ci >= s_lv->n_cols || part == PART_DECK) return;
+  if (ci >= s_lv->n_cols || part == PART_DECK) return false;
   const lvl_col_t *c = &s_lv->cols[ci];
-  if (c->h < c->r || p->y < c->y0 + c->h - 0.05f) return;
+  if (c->h < c->r || p->y < c->y0 + c->h - 0.05f) return false;
   if (c->kind == COL_QP) {
     switch (c->dir) {
       case DIR_S:
@@ -471,7 +471,7 @@ void park_lip_assist(int id, vec3_t *p, vec3_t *v) {
   } else if (c->kind == COL_CORNER) {
     float dx = p->x - c->a, dz = p->z - c->b;
     float rho = m_sqrtf(dx * dx + dz * dz);
-    if (rho < 1e-4f) return;
+    if (rho < 1e-4f) return false;
     float ux = dx / rho, uz = dz / rho, top = c->c + c->r - LIP_ASSIST;
     if (rho > top) {
       p->x = c->a + ux * top;
@@ -481,6 +481,88 @@ void park_lip_assist(int id, vec3_t *p, vec3_t *v) {
     if (out > 0.0f) {
       v->x -= ux * out;
       v->z -= uz * out;
+    }
+  } else {
+    return false;
+  }
+  return true;
+}
+
+void park_lip_guide(int lip_id, vec3_t *p, vec3_t *v, vec3_t prev,
+                    float *yaw) {
+  *yaw = 0.0f;
+  if (lip_id < 1) return;
+  int li = (lip_id - 1) / PARTS;
+  if (li >= s_lv->n_cols) return;
+  const lvl_col_t *lip = &s_lv->cols[li];
+  const float top = lip->y0 + lip->h;
+  if (p->y < top - 0.05f) return;
+  const uint16_t *idx;
+  int k = cols_near(*p, &idx);
+  for (int i = 0; i < k; i++) {
+    const lvl_col_t *c = &s_lv->cols[idx[i]];
+    if (c->h < c->r) continue;
+    float d = c->y0 + c->h - top;
+    if (d > 0.05f || d < -0.05f) continue;
+    if (c->kind == COL_QP) {
+      if (!qp_along_in(c, *p, 0.0f)) continue;
+      float sign, w = qp_axis(c, *p, &sign);
+      /* over the transition or the deck (not out in front of the foot) */
+      if (sign > 0.0f ? (w > c->a || w < c->c) : (w < c->a || w > c->c))
+        continue;
+      switch (c->dir) {
+        case DIR_S:
+          if (p->z < c->b + LIP_ASSIST) p->z = c->b + LIP_ASSIST;
+          if (v->z < 0.0f) v->z = 0.0f;
+          break;
+        case DIR_N:
+          if (p->z > c->b - LIP_ASSIST) p->z = c->b - LIP_ASSIST;
+          if (v->z > 0.0f) v->z = 0.0f;
+          break;
+        case DIR_E:
+          if (p->x < c->b + LIP_ASSIST) p->x = c->b + LIP_ASSIST;
+          if (v->x < 0.0f) v->x = 0.0f;
+          break;
+        default:
+          if (p->x > c->b - LIP_ASSIST) p->x = c->b - LIP_ASSIST;
+          if (v->x > 0.0f) v->x = 0.0f;
+          break;
+      }
+      return;
+    }
+    if (c->kind == COL_CORNER) {
+      if (p->x < c->x0 || p->x > c->x1 || p->z < c->z0 || p->z > c->z1)
+        continue;
+      qp_local_t q;
+      float ux, uz, rho;
+      if (!corner_local(c, *p, &q, &ux, &uz, &rho)) continue;
+      if (rho < c->c) continue; /* over the flat */
+      /* Turn with the curve: the change in direction from the axis. */
+      float px = prev.x - c->a, pz = prev.z - c->b;
+      float pr = m_sqrtf(px * px + pz * pz);
+      if (pr > 1e-3f) {
+        px /= pr;
+        pz /= pr;
+        float a = m_atan2f(pz * ux - px * uz, px * ux + pz * uz);
+        float cs = m_cosf(a), sn = m_sinf(a);
+        /* about +y: x' = x cos + z sin, z' = -x sin + z cos (left turn
+         * for a > 0, as v3_rotate about +y) */
+        float vx = v->x * cs + v->z * sn, vz = -v->x * sn + v->z * cs;
+        v->x = vx;
+        v->z = vz;
+        *yaw = a;
+      }
+      float rc = c->c + c->r - LIP_ASSIST;
+      if (rho > rc) {
+        p->x = c->a + ux * rc;
+        p->z = c->b + uz * rc;
+      }
+      float out = v->x * ux + v->z * uz;
+      if (out > 0.0f) {
+        v->x -= ux * out;
+        v->z -= uz * out;
+      }
+      return;
     }
   }
 }

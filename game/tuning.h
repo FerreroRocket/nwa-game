@@ -86,6 +86,24 @@
  * turned down the face (faster, it flies off into the air). */
 #define DROP_IN_MAX_SPEED 5.0f
 
+/* Pumping (UP held) on a transition or bank, while going down it, adds
+ * PUMP_ACCEL m/s^2 along the motion, up to PUMP_MAX_SPEED: pump each
+ * wall of a bowl or half pipe on the way down to go higher each time.
+ * Popping near the top of a vertical wall (board up within
+ * LIP_POP_MAX_UP of horizontal), moving up, adds LIP_POP_SCALE of the pop
+ * along the motion instead of off the wall: an ollie at the lip for a
+ * higher air (once per climb: it resets going down or on the flat). */
+/* In an air off a vertical lip, with LEFT/RIGHT not held, the board
+ * turns (about its up) toward its path along the wall, either end
+ * leading, easing over LIP_AIR_TURN_LAG; corrections under
+ * LIP_AIR_TURN_MIN are left alone. Angled airs come down lined up. */
+#define LIP_AIR_TURN_LAG 0.15f
+#define LIP_AIR_TURN_MIN DEG2RAD(2.0f)
+#define PUMP_ACCEL 3.0f
+#define PUMP_MAX_SPEED 12.0f
+#define LIP_POP_MAX_UP 0.4f
+#define LIP_POP_SCALE 0.4f
+
 /* Air. LEFT/RIGHT spin the board about its own up axis. A landing whose
  * board up is within LAND_MAX_TILT of the surface normal keeps the speed
  * along the surface; otherwise it's a bail, and the rider tumbles on with

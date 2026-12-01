@@ -35,6 +35,7 @@ typedef struct {
                       turning it, or grabbed): landing now is a bail */
   int manual;      /* wanted: +1 manual, -1 nose manual, 0 none (grounded:
                       starts/ends one; airborne: landing starts one) */
+  bool pump;       /* pump: on a transition, going down it, gain speed */
 } skater_input_t;
 
 /* How the last landing went (tuning.h, "Landing quality"). BAD = bailed. */
@@ -74,6 +75,11 @@ typedef struct {
   float air_time;      /* s airborne so far (0 when grounded) */
   float catch_age;     /* s since the board was last loose; capped */
   bool flow;           /* this air took off from a slope (tuning.h) */
+  int lip_id;          /* this air left a vertical lip (its surface id;
+                          0: no): park_lip_guide keeps it over the
+                          transition */
+  bool pumping;        /* pumped this tick (visual: crouch) */
+  bool lip_popped;     /* ollied at the lip on this climb already */
 
   /* Grinding: locked onto k_park_segs[grind] (park.h), else -1. While
    * grinding, `grounded` is false (skater_on_surface() is true). */

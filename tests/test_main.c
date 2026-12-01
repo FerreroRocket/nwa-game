@@ -592,7 +592,7 @@ static void sim_reset(sim_t *m, float x, float z, float yaw) {
 }
 
 static skater_input_t inp(bool push, bool left, bool right, bool brake) {
-  skater_input_t in = {push, left, right, brake, 0.0f, false, 0};
+  skater_input_t in = {push, left, right, brake, 0.0f, false, 0, false};
   return in;
 }
 
@@ -2303,6 +2303,99 @@ static void test_city_no_cracks(void) {
   park_set_level(&k_level_lab);
 }
 
+/* Airs in the bowls: straight at the wall or up to 75 degrees across it,
+ * at 6-11 m/s, in all three bowls, the rider comes back down into the
+ * transition and rides on: no bails (on a round bowl the air turns with
+ * the curve; angled airs turn the board to come down lined up). */
+static void test_bowl_airs(void) {
+  static const float k_bowls[3][3] = {
+      {160.0f, 35.0f, -2.0f}, {127.0f, 33.0f, -2.0f}, {-215.0f, 30.0f, -4.5f}};
+  int runs = 0, bails = 0, airs = 0;
+  park_set_level(&k_level_city);
+  for (int b = 0; b < 3; b++) {
+    for (int deg = 0; deg <= 75; deg += 15) {
+      for (float sp = 6.0f; sp <= 11.0f; sp += 1.0f) {
+        skater_t sk;
+        memset(&sk, 0, sizeof sk);
+        float a = DEG2RAD((float)deg);
+        skater_reset(&sk, k_bowls[b][0], k_bowls[b][1], 0.0f);
+        sk.pos.y = k_bowls[b][2];
+        sk.vel = v3(-sp * m_sinf(a), 0.0f, -sp * m_cosf(a));
+        sk.fwd = v3_normalize(sk.vel);
+        for (int i = 0; i < 8 * TICK_HZ && !sk.bails; i++) {
+          bool was = sk.grounded;
+          skater_step(&sk, inp(false, false, false, false));
+          airs += was && !sk.grounded;
+        }
+        runs++;
+        bails += sk.bails != 0;
+      }
+    }
+  }
+  printf("bowl airs: %d runs, %d airs, %d bails\n", runs, airs, bails);
+  CHECK(bails == 0 && airs > runs);
+  park_set_level(&k_level_lab);
+}
+
+/* Pumping (UP going down the walls) and lip ollies in the half pipe:
+ * starting at 5 m/s, coasting dies out, pumping builds up to airs above
+ * the coping, and an ollie at each lip on top of that goes higher still.
+ * A lip ollie counts once per climb. */
+static float half_pipe_peak(int mode, float seconds) {
+  skater_t sk;
+  memset(&sk, 0, sizeof sk);
+  park_set_level(&k_level_city);
+  skater_reset(&sk, 126.0f, -37.7f, 0.0f); /* the half pipe's flat */
+  sk.vel = v3(0.0f, 0.0f, -5.0f);
+  float top = 0.0f;
+  bool popped = false;
+  int n = (int)(seconds * TICK_HZ);
+  for (int i = 0; i < n; i++) {
+    skater_input_t in = inp(false, false, false, false);
+    in.pump = mode >= 1;
+    if (sk.vel.y < 0.0f) popped = false;
+    if (mode == 2 && !popped && sk.grounded && sk.up.y < 0.35f &&
+        sk.vel.y > 1.0f) {
+      in.pop = 3.0f;
+      popped = true;
+    }
+    skater_step(&sk, in);
+    CHECK(sk.bails == 0);
+    if (i > n - 2 * TICK_HZ && sk.pos.y > top) top = sk.pos.y;
+  }
+  park_set_level(&k_level_lab);
+  return top;
+}
+
+static void test_pump_and_lip_ollie(void) {
+  float coast = half_pipe_peak(0, 16.0f), pump = half_pipe_peak(1, 16.0f);
+  float ollie = half_pipe_peak(2, 16.0f);
+  printf("half pipe after 16 s from 5 m/s: coasting %.1f m, pumping %.1f m, "
+         "pumping + lip ollies %.1f m (coping 3.0)\n", coast, pump, ollie);
+  CHECK(coast < 0.5f);
+  CHECK(pump > 3.2f);           /* airs out */
+  CHECK(ollie > pump + 1.0f);
+  CHECK(ollie < 8.0f);          /* no runaway */
+  /* One lip ollie per climb: a second pop on the same climb is an
+   * ordinary pop (off the wall), adding no speed up it. */
+  skater_t sk;
+  memset(&sk, 0, sizeof sk);
+  park_set_level(&k_level_city);
+  skater_reset(&sk, 126.0f, -37.7f, 0.0f);
+  sk.vel = v3(0.0f, 0.0f, -7.5f);
+  int lip_pops = 0;
+  for (int i = 0; i < 3 * TICK_HZ; i++) {
+    skater_input_t in = inp(false, false, false, false);
+    bool before = sk.lip_popped;
+    if (sk.grounded && sk.up.y < 0.35f && sk.vel.y > 1.0f) in.pop = 3.0f;
+    skater_step(&sk, in);
+    lip_pops += !before && sk.lip_popped;
+    if (sk.vel.y < 0.0f && !sk.grounded) break; /* top of the first air */
+  }
+  CHECK(lip_pops == 1);
+  park_set_level(&k_level_lab);
+}
+
 int main(void) {
   test_upscale();
   test_png_checksums();
@@ -2356,6 +2449,8 @@ int main(void) {
   test_mega_challenges();
   test_sunken_bowls();
   test_city_no_cracks();
+  test_bowl_airs();
+  test_pump_and_lip_ollie();
   test_lift_and_teleport();
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;

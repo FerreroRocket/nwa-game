@@ -350,6 +350,21 @@
   level. Tests extended (36 approach runs, 24 outside views; crack checks
   below the horizon band, where the ground cut off at the draw distance
   can legitimately show a lone sky pixel). City cracks 10 -> 4.
+- 2026-12-01: **Bowl airs, pumping, lip ollies.** Airs off a vertical
+  lip are guided each tick (`park_lip_guide`): kept just in front of the
+  coping of whichever quarter pipe or bowl corner they're over; on a
+  round bowl the velocity and board turn with the curve. With LEFT/RIGHT
+  not held, the board eases round to line up with its path along the wall
+  (`LIP_AIR_TURN_*`), so angled airs come down lined up. Before, airs
+  20+ degrees across a round bowl drifted over the deck (tilt bail) and
+  angled airs on straight walls landed sideways (yaw bail). **UP pumps:**
+  going down a transition or bank, +3 m/s^2 along the motion up to
+  12 m/s. **Lip ollie:** a pop near the top of a vert wall going up adds
+  0.4 of the pop along the motion (once per climb). Half pipe from 5 m/s
+  over 16 s: coasting dies out, pumping reaches 3.5 m (coping 3.0), with
+  lip ollies 5.5 m. Tests: 108 bowl airs (3 bowls, 0-75 degrees, 6-11 m/s)
+  with no bails; pump/ollie heights; one lip ollie per climb. Lab goldens
+  and all replays unchanged.
 
 ## Known issues / open questions
 
@@ -431,7 +446,9 @@
   landing on its top, away from the edges, not tested yet) but not over
   the rail (0.7 m), which collides as a solid box.
 - Airs off the vertical keep the board perpendicular to the ground (as it
-  left the wall); the camera swings 60 degrees to the side for them. Its
+  left the wall), turning only to line up with the path along the wall;
+  the camera swings 60 degrees to the side for them. Pumping and lip
+  ollies are untested on the calculator (feel, UP + number keys). Its
   raise/swing fallbacks (behind walls) can still move it quickly, eased.
 - Angled airs at top speed (8.5 m/s, ~10+ degrees) carry the skater past
   the end of the 6 m wide quarter pipe; they come down on the flat with

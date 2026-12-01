@@ -92,7 +92,16 @@ bool park_walls(vec3_t *p, vec3_t *v, float radius, float bounce);
 /* After leaving surface id while moving up past its edge: for a vertical
  * coping, moves p just in front of the coping and removes the velocity
  * toward the deck, so the rider falls back into the transition. */
-void park_lip_assist(int id, vec3_t *p, vec3_t *v);
+bool park_lip_assist(int id, vec3_t *p, vec3_t *v); /* true if it did */
+
+/* Guiding an air off a vertical lip (lip_id: the surface it left, for
+ * its coping height). While p is up at the coping, on whichever quarter
+ * pipe or bowl corner (with that coping height) it's over: p is kept just
+ * in front of the coping and the velocity toward the deck removed; on a
+ * corner, the horizontal velocity first turns with the curve, by *yaw
+ * (rad about +y), which the caller applies to the board too. */
+void park_lip_guide(int lip_id, vec3_t *p, vec3_t *v, vec3_t prev,
+                    float *yaw);
 
 /* Rolling off the deck (surface from_id) of a quarter pipe or bowl corner
  * with a vertical top, over its coping: the transition just below the

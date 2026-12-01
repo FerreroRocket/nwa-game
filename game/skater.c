@@ -219,6 +219,7 @@ static void start_bail(skater_t *sk, bail_reason_t why) {
   sk->bail_reason = why;
   sk->bail_t = 0.0f;
   sk->grind = -1;
+  sk->lip_id = 0;
   sk->manual = 0;
   sk->push_t = -1.0f;
   sk->grounded = false;
@@ -377,6 +378,7 @@ static void lock_grind(skater_t *sk, int i, vec3_t p, vec3_t v) {
     f = v3_scale(u, fu < 0.0f ? -1.0f : 1.0f);
   float s = v3_dot(v, u);
   sk->grind = i;
+  sk->lip_id = 0;
   sk->grind_side = side < 0.0f ? -1.0f : 1.0f;
   sk->pos = c;
   sk->vel = v3_scale(u, s);
@@ -570,10 +572,29 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   if (along > FAKIE_MIN_SPEED) sk->fakie = false;
   if (along < -FAKIE_MIN_SPEED) sk->fakie = true;
 
-  /* Pop: straight up off the surface, and into the air. */
+  /* Pumping: going down a transition or bank, UP adds speed. */
+  sk->pumping = false;
+  if (in.pump && n.y < 0.98f && v.y < -0.1f) {
+    float sp = v3_length(v);
+    if (sp < PUMP_MAX_SPEED) {
+      v = v3_add(v, v3_scale(v, PUMP_ACCEL * dt / sp));
+      sk->pumping = true;
+    }
+  }
+
+  /* Pop: straight up off the surface, and into the air. Near the top of
+   * a vertical wall, going up, it pops along the motion instead: an ollie
+   * at the lip goes higher. */
   bool pop = in.pop > 0.0f;
+  if (v.y < 0.0f || n.y > 0.9f) sk->lip_popped = false;
+  bool lip_pop = pop && !sk->lip_popped && n.y < LIP_POP_MAX_UP &&
+                 n.y > -LIP_POP_MAX_UP && v.y > 0.5f;
+  if (lip_pop) sk->lip_popped = true;
   if (pop) {
-    v = v3_add(v, v3_scale(n, in.pop));
+    if (lip_pop)
+      v = v3_add(v, v3_scale(v, in.pop * LIP_POP_SCALE / v3_length(v)));
+    else
+      v = v3_add(v, v3_scale(n, in.pop));
     sk->pops++;
   }
 
@@ -611,7 +632,9 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     sk->surface = h.id;
   } else {
     /* Popped, or nothing in reach: airborne, as we are. */
-    if (!pop) park_lip_assist(sk->surface, &p, &v);
+    sk->lip_id = 0;
+    if ((!pop || lip_pop) && park_lip_assist(sk->surface, &p, &v))
+      sk->lip_id = sk->surface;
     sk->flow = n.y > FLOW_MIN_UP && n.y < FLOW_MAX_UP;
     sk->pos = p;
     sk->vel = v;
@@ -673,6 +696,27 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
   if (sk->flow) flow_step(sk);
   vec3_t v = v3_add(sk->vel, v3_scale(k_gravity, dt));
   vec3_t p = v3_add(sk->pos, v3_scale(v, dt));
+  if (sk->lip_id) {
+    /* Off a vertical lip: stay over the transition (on a round bowl,
+     * turning with it, board and all). */
+    float yaw;
+    park_lip_guide(sk->lip_id, &p, &v, sk->pos, &yaw);
+    if (yaw != 0.0f) {
+      const vec3_t up = {0.0f, 1.0f, 0.0f};
+      sk->up = v3_rotate(sk->up, up, yaw);
+      sk->fwd = v3_rotate(sk->fwd, up, yaw);
+    }
+    /* Turn the board to come down lined up with the path. */
+    vec3_t path = tangent(v, sk->up);
+    float pl = v3_length(path);
+    if (steer == 0.0f && pl > 0.5f) {
+      path = v3_scale(path, 1.0f / pl);
+      if (v3_dot(path, sk->fwd) < 0.0f) path = v3_scale(path, -1.0f);
+      float a = angle_about(sk->fwd, path, sk->up);
+      if (a > LIP_AIR_TURN_MIN || a < -LIP_AIR_TURN_MIN)
+        sk->fwd = v3_rotate(sk->fwd, sk->up, a * lag_k(LIP_AIR_TURN_LAG));
+    }
+  }
   sk->air_time += dt;
   if (sk->relock_t > 0.0f) sk->relock_t -= dt;
 
@@ -691,6 +735,7 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
 
   park_hit_t h;
   if (find_landing(p, v, &h)) {
+    sk->lip_id = 0;
     sk->land_speed_in = v3_length(v);
     vec3_t vt = tangent(v, h.normal);
     float cos_tilt = v3_dot(sk->up, h.normal);
