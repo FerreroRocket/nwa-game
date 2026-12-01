@@ -2,8 +2,10 @@
 
 #include "tuning.h"
 
-/* Gestures are in the rider's stance: 2 = tail, 8 = nose, and the flips
- * and shove-its start off the tail like an ollie. Flip sign: + = kickflip
+/* Gestures are in the rider's stance: 2 = tail, 8 = nose. The flips and
+ * shove-its start off the tail like an ollie; the nollie flips start off
+ * the nose like a nollie and flick back to the same side (kickflip left,
+ * heelflip right). Flip sign: + = kickflip
  * way. Spin sign: + = backside (pop shove-it). */
 const trick_def_t k_tricks[TRICK_COUNT] = {
     /* name            from to pop_only axis      flips  spin   dur   score */
@@ -11,6 +13,8 @@ const trick_def_t k_tricks[TRICK_COUNT] = {
     {"NOLLIE",         8, 2, true,  FLIP_NONE, 0.0f,  0.0f,  0.30f, 80},
     {"KICKFLIP",       2, 7, false, FLIP_ROLL, 1.0f,  0.0f,  0.42f, 150},
     {"HEELFLIP",       2, 9, false, FLIP_ROLL, -1.0f, 0.0f,  0.42f, 150},
+    {"NOLLIE KICKFLIP", 8, 1, false, FLIP_ROLL, 1.0f, 0.0f, 0.42f, 180},
+    {"NOLLIE HEELFLIP", 8, 3, false, FLIP_ROLL, -1.0f, 0.0f, 0.42f, 180},
     {"POP SHOVE-IT",   2, 1, false, FLIP_NONE, 0.0f,  0.5f,  0.36f, 100},
     {"FS SHOVE-IT",    2, 3, false, FLIP_NONE, 0.0f,  -0.5f, 0.36f, 100},
     {"GRAB",           0, 0, false, FLIP_NONE, 0.0f,  0.0f,  0.0f,

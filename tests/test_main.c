@@ -1017,7 +1017,8 @@ static void test_tricks_gestures(void) {
     int from, to, trick;
   } k[] = {{2, 8, TRICK_OLLIE},    {8, 2, TRICK_NOLLIE},
            {2, 7, TRICK_KICKFLIP}, {2, 9, TRICK_HEELFLIP},
-           {2, 1, TRICK_POP_SHOVE}, {2, 3, TRICK_FS_SHOVE}};
+           {2, 1, TRICK_POP_SHOVE}, {2, 3, TRICK_FS_SHOVE},
+           {8, 1, TRICK_NOLLIE_KICKFLIP}, {8, 3, TRICK_NOLLIE_HEELFLIP}};
   trick_sim_t m;
   for (int fakie = 0; fakie < 2; fakie++) {
     for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
@@ -1036,12 +1037,19 @@ static void test_tricks_gestures(void) {
                 from, to, got);
     }
   }
-  /* Fakie, the unmirrored kickflip gesture (2->7) is no trick at all, and
-   * 2->8 is a nollie (it pops the nose, now the trailing end). */
+  /* Fakie, the unmirrored gestures are other tricks: the stick is turned
+   * 180 degrees, so 2->7 reads as 8->3 (nollie heelflip), 8->1 as 2->9
+   * (heelflip), and 2->8 as 8->2 (nollie: it pops the nose, now the
+   * trailing end). */
   trick_sim_reset(&m, 4.0f, true);
-  CHECK(trick_sim_flick(&m, 2, 7, 0) == -1 && m.sk.pops == 0);
+  CHECK(trick_sim_flick(&m, 2, 7, 0) == TRICK_NOLLIE_HEELFLIP);
+  trick_sim_reset(&m, 4.0f, true);
+  CHECK(trick_sim_flick(&m, 8, 1, 0) == TRICK_HEELFLIP);
   trick_sim_reset(&m, 4.0f, true);
   CHECK(trick_sim_flick(&m, 2, 8, 0) == TRICK_NOLLIE);
+  /* 4->6 is no gesture: nothing pops. */
+  trick_sim_reset(&m, 4.0f, false);
+  CHECK(trick_sim_flick(&m, 4, 6, 0) == -1 && m.sk.pops == 0);
   /* Too slow: nothing pops. */
   trick_sim_reset(&m, 4.0f, false);
   CHECK(trick_sim_flick(&m, 2, 7, 10) == -1 && m.sk.pops == 0 &&

@@ -7,7 +7,8 @@
  *          (e.g. a 180 into fakie)
  *   1-9    trick stick (flick.h, tricks.c): 2->8 ollie, 8->2 nollie,
  *          2->7 kickflip, 2->9 heelflip, 2->1 pop shove-it,
- *          2->3 frontside shove-it; mirrored when riding fakie
+ *          2->3 frontside shove-it, 8->1 nollie kickflip,
+ *          8->3 nollie heelflip; mirrored when riding fakie
  *   0      grab (hold, in the air)
  *   UP     unused
  *   SHIFT  toggle the debug readout (ms per frame: render and display push;

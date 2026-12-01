@@ -9,7 +9,7 @@ drawn by the software 3D renderer in `game/render/`. OK pushes (hold to
 keep kicking), Left/Right carve (spin in the air), Down brakes into a
 powerslide. The number pad is a trick stick: flick 2->8 ollie, 8->2
 nollie, 2->7 kickflip, 2->9 heelflip, 2->1 pop shove-it, 2->3 frontside
-shove-it (a quicker flick pops higher; mirrored when riding fakie); hold 0
+shove-it, 8->1 nollie kickflip, 8->3 nollie heelflip (a quicker flick pops higher; mirrored when riding fakie); hold 0
 in the air to grab. Catch the board before you land. Ride up the quarter
 pipe fast enough and you leave the coping. Shift toggles a readout (ms per
 frame, split into render and display push; speed and grounded/airborne;
