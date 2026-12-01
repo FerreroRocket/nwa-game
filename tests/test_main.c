@@ -715,7 +715,10 @@ static void test_skater_ramp_air(void) {
   CHECK(m.max_air_y > PARK_QP_R + 0.4f);
   CHECK(m.sk.grounded && m.sk.surface == SURF_RAMP);
   CHECK(m.sk.landings == 1 && m.sk.bails == 0);
-  CHECK(m.sk.land_speed_out > 0.97f * m.sk.land_speed_in);
+  /* a re-entry with no trick: the auto-pump takes a little off */
+  CHECK(m.sk.pumps == 1 && m.sk.pump_gain < 0.0f);
+  CHECK(m.sk.land_speed_out > 0.9f * m.sk.land_speed_in);
+  CHECK(m.sk.land_speed_out < (1.0f - PUMP_PLAIN_LOSS) * m.sk.land_speed_in);
   sim_run(&m, 1.5f, inp(false, false, false, false));
   CHECK(m.sk.grounded && m.sk.surface == SURF_GROUND);
   CHECK(m.sk.vel.z > 5.0f); /* rolling back out, fakie */
@@ -748,7 +751,7 @@ static void test_skater_walls(void) {
 
 /* Plays a replay file through the game (no rendering) and records the
  * skater after each frame. Returns the frame count, 0 on failure. */
-#define MAX_REPLAY_FRAMES 400
+#define MAX_REPLAY_FRAMES 500
 static skater_t s_replay_sk[MAX_REPLAY_FRAMES];
 
 static uint32_t run_replay(const char *path) {
@@ -2355,7 +2358,7 @@ static buttons_t line_bot(bot_t *b, const skater_t *sk, int links,
 }
 
 /* A session in a round bowl: in through the centre, pushing on the flat
- * and pumping (UP) down the walls; each air off a wall a kickflip, then
+ * (the auto-pump does the rest); each air off a wall a kickflip, then
  * an indy (0 + 6) held until coming down. Returns the frame it completed
  * on (-1: not), the score (*result), the airs and the bails. */
 static int run_bowl_bot(int ch, float cx, float cz, int frames,
@@ -2376,7 +2379,6 @@ static int run_bowl_bot(int ch, float cx, float cz, int frames,
       bool flat = sk->up.y > 0.95f;
       if (flat && skater_speed(sk) < 9.0f && sk->push_t < 0.0f)
         held |= BTN_OK;
-      if (!flat && sk->vel.y < 0.0f) held |= BTN_UP; /* pump going down */
       /* on the flat, heading for the centre until past it */
       float dx = cx - sk->pos.x, dz = cz - sk->pos.z;
       if (flat && dx * sk->vel.x + dz * sk->vel.z > 0.0f &&
@@ -2667,53 +2669,60 @@ static void test_city_roads(void) {
   park_set_level(&k_level_lab);
 }
 
-/* Pumping across a big bowl or half pipe for `seconds`: a push or two on
- * the flat to start, then UP held throughout, no steering. The highest
- * the rider gets above `coping` (m) in each 10 s, the top speed, bails. */
-static void big_ramp_pump(float x, float y, float z, float yaw, float coping,
-                          float seconds, float peak[3], float *top_speed,
-                          int *bails) {
+/* Grabbing on the way up and letting go just past the top, the way a
+ * player would: an indy (0 + 6) from 0.15 s into an air until falling at
+ * 1 m/s. */
+static buttons_t air_grab(const skater_t *sk) {
+  if (sk->grounded || sk->grind >= 0 || skater_bailing(sk)) return 0;
+  if (sk->air_time > 0.15f && sk->vel.y > -1.0f)
+    return BTN_NUM(0) | BTN_NUM(6);
+  return 0;
+}
+
+/* Big transitions with no pump key: rolled into fast, each air a grab,
+ * the auto-pump builds the airs. The big bowl (4.5 m + 0.5 vert): pushes
+ * on the ground behind the deck, rolls in through the middle, no
+ * steering. The highest the rider gets above the coping in each 10 s,
+ * the top speed, bails. */
+static void big_bowl_session(float seconds, float peak[3], float *top_speed,
+                             int *bails, uint32_t *pumps) {
   s_save_len = 0;
   (game_init)(0);
   game_start_level("city");
-  game_debug_place(x, y, z, yaw);
-  int pushes = 0;
-  bool was_pushing = false;
+  game_debug_place(-215.0f, 0.0f, 6.0f, M_PI_F); /* facing the bowl */
   peak[0] = peak[1] = peak[2] = -99.0f;
   *top_speed = 0.0f;
   for (int f = 0; f < (int)(seconds * 30.0f); f++) {
     const skater_t *sk = game_skater();
-    bool pushing = sk->push_t >= 0.0f;
-    if (pushing && !was_pushing) pushes++;
-    was_pushing = pushing;
-    buttons_t held = BTN_UP;
-    if (pushes < 2 && !pushing && sk->grounded && sk->up.y > 0.99f)
+    buttons_t held = air_grab(sk);
+    if (sk->pos.z < 17.0f && sk->grounded && sk->up.y > 0.99f &&
+        sk->pos.y > -0.1f && skater_speed(sk) < 8.0f && sk->pushes < 4)
       held |= BTN_OK;
     game_frame(held);
     int k = f / 300 < 3 ? f / 300 : 2;
-    if (sk->pos.y - coping > peak[k]) peak[k] = sk->pos.y - coping;
+    if (sk->pos.y > peak[k]) peak[k] = sk->pos.y;
     if (skater_speed(sk) > *top_speed) *top_speed = skater_speed(sk);
     if (getenv("PUMP_TRACE") && f % 15 == 0)
       printf("  %d: %.1f %.1f %.1f v %.1f g%d up %.2f\n", f, sk->pos.x,
              sk->pos.y, sk->pos.z, skater_speed(sk), sk->grounded, sk->up.y);
   }
   *bails = (int)game_skater()->bails;
+  *pumps = game_skater()->pumps;
 }
 
-/* Big transitions carry speed: pumping (UP) on the way down each wall
- * builds up to big airs within half a minute, in the big bowl (4.5 m)
- * and the arch pipe (5 m). */
-static void test_big_ramps_pump(void) {
+static void test_big_ramps_session(void) {
   float pk[3], top;
   int bails;
-  big_ramp_pump(-215.0f, -4.5f, 30.0f, 0.0f, 0.0f, 30.0f, pk, &top, &bails);
-  printf("big bowl pumping: above the coping by %.1f / %.1f / %.1f m (each "
-         "10 s), top %.1f m/s, %d bails", pk[0], pk[1], pk[2], top, bails);
-  printf("\n");
-  CHECK(bails == 0 && pk[2] > 0.5f);
+  uint32_t pumps;
+  big_bowl_session(30.0f, pk, &top, &bails, &pumps);
+  printf("big bowl, rolled in, a grab each air: above the coping by %.1f / "
+         "%.1f / %.1f m (each 10 s), top %.1f m/s, %u pumps, %d bails\n",
+         pk[0], pk[1], pk[2], top, pumps, bails);
+  CHECK(bails == 0 && pk[2] > 2.0f && pumps >= 6);
 
-  /* The arch pipe, on its slope: roll in from the top deck, carve from
-   * wall to wall down it, pumping (UP) all the way. */
+  /* The arch pipe, on its slope: drop in from the north wall's deck at
+   * the top end (its lift's spawn), carve from wall to wall down it, a
+   * grab on each air. */
   const lvl_spawn_t *top_sp = NULL;
   for (int i = 0; i < k_level_city.n_spawns; i++)
     if (!strcmp(k_level_city.spawns[i].name, "pipetop"))
@@ -2723,7 +2732,7 @@ static void test_big_ramps_pump(void) {
   s_save_len = 0;
   (game_init)(0);
   game_start_level("city");
-  game_debug_place(top_sp->x, top_sp->y, top_sp->z, -0.5f * M_PI_F);
+  game_debug_place(top_sp->x, top_sp->y, top_sp->z, M_PI_F);
   int pushes = 0, walls = 0, f;
   bool was_pushing = false;
   float tz = 50.0f, best = -99.0f, exit_speed = 0.0f;
@@ -2736,8 +2745,8 @@ static void test_big_ramps_pump(void) {
     bool pushing = sk->push_t >= 0.0f;
     if (pushing && !was_pushing) pushes++;
     was_pushing = pushing;
-    buttons_t held = BTN_UP;
-    if (pushes < 2 && !pushing && sk->pos.x < -190.0f) held |= BTN_OK;
+    buttons_t held = air_grab(sk);
+    if (pushes < 1 && !pushing && sk->pos.y > 8.0f) held |= BTN_OK;
     /* the far wall reached and coming back: aim at the other one */
     if ((tz > 40.0f && sk->pos.z > 44.0f && sk->vel.z < 0.0f) ||
         (tz < 40.0f && sk->pos.z < 34.0f && sk->vel.z > 0.0f)) {
@@ -2765,8 +2774,8 @@ static void test_big_ramps_pump(void) {
   }
   bails = (int)game_skater()->bails;
   printf("arch pipe (sloped): %d walls in %.1f s, best air %.1f m above the "
-         "coping, out at %.1f m/s, %d bails\n", walls, f / 30.0f, best,
-         exit_speed, bails);
+         "coping, out at %.1f m/s, %u pumps, %d bails\n", walls, f / 30.0f,
+         best, exit_speed, game_skater()->pumps, bails);
   CHECK(bails == 0 && best > 1.0f);
   park_set_level(&k_level_lab);
 }
@@ -2800,9 +2809,8 @@ static void test_mega_challenges(void) {
   CHECK(f > 0);
   proved("GIANT GRAB", f > 0);
   printf(", GIANT GRAB at %d (%.1f m up)", f, top);
-  /* BIG BOWL SESSION: through the middle, pumping, a kickflip and an indy
-   * on each air. (The walls are 5 m: it takes pumping to reach the
-   * coping; a grab-only rider scored ~2,900.) */
+  /* BIG BOWL SESSION: through the middle, a kickflip and an indy on each
+   * air; the auto-pump builds the airs. */
   uint32_t r;
   int airs, bails;
   f = run_bowl_bot(city_challenge("BIG BOWL SESSION"), -215.0f, 30.0f,
@@ -2818,7 +2826,7 @@ static void test_mega_challenges(void) {
  * steering, for `seconds`: after turning round on the giant quarter, how
  * far back west the rider gets (min x), the bails, and minus the lowest
  * height while back over the deck or the gap. */
-static void mega_rollback(int pushes, bool pump, float seconds,
+static void mega_rollback(int pushes, float seconds,
                           float *min_back_x, int *bails, float *max_back_y) {
   s_save_len = 0;
   (game_init)(0);
@@ -2836,7 +2844,6 @@ static void mega_rollback(int pushes, bool pump, float seconds,
     was_pushing = pushing;
     buttons_t held = started < pushes && !pushing && sk->pos.x < -270.0f
                          ? BTN_OK : 0;
-    if (pump && sk->pos.x > -200.0f) held |= BTN_UP;
     game_frame(held);
     if (sk->pos.x > -175.0f && sk->vel.x < 0.0f) turned = true;
     if (turned && sk->pos.x < *min_back_x) *min_back_x = sk->pos.x;
@@ -2854,19 +2861,17 @@ static void mega_rollback(int pushes, bool pump, float seconds,
 
 /* Coming back from the giant quarter without steering never takes the
  * rider off the landing deck into the gap: the backstop on the deck's far
- * edge (x -204) sends them back down, even pumping all the way (UP). No
+ * edge (x -204) sends them back down. No
  * bails: not at the knuckle (the deck's face was a wall there), not on
  * the backstop. */
 static void test_mega_rollback(void) {
   printf("mega rollback, furthest back west:");
-  for (int run = 0; run < 6; run++) {
-    int pushes = 1 + run % 3;
-    bool pump = run >= 3;
+  for (int run = 0; run < 3; run++) {
+    int pushes = 1 + run;
     float min_x, max_y;
     int bails;
-    mega_rollback(pushes, pump, 40.0f, &min_x, &bails, &max_y);
-    printf(" %d%s %.1f%s", pushes, pump ? "+pump" : "", min_x,
-           run < 5 ? "," : "\n");
+    mega_rollback(pushes, 40.0f, &min_x, &bails, &max_y);
+    printf(" %d %.1f%s", pushes, min_x, run < 2 ? "," : "\n");
     CHECK(min_x < -190.0f); /* it did come back up the landing */
     /* never past the backstop's coping, never down into the gap */
     CHECK(min_x > -204.0f - BOARD_RADIUS && -max_y > 5.5f);
@@ -3139,45 +3144,307 @@ static void test_bowl_airs(void) {
   park_set_level(&k_level_lab);
 }
 
-/* Pumping (UP going down the walls) and lip ollies in the half pipe:
- * starting at 5 m/s, coasting dies out, pumping builds up to airs above
- * the coping, and an ollie at each lip on top of that goes higher still.
- * A lip ollie counts once per climb. */
-static float half_pipe_peak(int mode, float seconds) {
+/* Riding straight across the city half pipe (or the park's round bowl,
+ * through its centre) from its flat at `v0` m/s, for `seconds`, with no
+ * input but `air_score` claimed for every air (a trick: the auto-pump's
+ * gain). The speed at each re-entry landing goes in land[] (up to 32;
+ * *n_land of them), *peak is the highest point in the last 2 s. */
+static void transition_session(bool bowl, float v0, float seconds,
+                               float air_score, float land[32], int *n_land,
+                               float *peak, skater_t *out) {
   skater_t sk;
   memset(&sk, 0, sizeof sk);
   park_set_level(&k_level_city);
-  skater_reset(&sk, 126.0f, -37.7f, 0.0f); /* the half pipe's flat */
-  sk.vel = v3(0.0f, 0.0f, -5.0f);
-  float top = 0.0f;
-  bool popped = false;
+  if (bowl) {
+    skater_reset(&sk, 160.0f, 35.0f, 0.0f); /* the round bowl's centre */
+    sk.pos.y = -2.0f;
+  } else {
+    skater_reset(&sk, 126.0f, -37.7f, 0.0f); /* the half pipe's flat */
+  }
+  sk.vel = v3(0.0f, 0.0f, -v0);
+  *peak = -99.0f;
+  *n_land = 0;
+  uint32_t pumps = 0;
   int n = (int)(seconds * TICK_HZ);
   for (int i = 0; i < n; i++) {
     skater_input_t in = inp(false, false, false, false);
-    in.pump = mode >= 1;
-    if (sk.vel.y < 0.0f) popped = false;
-    if (mode == 2 && !popped && sk.grounded && sk.up.y < 0.35f &&
-        sk.vel.y > 1.0f) {
-      in.pop = 3.0f;
-      popped = true;
-    }
+    if (!sk.grounded) in.air_score = air_score;
     skater_step(&sk, in);
-    CHECK(sk.bails == 0);
-    if (i > n - 2 * TICK_HZ && sk.pos.y > top) top = sk.pos.y;
+    if (getenv("PUMP_TRACE") && i % 3 == 0)
+      printf("  %d: y %.2f z %.2f v %.2f g%d up %.2f lip %d land %u bail %u\n",
+             i, sk.pos.y, sk.pos.z, skater_speed(&sk), sk.grounded, sk.up.y,
+             sk.lip_id, sk.landings, sk.bails);
+    if (sk.pumps != pumps) {
+      pumps = sk.pumps;
+      if (*n_land < 32) land[(*n_land)++] = skater_speed(&sk);
+    }
+    if (i > n - 2 * TICK_HZ && sk.pos.y > *peak) *peak = sk.pos.y;
   }
+  *out = sk;
   park_set_level(&k_level_lab);
-  return top;
 }
 
-static void test_pump_and_lip_ollie(void) {
-  float coast = half_pipe_peak(0, 16.0f), pump = half_pipe_peak(1, 16.0f);
-  float ollie = half_pipe_peak(2, 16.0f);
-  printf("half pipe after 16 s from 5 m/s: coasting %.1f m, pumping %.1f m, "
-         "pumping + lip ollies %.1f m (coping 3.0)\n", coast, pump, ollie);
-  CHECK(coast < 0.5f);
-  CHECK(pump > 3.2f);           /* airs out */
-  CHECK(ollie > pump + 1.0f);
-  CHECK(ollie < 8.0f);          /* no runaway */
+/* Auto-pump: an air with no input comes back into the ramp (re-entry),
+ * clean; with no trick each pass loses a little speed; with a trick
+ * landed clean each pass gains, up to PUMP_TOP_SPEED. Coasting without
+ * airs dies out (no pump key any more). */
+static void test_auto_pump(void) {
+  float land[32], peak;
+  int n;
+  skater_t sk;
+  transition_session(false, 5.0f, 16.0f, 0.0f, land, &n, &peak, &sk);
+  printf("auto-pump: half pipe from 5 m/s coasting: peak %.1f m, %d pumps\n",
+         peak, n);
+  CHECK(peak < 0.5f && n == 0);
+  for (int bowl = 0; bowl < 2; bowl++) {
+    const char *name = bowl ? "round bowl" : "half pipe";
+    /* no trick: every air comes back in clean, slowly losing speed */
+    transition_session(bowl, 8.5f, 12.0f, 0.0f, land, &n, &peak, &sk);
+    printf("auto-pump, %s, no tricks: %d re-entries, landing speed", name, n);
+    for (int i = 0; i < n && i < 8; i++) printf(" %.2f", land[i]);
+    printf(" ... %.2f, bails %u\n", land[n - 1], sk.bails);
+    CHECK(sk.bails == 0 && n >= 4);
+    CHECK(sk.land_quality == LAND_CLEAN && sk.reentry && sk.airs_out == 0);
+    for (int i = 2; i < n; i++)
+      CHECK(land[i] < land[i - 1] && land[i] > 0.9f * land[i - 1]);
+    /* a trick on every air: up to the top speed and held there */
+    transition_session(bowl, 8.5f, 30.0f, 200.0f, land, &n, &peak, &sk);
+    printf("auto-pump, %s, a trick each air: landing speed", name);
+    for (int i = 0; i < n && i < 10; i++) printf(" %.2f", land[i]);
+    printf(" ... %.2f (top %.1f), bails %u, peak %.1f m\n", land[n - 1],
+           PUMP_TOP_SPEED, sk.bails, peak);
+    CHECK(sk.bails == 0 && n >= 6);
+    CHECK(land[1] > land[0] && land[2] > land[1]);
+    CHECK(land[n - 1] > PUMP_TOP_SPEED - 0.05f);
+    for (int i = 0; i < n; i++) CHECK(land[i] < PUMP_TOP_SPEED + 0.01f);
+  }
+}
+
+/* Airing out: UP held as the board leaves the lip turns the re-entry
+ * helper off and pushes it onto the deck, where it lands clean, board
+ * flat. Also pressed just after takeoff; too late (past the window), it
+ * comes back in. */
+static void test_air_out(void) {
+  for (int bowl = 0; bowl < 2; bowl++) {
+    for (int late = 0; late < 3; late++) {
+      /* late: 0 = held all along, 1 = pressed 0.2 s into the air,
+       * 2 = pressed 0.4 s in (too late) */
+      skater_t sk;
+      memset(&sk, 0, sizeof sk);
+      park_set_level(&k_level_city);
+      if (bowl) {
+        skater_reset(&sk, 160.0f, 35.0f, 0.0f);
+        sk.pos.y = -2.0f;
+      } else {
+        skater_reset(&sk, 126.0f, -37.7f, 0.0f);
+      }
+      sk.vel = v3(0.0f, 0.0f, -9.0f);
+      uint32_t landings = 0;
+      bool deck = false;
+      for (int i = 0; i < 4 * TICK_HZ && !landings; i++) {
+        skater_input_t in = inp(false, false, false, false);
+        bool air = !sk.grounded;
+        in.air_out = late == 0 || (air && sk.air_time >= (late == 1 ? 0.2f : 0.4f));
+        skater_step(&sk, in);
+        if (sk.landings) {
+          landings = sk.landings;
+          deck = sk.up.y > 0.99f;
+        }
+      }
+      float deck_y = bowl ? 0.0f : 3.0f;
+      printf("air out (%s, %s): landed at y %.2f z %.2f, %s, quality %d, "
+             "bails %u\n", bowl ? "round bowl" : "half pipe",
+             late == 0 ? "held" : late == 1 ? "0.2 s in" : "0.4 s in",
+             sk.pos.y, sk.pos.z, deck ? "deck" : "transition",
+             sk.land_quality, sk.bails);
+      CHECK(sk.bails == 0 && landings == 1);
+      if (late < 2) {
+        CHECK(deck && fabsf(sk.pos.y - deck_y) < 0.05f && sk.surface != SURF_GROUND);
+        CHECK(sk.land_quality == LAND_CLEAN && sk.airs_out == 1);
+        CHECK(!sk.reentry);
+      } else {
+        CHECK(!deck && sk.airs_out == 0 && sk.reentry);
+      }
+      /* rolls on along the deck, no drop back in */
+      if (late < 2) {
+        for (int i = 0; i < TICK_HZ / 3; i++)
+          skater_step(&sk, inp(false, false, false, false));
+        CHECK(sk.grounded && sk.up.y > 0.99f && sk.bails == 0);
+      }
+    }
+  }
+  park_set_level(&k_level_lab);
+}
+
+/* Off a jump from a city spawn: `pushes` pushes, then into the air; in
+ * the air (frame `t` of it) `air_keys` says what's held. Stops at the
+ * first landing (or bail) after the air. Returns the frames in the air;
+ * *combo gets the combo's trick names. */
+typedef buttons_t (*air_keys_fn)(int t, const skater_t *sk);
+static int jump_run(const char *spawn, int pushes, air_keys_fn air_keys,
+                    char *combo, size_t combo_len) {
+  s_save_len = 0;
+  (game_init)(0);
+  CHECK(game_start_level(spawn));
+  int air_t = 0, f;
+  for (f = 0; f < 30 * 12; f++) {
+    const skater_t *sk = game_skater();
+    buttons_t held = 0;
+    bool air = !sk->grounded && sk->grind < 0 && !skater_bailing(sk);
+    if (air) {
+      held = air_keys(air_t, sk);
+      air_t++;
+    } else if (air_t > 3) {
+      break; /* landed (or bailed) */
+    } else if ((int)sk->pushes < pushes && sk->push_t < 0.0f &&
+               sk->up.y > 0.99f) {
+      held = BTN_OK;
+    }
+    if (getenv("JUMP_TRACE"))
+      printf("  %d: x %.1f y %.1f z %.1f v %.1f g%d flip %.2f spin %.2f "
+             "keys %x\n", f, sk->pos.x, sk->pos.y, sk->pos.z,
+             skater_speed(sk), sk->grounded, sk->body_flip, sk->air_spin,
+             held);
+    game_frame(held);
+  }
+  for (int i = 0; i < 4; i++) game_frame(0); /* the combo finishes */
+  const tricks_t *tr = game_tricks();
+  combo[0] = '\0';
+  for (int i = 0; i < tr->combo_n; i++) {
+    if (i) strncat(combo, " + ", combo_len - strlen(combo) - 1);
+    strncat(combo, k_tricks[tr->combo[i]].name, combo_len - strlen(combo) - 1);
+  }
+  return air_t;
+}
+
+static buttons_t keys_spin360(int t, const skater_t *sk) {
+  (void)sk;
+  return t < 32 ? BTN_LEFT : 0; /* 32 frames of 6 rad/s: 368 degrees */
+}
+static buttons_t keys_spin180(int t, const skater_t *sk) {
+  (void)sk;
+  return t >= 4 && t < 20 ? BTN_RIGHT : 0; /* 16 frames: 183 degrees */
+}
+/* Grab (indy), a backflip as soon as it's held, let go once it's round. */
+static buttons_t keys_backflip(int t, const skater_t *sk) {
+  if (t < 2) return 0;
+  bool turning = sk->body_flip != sk->body_flip_to;
+  if (t > 4 && !turning) return 0;
+  buttons_t b = BTN_NUM(0) | BTN_NUM(6);
+  if (t == 3) b |= BTN_DOWN;
+  return b;
+}
+static buttons_t keys_frontflip(int t, const skater_t *sk) {
+  if (t < 2) return 0;
+  bool turning = sk->body_flip != sk->body_flip_to;
+  if (t > 4 && !turning) return 0;
+  buttons_t b = BTN_NUM(0) | BTN_NUM(4);
+  if (t == 3) b |= BTN_UP;
+  return b;
+}
+/* The same, started too late in the air to get round. */
+static buttons_t keys_late_backflip(int t, const skater_t *sk) {
+  (void)sk;
+  if (t < 10) return 0;
+  buttons_t b = BTN_NUM(0) | BTN_NUM(6);
+  if (t == 11) b |= BTN_DOWN;
+  return t < 14 ? b : 0;
+}
+
+/* Air control: body spins named by their 180s, landing fakie after a
+ * 180; a grab + DOWN backflip (and UP frontflip) off the big jump landed
+ * clean; one started too late bails (under-rotated). */
+static void test_spins_and_flips(void) {
+  char combo[128];
+  int t = jump_run("city:smalljump", 4, keys_spin360, combo, sizeof combo);
+  const skater_t *sk = game_skater();
+  printf("small jump, LEFT 32 frames: %d frames of air, %s, quality %d, "
+         "bails %u, %s\n", t, combo, sk->land_quality, sk->bails,
+         sk->fakie ? "fakie" : "regular");
+  CHECK(strstr(combo, "FS 360") && sk->bails == 0 && !sk->fakie);
+  t = jump_run("city:smalljump", 4, keys_spin180, combo, sizeof combo);
+  sk = game_skater();
+  printf("small jump, RIGHT 16 frames: %d frames of air, %s, quality %d, "
+         "bails %u, %s\n", t, combo, sk->land_quality, sk->bails,
+         sk->fakie ? "fakie" : "regular");
+  CHECK(strstr(combo, "BS 180") && sk->bails == 0 && sk->fakie);
+  CHECK(sk->land_quality == LAND_CLEAN);
+
+  t = jump_run("city:rollin", 2, keys_backflip, combo, sizeof combo);
+  sk = game_skater();
+  printf("big jump, indy + backflip: %d frames of air, %s, quality %d, "
+         "bails %u (reason %d), %u points\n", t, combo, sk->land_quality,
+         sk->bails, sk->bail_reason, game_tricks()->last_award);
+  CHECK(sk->bails == 0 && sk->land_quality == LAND_CLEAN);
+  CHECK(strstr(combo, "BACKFLIP") && strstr(combo, "INDY"));
+  t = jump_run("city:rollin", 2, keys_frontflip, combo, sizeof combo);
+  sk = game_skater();
+  printf("big jump, melon + frontflip: %d frames of air, %s, quality %d, "
+         "bails %u\n", t, combo, sk->land_quality, sk->bails);
+  CHECK(sk->bails == 0 && sk->land_quality == LAND_CLEAN);
+  CHECK(strstr(combo, "FRONTFLIP") && strstr(combo, "MELON"));
+  t = jump_run("city:rollin", 1, keys_late_backflip, combo, sizeof combo);
+  sk = game_skater();
+  printf("big jump, backflip started late: %d frames of air, bails %u "
+         "(reason %d)\n", t, sk->bails, sk->bail_reason);
+  CHECK(sk->bails == 1 && sk->bail_reason == BAIL_FLIP);
+  park_set_level(&k_level_lab);
+}
+
+/* The air-control replays (tests/replays/, goldens checked by eye). */
+static void test_replay_air_control(void) {
+  /* bowl_airout: UP off the far wall's lip: lands on the deck, clean */
+  uint32_t n = run_replay("tests/replays/bowl_airout.txt");
+  const skater_t *k = &s_replay_sk[n ? n - 1 : 0];
+  printf("bowl_airout: %u airs out, landed %s (y %.2f), quality %d, "
+         "rolling %.1f m/s\n", k->airs_out, k->up.y > 0.99f ? "flat" : "?",
+         k->pos.y, k->land_quality, skater_speed(k));
+  CHECK(n == 180 && k->airs_out == 1 && k->landings == 1 && k->bails == 0);
+  CHECK(k->grounded && k->up.y > 0.99f && fabsf(k->pos.y) < 0.01f);
+  CHECK(k->land_quality == LAND_CLEAN && !k->reentry && k->pumps == 0);
+  /* vert_air: five airs with an indy each, each re-entry pumps */
+  n = run_replay("tests/replays/vert_air.txt");
+  uint32_t pumps = 0;
+  float gain_min = 99.0f;
+  for (uint32_t f = 1; f < n; f++)
+    if (s_replay_sk[f].pumps != s_replay_sk[f - 1].pumps) {
+      pumps++;
+      if (s_replay_sk[f].pump_gain < gain_min)
+        gain_min = s_replay_sk[f].pump_gain;
+    }
+  k = &s_replay_sk[n ? n - 1 : 0];
+  printf("vert_air: %u re-entries, each pumping at least +%.2f m/s, %u "
+         "points\n", pumps, gain_min, game_tricks()->total);
+  CHECK(n == 460 && pumps == 5 && gain_min > 0.4f && k->bails == 0);
+  CHECK(game_tricks()->airs_landed == 5);
+  /* spin360, backflip: landed clean with the trick in the combo */
+  static const struct {
+    const char *path, *trick;
+    uint32_t frames;
+  } k_clean[] = {{"tests/replays/spin360.txt", "FS 360", 175},
+                 {"tests/replays/backflip.txt", "BACKFLIP", 200}};
+  for (int i = 0; i < 2; i++) {
+    n = run_replay(k_clean[i].path);
+    k = &s_replay_sk[n ? n - 1 : 0];
+    const tricks_t *tr = game_tricks();
+    bool found = false;
+    for (int j = 0; j < tr->combo_n; j++)
+      found |= !strcmp(k_tricks[tr->combo[j]].name, k_clean[i].trick);
+    printf("%s: %s, quality %d, %u points\n", k_clean[i].path,
+           k_clean[i].trick, k->land_quality, tr->last_award);
+    CHECK(n == k_clean[i].frames && found && k->bails == 0);
+    CHECK(k->landings == 1 && k->land_quality == LAND_CLEAN);
+    CHECK(tr->last_award > 0);
+  }
+  /* flip_bail: the flip started too late: a bail for it */
+  n = run_replay("tests/replays/flip_bail.txt");
+  k = &s_replay_sk[n ? n - 1 : 0];
+  CHECK(n == 230 && k->bails == 1 && k->bail_reason == BAIL_FLIP);
+  CHECK(k->respawns == 1);
+}
+
+/* A lip ollie counts once per climb. */
+static void test_lip_ollie(void) {
   /* One lip ollie per climb: a second pop on the same climb is an
    * ordinary pop (off the wall), adding no speed up it. */
   skater_t sk;
@@ -3339,72 +3606,114 @@ static void test_newer_save_kept(void) {
   park_set_level(&k_level_lab);
 }
 
-int main(void) {
-  test_upscale();
-  test_png_checksums();
-  test_png_file();
-  test_replay_parse();
-  test_replay_key_name();
-  test_replay_roundtrip();
-  test_game_deterministic();
-  test_trig();
-  test_projection();
-  test_fill_rule();
-  test_depth_order();
-  test_cull_and_near_clip();
-  test_near_clip_ground();
-  test_near_clip_wall();
-  test_park_no_cracks();
-  test_band_heights_identical();
-  test_park_matches_meshes();
-  test_skater_push_coast_brake();
-  test_skater_carve_circle();
-  test_skater_ramp_air();
-  test_skater_walls();
-  test_skater_fuzz();
-  test_air_spin_keeps_velocity();
-  test_slide_pivot_resists();
-  test_replay_slide90();
-  test_flick_recogniser();
-  test_tricks_gestures();
-  test_tricks_pop_height();
-  test_tricks_catch_and_combo();
-  test_replay_tricks();
-  test_grabs();
-  test_rig_poses();
-  test_push_cycle();
-  test_replay_grabs_and_pushes();
-  test_qp_air_grabs();
-  test_grind_lock();
-  test_grind_ride();
-  test_balance();
-  test_manuals();
-  test_bails();
-  test_quick_reset();
-  test_replay_grinds_bails();
-  test_save();
-  test_calculator_save_store();
-  test_newer_save_kept();
-  test_title_and_pause();
-  test_replay_challenge();
-  test_markers();
-  test_challenge_kinds();
-  test_city_fuzz();
-  test_city_bank();
-  test_poles_block();
-  test_park_challenges();
-  test_mega_challenges();
-  test_city_roads();
-  test_big_ramps_pump();
-  test_plaza_challenges();
-  test_play_queue_headroom();
-  test_all_challenges_proved();
-  test_mega_rollback();
-  test_sunken_bowls();
-  test_city_no_cracks();
-  test_bowl_airs();
-  test_pump_and_lip_ollie();
-  test_lift_and_teleport();
+/* Runs every test, or (with an argument) only those whose name contains
+ * it. */
+static const char *s_only;
+#define RUN(t) \
+  do { \
+    if (!s_only || strstr(#t, s_only)) t(); \
+  } while (0)
+
+/* `run_tests --trace FILE`: plays a replay and prints the skater each
+ * frame (for writing replays). */
+static int trace_replay(const char *path) {
+  replay_t r;
+  char err[256];
+  if (!replay_load(path, &r, err, sizeof err)) {
+    fprintf(stderr, "%s: %s\n", path, err);
+    return 1;
+  }
+  (game_init)(r.seed);
+  if (r.start[0] && !game_start_level(r.start)) return 1;
+  for (uint32_t f = 0; f < r.total_frames; f++) {
+    buttons_t held = replay_buttons_at(&r, f);
+    for (int t = 0; t < TICKS_PER_FRAME; t++) game_update(held);
+    const skater_t *sk = game_skater();
+    const tricks_t *tr = game_tricks();
+    printf("%u: x %.2f y %.2f z %.2f v %.2f %s up %.2f flip %.2f spin %.0f "
+           "land %u q %d bail %u/%d pump %+.2f re %d combo %d total %u\n", f,
+           sk->pos.x, sk->pos.y, sk->pos.z, skater_speed(sk),
+           skater_bailing(sk) ? "BAIL" : sk->grounded ? "GND" : "AIR",
+           sk->up.y, sk->body_flip, sk->air_spin * 57.2958f, sk->landings,
+           sk->land_quality, sk->bails, sk->bail_reason, sk->pump_gain,
+           sk->reentry, tr->combo_n, tr->total);
+  }
+  replay_free(&r);
+  return 0;
+}
+
+int main(int argc, char **argv) {
+  if (argc > 2 && !strcmp(argv[1], "--trace")) return trace_replay(argv[2]);
+  s_only = argc > 1 ? argv[1] : NULL;
+  RUN(test_upscale);
+  RUN(test_png_checksums);
+  RUN(test_png_file);
+  RUN(test_replay_parse);
+  RUN(test_replay_key_name);
+  RUN(test_replay_roundtrip);
+  RUN(test_game_deterministic);
+  RUN(test_trig);
+  RUN(test_projection);
+  RUN(test_fill_rule);
+  RUN(test_depth_order);
+  RUN(test_cull_and_near_clip);
+  RUN(test_near_clip_ground);
+  RUN(test_near_clip_wall);
+  RUN(test_park_no_cracks);
+  RUN(test_band_heights_identical);
+  RUN(test_park_matches_meshes);
+  RUN(test_skater_push_coast_brake);
+  RUN(test_skater_carve_circle);
+  RUN(test_skater_ramp_air);
+  RUN(test_skater_walls);
+  RUN(test_skater_fuzz);
+  RUN(test_air_spin_keeps_velocity);
+  RUN(test_slide_pivot_resists);
+  RUN(test_replay_slide90);
+  RUN(test_flick_recogniser);
+  RUN(test_tricks_gestures);
+  RUN(test_tricks_pop_height);
+  RUN(test_tricks_catch_and_combo);
+  RUN(test_replay_tricks);
+  RUN(test_grabs);
+  RUN(test_rig_poses);
+  RUN(test_push_cycle);
+  RUN(test_replay_grabs_and_pushes);
+  RUN(test_qp_air_grabs);
+  RUN(test_grind_lock);
+  RUN(test_grind_ride);
+  RUN(test_balance);
+  RUN(test_manuals);
+  RUN(test_bails);
+  RUN(test_quick_reset);
+  RUN(test_replay_grinds_bails);
+  RUN(test_save);
+  RUN(test_calculator_save_store);
+  RUN(test_newer_save_kept);
+  RUN(test_title_and_pause);
+  RUN(test_replay_challenge);
+  RUN(test_markers);
+  RUN(test_challenge_kinds);
+  RUN(test_city_fuzz);
+  RUN(test_city_bank);
+  RUN(test_poles_block);
+  RUN(test_park_challenges);
+  RUN(test_mega_challenges);
+  RUN(test_city_roads);
+  RUN(test_big_ramps_session);
+  RUN(test_plaza_challenges);
+  RUN(test_play_queue_headroom);
+  RUN(test_all_challenges_proved);
+  RUN(test_mega_rollback);
+  RUN(test_sunken_bowls);
+  RUN(test_city_no_cracks);
+  RUN(test_bowl_airs);
+  RUN(test_auto_pump);
+  RUN(test_air_out);
+  RUN(test_lip_ollie);
+  RUN(test_spins_and_flips);
+  RUN(test_replay_air_control);
+  RUN(test_lift_and_teleport);
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

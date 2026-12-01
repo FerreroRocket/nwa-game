@@ -1,0 +1,17 @@
+# A frontside 360 off the park's small jump. Four pushes from its run-up,
+# an ollie (2 -> 8) at the kicker's lip, LEFT held through the air: the
+# body spins round once (FS 360) and lands rolling forward again.
+# Golden images: tests/golden/spin360/, a shot every 4 frames.
+start city:smalljump
+seed 1
+0 SHIFT down
+1 SHIFT up
+2 OK down
+100 OK up
+101 2 down
+103 2 up
+103 8 down
+105 8 up
+105 LEFT down
+137 LEFT up
+175 end

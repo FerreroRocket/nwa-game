@@ -165,7 +165,8 @@ TEST_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(TEST_SRC) $(GAME_SRC) $(COMM
 # upscaler path; 2x PNGs are ~230 KB, so not all are committed).
 REPLAYS := ramp:15 carve:30 slide:30 slide90:12 ollie:5 kickflip:3 \
   ollie_indy:5 kickflip_grab:5 push3:4 ramp_grab:6 grind_rail:8 \
-  kickflip_boardslide:8 manual_link:8 bail_grab:8 challenge_stairs:12 challenge_bowl:10 challenge_mega:15
+  kickflip_boardslide:8 manual_link:8 bail_grab:8 challenge_stairs:12 challenge_bowl:10 challenge_mega:15 \
+  bowl_airout:6 vert_air:15 spin360:4 backflip:5 flip_bail:5
 GOLDEN_ROOT := tests/golden
 SHOTS = $(DESKTOP_BIN) --replay tests/replays/$(1).txt --shot-every $(2) \
   --out $(3) >/dev/null

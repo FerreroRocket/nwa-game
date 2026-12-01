@@ -1,0 +1,19 @@
+# A backflip off the park's big jump. From the roll-in deck: two pushes,
+# down the roll-in, off the kicker; in the air an indy (0 + 6), DOWN
+# pressed while grabbing starts the backflip (rider and board turn back
+# over about the board's long axis), the grab let go once it's round,
+# landed clean on the landing ramp.
+# Golden images: tests/golden/backflip/, a shot every 3 frames.
+start city:rollin
+seed 1
+0 SHIFT down
+1 SHIFT up
+2 OK down
+45 OK up
+140 0 down
+140 6 down
+141 DOWN down
+143 DOWN up
+163 6 up
+163 0 up
+200 end

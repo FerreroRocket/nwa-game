@@ -36,6 +36,8 @@ typedef enum {
   KIND_GRAB,   /* 0 + dir, held in the air */
   KIND_GRIND,  /* locked onto a segment; dir held when locking on */
   KIND_MANUAL, /* dir held on the ground */
+  KIND_SPIN,   /* body spin in the air (LEFT/RIGHT), by its 180s */
+  KIND_BODYFLIP, /* grabbing, UP (frontflip) / DOWN (backflip) */
 } trick_kind_t;
 
 typedef struct {
@@ -82,6 +84,16 @@ enum {
   /* Manuals. */
   TRICK_MANUAL,
   TRICK_NOSE_MANUAL,
+  /* Body spins (frontside = turning toward the rider's chest first) and
+   * body flips. */
+  TRICK_FS_180,
+  TRICK_BS_180,
+  TRICK_FS_360,
+  TRICK_BS_360,
+  TRICK_FS_540,
+  TRICK_BS_540,
+  TRICK_FRONTFLIP,
+  TRICK_BACKFLIP,
   TRICK_COUNT
 };
 extern const trick_def_t k_tricks[TRICK_COUNT];
@@ -103,6 +115,13 @@ typedef struct {
   int ride_id;
   float ride_t;
   int ride_slot;
+  /* This air: its body spin's combo entry (-1: none) and how many 180s
+   * it counts; where its entries start in the combo (for the auto-pump's
+   * air score); a pop trick started it. */
+  int spin_slot, spin_n;
+  int air_first;
+  bool popped;
+  buttons_t prev;     /* buttons held last tick (UP/DOWN presses) */
   float manual_hold;  /* s the stick has been on a manual key, grounded */
   float manual_off;   /* s a manual's key has been let go */
   bool in_air;        /* airborne, not bailing */
@@ -126,8 +145,8 @@ typedef struct {
 } tricks_t;
 
 void tricks_reset(tricks_t *tr, const skater_t *sk);
-/* Before skater_step: reads the stick and grab; sets in->pop,
- * in->board_free and in->manual. */
+/* Before skater_step: reads the stick, grab and arrows; sets in->pop,
+ * in->board_free, in->manual, in->flip, in->air_out and in->air_score. */
 void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
                   skater_input_t *in);
 /* After skater_step: follows airs, grinds, manuals, landings and bails;

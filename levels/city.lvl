@@ -297,9 +297,9 @@ lift rect=-193,21,-188,25 spawn=launchtop
 
 # The arch pipe: a 60 m half pipe (5 m walls, 1 m of vert, 10 m of
 # flat) on a slope, 4 m down from west to east (3.8 deg), under three
-# arches. Roll in from the deck at its top end (its lift pad is past the
-# bottom end) and carve wall to wall down it: the slope and pumping (UP)
-# build the speed.
+# arches. Its lift (the pad past the bottom end) leaves you on the north
+# wall's deck at the top end: drop in and carve wall to wall down it;
+# the slope and the auto-pump (a trick on every air) build the speed.
 box rect=-197,28,-190,50 top=4 mat=scaffold
 slope rect=-190,34,-130,44 y=0,4 up=w walls=none mat=parkconcrete
 qp rect=-190,28,-130,34 face=s r=4 h=5 base=4 rise=-4 mat=ramp
@@ -434,11 +434,16 @@ spawn name=park at=116,0,0 yaw=-90
 spawn name=rollin at=122,5.0,-17 yaw=-90
 spawn name=bowl at=160,0,29.3 yaw=180
 spawn name=parkrail at=108,0,6 yaw=-90
+# Test spawns (replays: start city:NAME): the half pipe's north deck, a
+# run-up to the round bowl, the small jump's run-up.
+spawn name=hpdeck at=126,3.0,-43.6 yaw=180
+spawn name=bowlrun at=160,0,21 yaw=180
+spawn name=smalljump at=184,0,20 yaw=90
 area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
 spawn name=megatop at=-276,20,-30 yaw=-90
 spawn name=launchtop at=-193,5,15 yaw=-90
-spawn name=pipetop at=-194,4,39 yaw=-90
+spawn name=pipetop at=-186,8.733,29 yaw=180
 spawn name=bigbowl at=-215,0,16.8 yaw=180
 area id=mega name="MEGA RAMP TOP" spawn=megatop
 area id=bigbowl name="BIG BOWL" spawn=bigbowl

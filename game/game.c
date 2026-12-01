@@ -4,7 +4,7 @@
  *
  * Riding:
  *   OK     push (hold to keep pushing)
- *   LEFT/RIGHT  carve (in the air: spin)
+ *   LEFT/RIGHT  carve (in the air: spin; 180, 360, 540 score)
  *   DOWN   brake / powerslide: the board swings square across the motion
  *          (to the side last steered, or the side LEFT/RIGHT picks) and
  *          skids to a stop in a straight line; never past square
@@ -26,9 +26,13 @@
  *          it, or flick out of it (2->8 ollie, 2->7 kickflip, ...)
  *   EXE    quick reset: respawn at the last safe spot
  *   BACK   pause menu: resume, restart, challenges, travel, quit to title
- *   UP     pump: on a transition or bank, hold it going down to gain
- *          speed (pump each wall of a bowl to go higher); popping near
- *          the top of a vert wall ollies up along it for a higher air
+ *   UP     off a vertical lip (held as it leaves, or just after; not
+ *          grabbing): air out onto the deck instead of coming back in.
+ *          Grabbing in the air: UP frontflip, DOWN backflip (let go of
+ *          the grab before landing). There's no pump key: landing back
+ *          into a transition after an air pumps on its own, more for a
+ *          trick landed clean (tuning.h, "Auto-pump"). Popping near the
+ *          top of a vert wall ollies up along it for a higher air
  *   SHIFT  toggle the debug readout (ms per frame: render and display push;
  *          speed and grounded/airborne; triangles; band height; RAM)
  *   ALPHA  cycle the band height (8, 15 or 20 rows; the image is the same)
@@ -219,9 +223,22 @@ void game_init(uint32_t seed) {
 }
 
 bool game_start_level(const char *name) {
-  const level_t *lv = level_by_name(name);
+  /* "level" or "level:spawn" */
+  char level[16];
+  const char *spawn = NULL;
+  int n = 0;
+  while (name[n] && name[n] != ':' && n < (int)sizeof level - 1) {
+    level[n] = name[n];
+    n++;
+  }
+  level[n] = '\0';
+  if (name[n] == ':') spawn = name + n + 1;
+  else if (name[n]) return false;
+  const level_t *lv = level_by_name(level);
   if (!lv) return false;
-  start_session(lv, 0);
+  int sp = spawn ? level_spawn(lv, spawn) : 0;
+  if (sp < 0) return false;
+  start_session(lv, sp);
   return true;
 }
 
@@ -606,7 +623,6 @@ static void update_play(buttons_t held, buttons_t pressed) {
   }
   skater_input_t in = {0};
   in.push = (held & BTN_OK) != 0;
-  in.pump = (held & BTN_UP) != 0;
   in.left = (held & BTN_LEFT) != 0;
   in.right = (held & BTN_RIGHT) != 0;
   in.brake = (held & BTN_DOWN) != 0;
@@ -814,6 +830,16 @@ static void draw_skater(const skater_t *sk, const tricks_t *tr,
   vec3_t up = sk->up, back = v3_scale(sk->fwd, -1.0f);
   vec3_t right = v3_cross(up, back);
   mat4_t frame = m4_from_basis(right, up, back, sk->pos);
+  if (sk->body_flip != 0.0f && !skater_bailing(sk)) {
+    /* A body flip: rider and board turn about the long axis, pivoting
+     * BODY_FLIP_PIVOT above the board. */
+    mat4_t m = m4_translate(v3(0.0f, BODY_FLIP_PIVOT, 0.0f));
+    mat4_t r = m4_rotate_z(sk->body_flip);
+    m = m4_mul(&m, &r);
+    r = m4_translate(v3(0.0f, -BODY_FLIP_PIVOT, 0.0f));
+    m = m4_mul(&m, &r);
+    frame = m4_mul(&frame, &m);
+  }
   static rig_out_t pose; /* ~850 B: kept off Epsilon's shared stack */
   rig_build(rig, &pose);
   if (skater_bailing(sk)) {
@@ -1003,13 +1029,16 @@ static char *put_ms(char *buf, const uint32_t us[PERF_FRAMES]) {
  *   REN 5.2 PUSH 3.1    the same split: everything but the push / the push
  *   SPD 6.2 M/S AIR     skater speed, GND (grounded) or AIR, FAKIE if
  *                       rolling tail first
+ *   RE ON 6.2/8.0 +0.6  re-entry helper for the last air off a vertical
+ *                       lip (OFF: aired out), speed / the auto-pump's top
+ *                       speed, m/s the last re-entry landing pumped
  *   KEYS LK28 STK 8     keys held now: arrows L U D R, OK as K, number
  *                       keys as digits; the trick stick (0 = neutral). To
  *                       check the calculator reads several keys at once.
  *   173 TRI BAND 15     triangles drawn, band height in rows
  *   RAM 30/149 KB       static RAM / the app's RAM window (calculator only) */
 static void draw_debug(const surface_t *sf) {
-  enum { LINES = 6 };
+  enum { LINES = 7 };
   char text[LINES][32], *p;
   uint32_t frame_us[PERF_FRAMES];
   for (int i = 0; i < PERF_FRAMES; i++)
@@ -1034,7 +1063,23 @@ static void draw_debug(const surface_t *sf) {
                                        : " M/S AIR");
   if (s.sk.fakie) p = put_str(p, " FAKIE");
   *p = '\0';
-  p = put_str(text[3], "KEYS ");
+  p = put_str(text[3], s.sk.reentry ? "RE ON " : "RE OFF ");
+  p = put_uint(p, tenths / 10);
+  *p++ = '.';
+  p = put_uint(p, tenths % 10);
+  *p++ = '/';
+  uint32_t top = (uint32_t)(PUMP_TOP_SPEED * 10.0f + 0.5f);
+  p = put_uint(p, top / 10);
+  *p++ = '.';
+  p = put_uint(p, top % 10);
+  float g = s.sk.pump_gain;
+  uint32_t gain = (uint32_t)((g < 0.0f ? -g : g) * 10.0f + 0.5f);
+  p = put_str(p, g < 0.0f ? " -" : " +");
+  p = put_uint(p, gain / 10);
+  *p++ = '.';
+  p = put_uint(p, gain % 10);
+  *p = '\0';
+  p = put_str(text[4], "KEYS ");
   static const struct {
     buttons_t b;
     char c;
@@ -1047,21 +1092,21 @@ static void draw_debug(const surface_t *sf) {
   p = put_str(p, " STK ");
   p = put_uint(p, s.tricks.flick.stick);
   *p = '\0';
-  p = put_uint(text[4], r_stats()->tris_drawn);
+  p = put_uint(text[5], r_stats()->tris_drawn);
   p = put_str(p, " TRI BAND ");
   p = put_uint(p, (uint32_t)s.band_h);
   *p = '\0';
   uint32_t ram_static, ram_window;
   platform_ram_info(&ram_static, &ram_window);
-  int lines = 5;
+  int lines = 6;
   if (ram_window) {
-    p = put_str(text[5], "RAM ");
+    p = put_str(text[6], "RAM ");
     p = put_uint(p, (ram_static + 1023) / 1024);
     *p++ = '/';
     p = put_uint(p, ram_window / 1024);
     p = put_str(p, " KB");
     *p = '\0';
-    lines = 6;
+    lines = 7;
   }
 
   int w = 0;
@@ -1073,7 +1118,8 @@ static void draw_debug(const surface_t *sf) {
   fill_rect(sf, 0, 0, w + 4, lines * pitch + 2, RGB565(16, 20, 28));
   static const color_t colors[LINES] = {
       RGB565(255, 255, 255), RGB565(200, 210, 230), RGB565(120, 220, 255),
-      RGB565(230, 170, 255), RGB565(255, 230, 120), RGB565(150, 230, 160)};
+      RGB565(255, 190, 120), RGB565(230, 170, 255), RGB565(255, 230, 120),
+      RGB565(150, 230, 160)};
   for (int i = 0; i < lines; i++)
     text_draw(sf, 2, 2 + i * pitch, text[i], colors[i]);
 }

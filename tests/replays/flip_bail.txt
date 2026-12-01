@@ -1,0 +1,18 @@
+# An under-rotated backflip off the park's big jump: the same run as
+# backflip.txt, but the grab and the flip start late in the air. The
+# rider is still upside down when the board comes down: a bail (BAIL),
+# then the respawn.
+# Golden images: tests/golden/flip_bail/, a shot every 4 frames.
+start city:rollin
+seed 1
+0 SHIFT down
+1 SHIFT up
+2 OK down
+45 OK up
+155 0 down
+155 6 down
+156 DOWN down
+158 DOWN up
+162 6 up
+162 0 up
+230 end

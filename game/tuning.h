@@ -83,17 +83,11 @@
 
 /* Dropping in: rolling off a deck over a vertical coping slower than
  * DROP_IN_MAX_SPEED puts the board on the wall below the coping, its speed
- * turned down the face (faster, it flies off into the air). */
-#define DROP_IN_MAX_SPEED 5.0f
+ * turned down the face (faster, it flies off into the air). Full pushing
+ * speed still drops in: rolling in fast is how a big bowl gets going. */
+#define DROP_IN_MAX_SPEED 9.0f
 
-/* Pumping (UP held) on a transition or bank, while going down it, adds
- * PUMP_ACCEL m/s^2 along the motion, up to PUMP_MAX_SPEED: pump each
- * wall of a bowl or half pipe on the way down to go higher each time. On
- * big transitions (radius PUMP_BIG_R0, fully from PUMP_BIG_R1) it also
- * adds PUMP_DROP_GAIN of gravity's pull down the wall: each pump is worth
- * a share of the height dropped, so big bowls and pipes carry the speed
- * for big airs (their wide flats would otherwise eat it).
- * Popping near the top of a vertical wall (board up within
+/* Popping near the top of a vertical wall (board up within
  * LIP_POP_MAX_UP of horizontal), moving up, adds LIP_POP_SCALE of the pop
  * along the motion instead of off the wall: an ollie at the lip for a
  * higher air (once per climb: it resets going down or on the flat). */
@@ -103,13 +97,53 @@
  * LIP_AIR_TURN_MIN are left alone. Angled airs come down lined up. */
 #define LIP_AIR_TURN_LAG 0.15f
 #define LIP_AIR_TURN_MIN DEG2RAD(2.0f)
-#define PUMP_ACCEL 3.0f
-#define PUMP_DROP_GAIN 0.6f
-#define PUMP_BIG_R0 3.0f
-#define PUMP_BIG_R1 4.0f
-#define PUMP_MAX_SPEED 15.0f
 #define LIP_POP_MAX_UP 0.4f
 #define LIP_POP_SCALE 0.4f
+
+/* Auto-pump. There is no pump key: landing back into a transition after
+ * an air off its vertical lip (with the re-entry helper on) pumps. From
+ * that landing (or a drop-in) the energy (v^2/2 + g y) is held for
+ * PUMP_REF_TIME s while riding (no friction losses; braking or landing
+ * anywhere else ends it), so a pass costs the same on a big bowl as on a
+ * small one, and the next landing gives back anything lost. Then its
+ * speed is scaled by (1 + b): with a trick in the air,
+ * b = q (PUMP_GAIN + PUMP_SCORE_GAIN min(score / PUMP_SCORE_FULL, 1)),
+ * q = 1 for a CLEAN landing, PUMP_SKETCHY_Q for a SKETCHY one; with no
+ * trick, b = -PUMP_PLAIN_LOSS. The result is capped at PUMP_TOP_SPEED (a
+ * landing already faster keeps its speed, less the plain loss). */
+#define PUMP_REF_TIME 6.0f
+#define PUMP_GAIN 0.08f
+#define PUMP_SCORE_GAIN 0.04f
+#define PUMP_SCORE_FULL 1000.0f
+#define PUMP_SKETCHY_Q 0.5f
+#define PUMP_PLAIN_LOSS 0.04f
+#define PUMP_TOP_SPEED 8.0f
+
+/* Airing out: UP held as the board leaves a vertical lip, or pressed
+ * within AIR_OUT_WINDOW s of leaving it (not grabbing), turns the re-entry
+ * helper off for that air: a push toward the deck, enough to come down
+ * AIR_OUT_DIST past the coping (AIR_OUT_PUSH_MIN..AIR_OUT_PUSH_MAX m/s),
+ * and the board eases flat over AIR_OUT_LAG, to land on the deck (or the
+ * ground behind the ramp, if the deck is narrow or the air short). */
+#define AIR_OUT_WINDOW 0.3f
+#define AIR_OUT_DIST 0.8f
+#define AIR_OUT_PUSH_MIN 0.8f
+#define AIR_OUT_PUSH_MAX 3.0f
+#define AIR_OUT_LAG 0.1f
+
+/* Body flips: grabbing in the air, UP starts a frontflip and DOWN a
+ * backflip: rider and board turn together about the board's long axis (the
+ * rider's left-right axis) at BODY_FLIP_RATE rad/s, pivoting
+ * BODY_FLIP_PIVOT above the board, until one full turn is done. Another
+ * can start once it is. Landing with the flip unfinished by more than
+ * LAND_FLIP_SLACK is a bail; less is SKETCHY. */
+#define BODY_FLIP_RATE 9.0f
+#define BODY_FLIP_PIVOT 0.8f
+#define LAND_FLIP_SLACK DEG2RAD(30.0f)
+
+/* Body spins (LEFT/RIGHT in the air) count as a trick once the board has
+ * turned within SPIN_SLACK of 180 degrees, 360 or 540 (the most). */
+#define SPIN_SLACK DEG2RAD(30.0f)
 
 /* Air. LEFT/RIGHT spin the board about its own up axis. A landing whose
  * board up is within LAND_MAX_TILT of the surface normal keeps the speed
@@ -117,7 +151,7 @@
  * BAIL_KEEP of it (also for every other bail). Leaving a ramp's coping going up, the board is put
  * LIP_ASSIST in front of the coping, moving straight up, so it comes back
  * down into the transition. */
-#define AIR_SPIN_RATE 5.0f
+#define AIR_SPIN_RATE 6.0f
 /* Airs off a sloped takeoff (a kicker, a bank, part way up a transition:
  * board up between FLOW_MIN_UP and FLOW_MAX_UP from vertical) "flow":
  * the board pitches with the trajectory, then, within FLOW_ALIGN_HEIGHT
@@ -137,13 +171,16 @@
  * board tilted past LAND_MAX_TILT, or turned more than LAND_MAX_YAW off the
  * direction of travel (either end leading; only when moving faster than
  * LAND_YAW_MIN_SPEED along the surface), or not caught yet (a trick still
- * turning it, or still grabbed). SKETCHY: caught less than LAND_LATE_CATCH
- * before touching down, or tilted more than LAND_CLEAN_TILT; keeps
+ * turning it, or still grabbed), or a body flip short by more than
+ * LAND_FLIP_SLACK. SKETCHY: caught less than LAND_LATE_CATCH before
+ * touching down, tilted more than LAND_CLEAN_TILT, more than LAND_CLEAN_YAW
+ * off the direction of travel, or a body flip not quite finished; keeps
  * LAND_SKETCHY_KEEP. Otherwise CLEAN, keeping all of it. */
 #define LAND_MAX_YAW DEG2RAD(60.0f)
 #define LAND_YAW_MIN_SPEED 1.5f
 #define LAND_LATE_CATCH 0.12f
-#define LAND_CLEAN_TILT DEG2RAD(20.0f)
+#define LAND_CLEAN_TILT DEG2RAD(30.0f)
+#define LAND_CLEAN_YAW DEG2RAD(30.0f)
 #define LAND_SKETCHY_KEEP 0.9f
 
 /* Flick tricks. The number pad is a stick (8 toward the nose, 2 toward the

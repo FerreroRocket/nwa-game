@@ -35,8 +35,9 @@ rendering at 30 fps.
   STORAGE" and saves last until you leave the app. On the desktop the
   save is `save.dat` (`--save FILE`; replays never write one).
 
-- **OK** pushes (hold to keep pushing). **Left/Right** carve (spin in the
-  air). **Down** brakes into a powerslide (the board swings square across
+- **OK** pushes (hold to keep pushing). **Left/Right** carve; in the
+  air they spin the body (FS/BS 180, 360, 540; land either way round).
+  **Down** brakes into a powerslide (the board swings square across
   and skids to a stop).
 - **Number pad = trick stick:** flick 2->8 ollie, 8->2 nollie, 2->7
   kickflip, 2->9 heelflip, 2->1 pop shove-it, 2->3 frontside shove-it,
@@ -53,18 +54,26 @@ rendering at 30 fps.
 - **Manuals:** hold 2 (manual) or 8 (nose manual) on the ground, or land
   holding it. Left/Right balance; let go to finish, or flick out of it.
   The camera swings round to the side.
-- **Bowls and half pipes:** hold **Up** on the way down each wall to
-  pump and gain speed; ollie (flick) near the top of a wall going up for
-  a higher air. Airs out of a bowl, straight or at an angle, come back
-  down into it.
+- **Bowls and half pipes:** push on the flat or roll in fast from the
+  deck. Airs off the lip come back down into the transition (straight or
+  at an angle), and landing back in pumps for you: a trick landed clean
+  gains speed (a little more for a bigger trick) up to a top speed, an
+  air with no trick loses a little. Ollie (flick) near the top of a wall
+  going up for a higher air. Hold **Up** as you leave the lip (or just
+  after) to air out onto the deck instead.
+- **Flips:** grabbing in the air, **Up** starts a frontflip and **Down**
+  a backflip. Let go of the grab before landing, and land it round.
 - **Combos** run across airs, grinds and manuals until you roll away.
-- **Bails:** landing tilted, sideways, with the board not caught or still
-  grabbed, losing your balance, or hitting a wall, lamp post or tree
+- **Landing:** clean within about 30 degrees of upright and lined up,
+  sketchy a bit beyond (or a flip only just round). **Bails:** landing
+  tilted, sideways, with the board not caught or still grabbed, a flip
+  well short, losing your balance, or hitting a wall, lamp post or tree
   head-on. The combo is
   lost and you respawn after 1.5 s. **EXE** resets at once.
 - **Shift** toggles a readout (ms per frame, split into render and
-  display push; speed and state; keys held; triangles; band height; RAM
-  on the calculator). **Alpha** cycles the render band height (8/15/20
+  display push; speed and state; re-entry on/off, speed / top speed and
+  the last auto-pump; keys held; triangles; band height; RAM on the
+  calculator). **Alpha** cycles the render band height (8/15/20
   rows).
 
 ```sh

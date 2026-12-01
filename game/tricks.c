@@ -18,6 +18,8 @@
 #define HELD(name, kind, dir, perp, score, per_s, pose) \
   {name, kind, 0, 0, false, FLIP_NONE, 0.0f, 0.0f, 0.0f, score, per_s, dir, \
    perp, pose}
+#define BODY(name, kind, score) \
+  {name, kind, 0, 0, false, FLIP_NONE, 0.0f, 0.0f, 0.0f, score, 0, 0, false, 0}
 const trick_def_t k_tricks[TRICK_COUNT] = {
     /*    name            from to pop_only axis    flips  spin  dur  score */
     FLICK("OLLIE",          2, 8, true,  FLIP_NONE, 0.0f,  0.0f, 0.30f, 50),
@@ -48,6 +50,15 @@ const trick_def_t k_tricks[TRICK_COUNT] = {
     HELD("LIPSLIDE",   KIND_GRIND, 2, true,  150, 180, POSE_LIPSLIDE),
     HELD("MANUAL",     KIND_MANUAL, 2, false, 40, 100, POSE_MANUAL),
     HELD("NOSE MANUAL", KIND_MANUAL, 8, false, 60, 120, POSE_NOSE_MANUAL),
+    /*   name         kind            score */
+    BODY("FS 180",    KIND_SPIN,      100),
+    BODY("BS 180",    KIND_SPIN,      100),
+    BODY("FS 360",    KIND_SPIN,      250),
+    BODY("BS 360",    KIND_SPIN,      250),
+    BODY("FS 540",    KIND_SPIN,      400),
+    BODY("BS 540",    KIND_SPIN,      400),
+    BODY("FRONTFLIP", KIND_BODYFLIP,  500),
+    BODY("BACKFLIP",  KIND_BODYFLIP,  500),
 };
 
 void tricks_reset(tricks_t *tr, const skater_t *sk) {
@@ -58,6 +69,7 @@ void tricks_reset(tricks_t *tr, const skater_t *sk) {
   tr->ride_id = -1;
   tr->grab_slot = -1;
   tr->ride_slot = -1;
+  tr->spin_slot = -1;
   tr->landings_seen = sk->landings;
   tr->bails_seen = sk->bails;
   tr->respawns_seen = sk->respawns;
@@ -134,6 +146,8 @@ static bool board_caught(const tricks_t *tr) {
 void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
                   skater_input_t *in) {
   flick_push(&tr->flick, held);
+  buttons_t pressed = held & ~tr->prev;
+  tr->prev = held;
   if (skater_bailing(sk)) {
     settle(tr);
     return;
@@ -163,6 +177,9 @@ void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
       tr->fakie = fakie;
       tr->grabbing = false;
       start_trick(tr, id, d->from == 2 ? 1.0f : -1.0f, fakie);
+      /* this air's tricks start with the pop's */
+      tr->air_first = tr->combo_n - 1;
+      tr->popped = true;
     } else if (!d->pop_only && board_caught(tr) && !tr->grabbing) {
       start_trick(tr, id, 0.0f, fakie);
     }
@@ -223,7 +240,43 @@ void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
     if (air) in->manual = want;
   }
 
+  /* Body flips: grabbing, UP = frontflip, DOWN = backflip (one at a
+   * time). Not grabbing, UP held off a vertical lip airs out. */
+  in->flip = 0;
+  if (air && tr->grabbing && sk->body_flip == sk->body_flip_to &&
+      (pressed & (BTN_UP | BTN_DOWN))) {
+    bool front = (pressed & BTN_UP) != 0;
+    in->flip = front ? -1 : 1;
+    combo_add(tr, front ? TRICK_FRONTFLIP : TRICK_BACKFLIP, fakie);
+  }
+  in->air_out = (held & BTN_UP) && !tr->grabbing;
+
+  /* The points of this air's tricks so far. */
+  in->air_score = 0.0f;
+  if (tr->combo_open)
+    for (int i = tr->air_first; i < tr->combo_n; i++)
+      in->air_score += tr->combo_score[i];
+
   in->board_free = !board_caught(tr) || tr->grabbing;
+}
+
+/* The body spin of this air: a combo entry once it's within SPIN_SLACK
+ * of a 180, upgraded as it turns on (360, 540). */
+static void update_spin(tricks_t *tr, const skater_t *sk) {
+  float a = sk->air_spin < 0.0f ? -sk->air_spin : sk->air_spin;
+  int n = (int)((a + SPIN_SLACK) / M_PI_F);
+  if (n > 3) n = 3;
+  if (n <= tr->spin_n) return;
+  tr->spin_n = n;
+  /* turning left with the chest leading (regular) is frontside */
+  bool fs = (sk->air_spin > 0.0f) != tr->fakie;
+  int id = TRICK_FS_180 + 2 * (n - 1) + (fs ? 0 : 1);
+  if (tr->spin_slot < 0) {
+    tr->spin_slot = combo_add(tr, id, tr->fakie);
+  } else {
+    tr->combo[tr->spin_slot] = (uint8_t)id;
+    tr->combo_score[tr->spin_slot] = (float)k_tricks[id].score;
+  }
 }
 
 /* Starts a grind or manual: a combo entry that grows while it lasts. */
@@ -266,8 +319,16 @@ void tricks_after_step(tricks_t *tr, const skater_t *sk) {
   }
 
   bool air = !skater_on_surface(sk) && !skater_bailing(sk);
-  if (air && !tr->in_air) tr->fakie = sk->fakie; /* popped or rolled off */
+  if (air && !tr->in_air) {
+    tr->fakie = sk->fakie; /* popped or rolled off */
+    tr->spin_slot = -1;
+    tr->spin_n = 0;
+    if (!tr->popped) tr->air_first = tr->combo_open ? tr->combo_n : 0;
+  }
+  if (air || tr->in_air) tr->popped = false;
   tr->in_air = air;
+  /* Body spin, up to and including the landing tick. */
+  if (air || sk->landings != tr->landings_seen) update_spin(tr, sk);
 
   /* Landed: rolling away finishes the combo, unless straight into a
    * manual. */

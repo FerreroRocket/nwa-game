@@ -1,0 +1,15 @@
+# Air out of the round bowl onto its deck. From the run-up north of the
+# park's round bowl: two pushes, roll in over the coping (drop in), across
+# the flat and up the far wall holding UP as the board leaves the lip:
+# the re-entry helper is off (readout: RE OFF), a push carries the board
+# over the coping, it turns flat and lands on the deck, rolling on.
+# Golden images: tests/golden/bowl_airout/, a shot every 6 frames.
+start city:bowlrun
+seed 1
+0 SHIFT down
+1 SHIFT up
+2 OK down
+40 OK up
+100 UP down
+150 UP up
+180 end

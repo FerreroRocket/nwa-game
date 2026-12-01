@@ -93,6 +93,8 @@ void skater_reset(skater_t *sk, float x, float z, float yaw) {
   sk->grind = -1;
   sk->relock_seg = -1;
   sk->bail_t = -1.0f;
+  sk->pump_ref_t = -1.0f;
+  sk->reentry = true;
   for (int i = 0; i < 2; i++) {
     sk->safe_pos[i] = sk->pos;
     sk->safe_dir[i] = sk->fwd;
@@ -119,6 +121,8 @@ void skater_respawn(skater_t *sk) {
   sk->pops = keep.pops;
   sk->pushes = keep.pushes;
   sk->grinds = keep.grinds;
+  sk->pumps = keep.pumps;
+  sk->airs_out = keep.airs_out;
   sk->respawns = keep.respawns + 1;
   sk->land_quality = keep.land_quality;
 }
@@ -135,6 +139,17 @@ float skater_speed(const skater_t *sk) { return v3_length(sk->vel); }
 static vec3_t with_speed(vec3_t v, float speed) {
   float len = v3_length(v);
   return len > 1e-6f ? v3_scale(v, speed / len) : v;
+}
+
+/* Energy per kg at speed v and height y (auto-pump). */
+static float energy(float v, float y) { return 0.5f * v * v + GRAVITY * y; }
+
+/* A new air begins: nothing spun or flipped yet, the re-entry helper on. */
+static void air_begin(skater_t *sk) {
+  sk->takeoff_y = sk->pos.y;
+  sk->air_spin = 0.0f;
+  sk->body_flip = sk->body_flip_to = 0.0f;
+  sk->aired_out = false;
 }
 
 /* Signed angle (rad) from unit a to unit b about the unit axis n. */
@@ -224,6 +239,8 @@ static void start_bail(skater_t *sk, bail_reason_t why) {
   sk->push_t = -1.0f;
   sk->grounded = false;
   sk->air_time = 0.0f;
+  sk->body_flip = sk->body_flip_to = 0.0f;
+  sk->pump_ref_t = -1.0f;
   /* The board: from where it is, up and off to a random side, spinning
    * about its long axis and up. */
   sk->board_pos = v3_add(sk->pos, v3_scale(sk->up, 0.06f));
@@ -413,6 +430,7 @@ static void leave_grind(skater_t *sk, float pop, bool to_side) {
   sk->grounded = false;
   sk->air_time = 0.0f;
   sk->takeoff_speed = v3_length(sk->vel);
+  air_begin(sk);
 }
 
 static void grind_step(skater_t *sk, skater_input_t in, float steer) {
@@ -572,22 +590,6 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   if (along > FAKIE_MIN_SPEED) sk->fakie = false;
   if (along < -FAKIE_MIN_SPEED) sk->fakie = true;
 
-  /* Pumping: going down a transition or bank, UP adds speed. */
-  sk->pumping = false;
-  if (in.pump && n.y < 0.98f && v.y < -0.1f) {
-    float sp = v3_length(v);
-    if (sp < PUMP_MAX_SPEED) {
-      /* a steady push along the motion; on big transitions also a
-       * share of the drop, so a pump down a big wall is worth more */
-      float big = (park_surface_radius(sk->surface) - PUMP_BIG_R0) /
-                  (PUMP_BIG_R1 - PUMP_BIG_R0);
-      big = big < 0.0f ? 0.0f : big > 1.0f ? 1.0f : big;
-      float a = PUMP_ACCEL + big * PUMP_DROP_GAIN * GRAVITY * (-v.y / sp);
-      v = v3_add(v, v3_scale(v, a * dt / sp));
-      sk->pumping = true;
-    }
-  }
-
   /* Pop: straight up off the surface, and into the air. Near the top of
    * a vertical wall, going up, it pops along the motion instead: an ollie
    * at the lip goes higher. */
@@ -617,6 +619,14 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     sk->up = h.normal;
     sk->fwd = ortho_dir(h.normal, sk->fwd, v, n);
     sk->surface = h.id;
+    /* Auto-pump: through a pass the energy is held (no friction
+     * losses); braking ends that. */
+    if (in.brake) sk->pump_ref_t = -1.0f;
+    if (sk->pump_ref_t >= 0.0f) {
+      float ke = sk->pump_ref_e - GRAVITY * h.point.y;
+      if (ke > 0.0f && 0.5f * sp * sp < ke && sp > 0.1f)
+        sk->vel = with_speed(v, m_sqrtf(2.0f * ke));
+    }
   } else if (!pop && v3_length(v) < DROP_IN_MAX_SPEED &&
              park_drop_in(sk->surface, p, &h)) {
     /* Dropping in: onto the wall just below the coping, the speed turned
@@ -636,11 +646,17 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     sk->fwd = ortho_dir(h.normal, sk->fakie ? v3_scale(v, -1.0f) : v,
                         sk->fwd, down);
     sk->surface = h.id;
+    /* the auto-pump's reference: a pass is measured from here */
+    sk->pump_ref_e = energy(v3_length(v), h.point.y);
+    sk->pump_ref_t = 0.0f;
   } else {
     /* Popped, or nothing in reach: airborne, as we are. */
     sk->lip_id = 0;
-    if ((!pop || lip_pop) && park_lip_assist(sk->surface, &p, &v))
+    air_begin(sk);
+    if ((!pop || lip_pop) && park_lip_assist(sk->surface, &p, &v)) {
       sk->lip_id = sk->surface;
+      sk->reentry = true;
+    }
     sk->flow = n.y > FLOW_MIN_UP && n.y < FLOW_MAX_UP;
     sk->pos = p;
     sk->vel = v;
@@ -668,9 +684,21 @@ static bool surface_below(vec3_t p, park_hit_t *out) {
   return found;
 }
 
-/* A flowing air (tuning.h, FLOW_*): turns the board (up and nose
- * together) a step toward lining up with the trajectory, or with the
- * surface it's about to land on. */
+/* Turns the board (up and nose together) a step toward having up along
+ * the unit target, easing over lag. */
+static void ease_up(skater_t *sk, vec3_t target, float lag) {
+  vec3_t axis = v3_cross(sk->up, target);
+  float s = v3_length(axis), c = v3_dot(sk->up, target);
+  if (s < 1e-5f) return;
+  float angle = m_atan2f(s, c) * (TICK_DT / (lag + TICK_DT));
+  axis = v3_scale(axis, 1.0f / s);
+  sk->up = v3_normalize(v3_rotate(sk->up, axis, angle));
+  sk->fwd = ortho_dir(sk->up, v3_rotate(sk->fwd, axis, angle), sk->fwd,
+                      sk->vel);
+}
+
+/* A flowing air (tuning.h, FLOW_*): turns the board a step toward lining
+ * up with the trajectory, or with the surface it's about to land on. */
 static void flow_step(skater_t *sk) {
   const vec3_t up = {0.0f, 1.0f, 0.0f};
   float speed = v3_length(sk->vel);
@@ -685,21 +713,58 @@ static void flow_step(skater_t *sk) {
   park_hit_t h;
   if (surface_below(ahead, &h) && h.dist < FLOW_ALIGN_HEIGHT)
     target = h.normal;
-  vec3_t axis = v3_cross(sk->up, target);
-  float s = v3_length(axis), c = v3_dot(sk->up, target);
-  if (s < 1e-5f) return;
-  float angle = m_atan2f(s, c) * (TICK_DT / (FLOW_LAG + TICK_DT));
-  axis = v3_scale(axis, 1.0f / s);
-  sk->up = v3_normalize(v3_rotate(sk->up, axis, angle));
-  sk->fwd = ortho_dir(sk->up, v3_rotate(sk->fwd, axis, angle), sk->fwd,
-                      sk->vel);
+  ease_up(sk, target, FLOW_LAG);
+}
+
+/* Airing out (tuning.h, AIR_OUT_*): the re-entry helper off, a push
+ * toward the deck (away from the wall the board left). */
+static void air_out(skater_t *sk) {
+  vec3_t d = v3(-sk->up.x, 0.0f, -sk->up.z);
+  float l = v3_length(d);
+  if (l < 0.2f) return; /* not off a wall */
+  /* time until back down at the lip's height: the push puts the board
+   * AIR_OUT_DIST past the coping by then */
+  float vy = sk->vel.y, rise = sk->pos.y - sk->takeoff_y;
+  float disc = vy * vy + 2.0f * GRAVITY * (rise > 0.0f ? rise : 0.0f);
+  float t = (vy + m_sqrtf(disc)) / GRAVITY;
+  float push = t > 1e-3f ? AIR_OUT_DIST / t : AIR_OUT_PUSH_MAX;
+  push = clampf(push, AIR_OUT_PUSH_MIN, AIR_OUT_PUSH_MAX);
+  sk->vel = v3_add(sk->vel, v3_scale(d, push / l));
+  sk->lip_id = 0;
+  sk->aired_out = true;
+  sk->reentry = false;
+  sk->airs_out++;
+}
+
+/* Body flip: up turned about the board's long axis by the part of the
+ * flip still to go (none when it's done). */
+static vec3_t flipped_up(const skater_t *sk) {
+  float rem = sk->body_flip_to - sk->body_flip;
+  if (rem == 0.0f) return sk->up;
+  return v3_rotate(sk->up, sk->fwd, rem);
 }
 
 static void air_step(skater_t *sk, skater_input_t in, float steer) {
   const float dt = TICK_DT;
-  if (steer != 0.0f)
+  if (steer != 0.0f) {
     sk->fwd = v3_rotate(sk->fwd, sk->up, steer * AIR_SPIN_RATE * dt);
-  if (sk->flow) flow_step(sk);
+    sk->air_spin += steer * AIR_SPIN_RATE * dt;
+  }
+  if (sk->lip_id && in.air_out && sk->air_time < AIR_OUT_WINDOW)
+    air_out(sk);
+  if (sk->aired_out)
+    ease_up(sk, v3(0.0f, 1.0f, 0.0f), AIR_OUT_LAG);
+  else if (sk->flow)
+    flow_step(sk);
+  /* Body flip: start one (if none is turning), turn toward its end. */
+  if (in.flip && sk->body_flip == sk->body_flip_to)
+    sk->body_flip_to += (in.flip > 0 ? 2.0f : -2.0f) * M_PI_F;
+  {
+    float rem = sk->body_flip_to - sk->body_flip, step = BODY_FLIP_RATE * dt;
+    sk->body_flip = rem > step ? sk->body_flip + step
+                    : rem < -step ? sk->body_flip - step
+                                  : sk->body_flip_to;
+  }
   vec3_t v = v3_add(sk->vel, v3_scale(k_gravity, dt));
   vec3_t p = v3_add(sk->pos, v3_scale(v, dt));
   if (sk->lip_id) {
@@ -719,8 +784,10 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
       path = v3_scale(path, 1.0f / pl);
       if (v3_dot(path, sk->fwd) < 0.0f) path = v3_scale(path, -1.0f);
       float a = angle_about(sk->fwd, path, sk->up);
-      if (a > LIP_AIR_TURN_MIN || a < -LIP_AIR_TURN_MIN)
+      if (a > LIP_AIR_TURN_MIN || a < -LIP_AIR_TURN_MIN) {
         sk->fwd = v3_rotate(sk->fwd, sk->up, a * lag_k(LIP_AIR_TURN_LAG));
+        sk->air_spin += a * lag_k(LIP_AIR_TURN_LAG);
+      }
     }
   }
   sk->air_time += dt;
@@ -730,10 +797,14 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
    * board isn't caught or is tilted too far. */
   int seg = find_grind(sk, p, v);
   if (seg >= 0) {
-    float cos_tilt = sk->up.y;
+    float cos_tilt = flipped_up(sk).y;
+    float rem = sk->body_flip_to - sk->body_flip;
     lock_grind(sk, seg, p, v);
+    sk->body_flip = sk->body_flip_to = 0.0f;
     if (in.board_free)
       start_bail(sk, BAIL_LOOSE);
+    else if (rem > LAND_FLIP_SLACK || rem < -LAND_FLIP_SLACK)
+      start_bail(sk, BAIL_FLIP);
     else if (cos_tilt < m_cosf(LAND_MAX_TILT))
       start_bail(sk, BAIL_TILT);
     return;
@@ -741,24 +812,34 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
 
   park_hit_t h;
   if (find_landing(p, v, &h)) {
+    surf_kind_t kind = park_surface_kind(h.id);
+    bool reentry = sk->lip_id != 0 && (kind == SURFK_TRANS || kind == SURFK_VERT);
     sk->lip_id = 0;
     sk->land_speed_in = v3_length(v);
     vec3_t vt = tangent(v, h.normal);
-    float cos_tilt = v3_dot(sk->up, h.normal);
-    sk->land_tilt = m_atan2f(v3_length(v3_cross(sk->up, h.normal)), cos_tilt);
+    vec3_t up_now = flipped_up(sk);
+    float flip_rem = sk->body_flip_to - sk->body_flip;
+    if (flip_rem < 0.0f) flip_rem = -flip_rem;
+    sk->body_flip = sk->body_flip_to = 0.0f;
+    float cos_tilt = v3_dot(up_now, h.normal);
+    sk->land_tilt = m_atan2f(v3_length(v3_cross(up_now, h.normal)), cos_tilt);
     sk->land_catch_age = in.board_free ? 0.0f : sk->catch_age;
     /* How far the board's line is off the direction of travel (either end
      * may lead). */
     float vts = v3_length(vt);
-    bool yaw_off = false;
+    bool yaw_off = false, yaw_sketchy = false;
     if (vts > LAND_YAW_MIN_SPEED) {
       vec3_t f = tangent(sk->fwd, h.normal);
       float fl = v3_length(f);
       float c = fl > 1e-6f ? v3_dot(f, vt) / (fl * vts) : 0.0f;
-      yaw_off = (c < 0.0f ? -c : c) < m_cosf(LAND_MAX_YAW);
+      c = c < 0.0f ? -c : c;
+      yaw_off = c < m_cosf(LAND_MAX_YAW);
+      yaw_sketchy = c < m_cosf(LAND_CLEAN_YAW);
     }
     bail_reason_t bail = BAIL_NONE;
-    if (cos_tilt < m_cosf(LAND_MAX_TILT))
+    if (flip_rem > LAND_FLIP_SLACK)
+      bail = BAIL_FLIP;
+    else if (cos_tilt < m_cosf(LAND_MAX_TILT))
       bail = BAIL_TILT;
     else if (in.board_free)
       bail = BAIL_LOOSE;
@@ -775,12 +856,38 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
       start_bail(sk, bail);
       return;
     }
-    if (sk->catch_age < LAND_LATE_CATCH ||
-        cos_tilt < m_cosf(LAND_CLEAN_TILT)) {
+    bool sketchy = sk->catch_age < LAND_LATE_CATCH ||
+                   cos_tilt < m_cosf(LAND_CLEAN_TILT) || yaw_sketchy ||
+                   flip_rem > 0.0f;
+    sk->land_quality = sketchy ? LAND_SKETCHY : LAND_CLEAN;
+    if (!reentry) sk->pump_ref_t = -1.0f;
+    if (reentry) {
+      /* Auto-pump (tuning.h): any losses since the last pump back, then
+       * a gain for the trick (a loss without one), capped at the top
+       * speed. */
+      float s_in = vts, sp = vts;
+      if (sk->pump_ref_t >= 0.0f) {
+        float e = sk->pump_ref_e - GRAVITY * h.point.y;
+        if (e > 0.5f * sp * sp) sp = m_sqrtf(2.0f * e);
+      }
+      float b = -PUMP_PLAIN_LOSS;
+      if (in.air_score > 0.0f) {
+        float sc = in.air_score / PUMP_SCORE_FULL;
+        b = (sketchy ? PUMP_SKETCHY_Q : 1.0f) *
+            (PUMP_GAIN + PUMP_SCORE_GAIN * (sc < 1.0f ? sc : 1.0f));
+      }
+      sp *= 1.0f + b;
+      float cap = s_in > PUMP_TOP_SPEED ? s_in : PUMP_TOP_SPEED;
+      if (sp > cap) sp = cap;
+      if (sketchy) sp *= LAND_SKETCHY_KEEP;
+      vt = with_speed(vt, sp);
+      sk->pump_gain = sp - s_in;
+      sk->pump_ref_e = energy(sp, h.point.y);
+      sk->pump_ref_t = 0.0f;
+      sk->pumps++;
+      sk->pump_vis_t = 0.3f;
+    } else if (sketchy) {
       vt = v3_scale(vt, LAND_SKETCHY_KEEP);
-      sk->land_quality = LAND_SKETCHY;
-    } else {
-      sk->land_quality = LAND_CLEAN;
     }
     sk->land_speed_out = v3_length(vt);
     sk->fwd = ortho_dir(h.normal, sk->fwd, vt, sk->up);
@@ -808,6 +915,12 @@ void skater_step(skater_t *sk, skater_input_t in) {
     return;
   }
   float steer = (in.left ? 1.0f : 0.0f) - (in.right ? 1.0f : 0.0f);
+  if (sk->pump_ref_t >= 0.0f) {
+    sk->pump_ref_t += TICK_DT;
+    if (sk->pump_ref_t > PUMP_REF_TIME) sk->pump_ref_t = -1.0f;
+  }
+  if (sk->pump_vis_t > 0.0f) sk->pump_vis_t -= TICK_DT;
+  sk->pumping = sk->pump_vis_t > 0.0f && sk->grounded;
   if (in.board_free)
     sk->catch_age = 0.0f;
   else if (sk->catch_age < CATCH_AGE_MAX)

@@ -455,6 +455,46 @@
   budget. BIG BOWL SESSION's scripted rider now finishes in 28 s of 90
   (was 48): easier. Worst estimated frame 26.1 ms (mega area), queue
   peak 933 of 1280 (73%), binary 346.1 KB.
+- 2026-12-01: **Milestone 8, air control and leaving transitions**
+  (plan: `docs/m8-plan.md`). **No pump key:** UP pumping is gone.
+  Landing back into a transition after an air off its lip (re-entry)
+  auto-pumps: from that landing (or a drop-in) the energy is held through
+  the pass for up to 6 s (no friction; braking or landing elsewhere ends
+  it), then the next re-entry scales the speed by 1 + 8% (+ up to 4% for
+  a 1,000-point air) for a trick landed clean, half that sketchy, -4%
+  with no trick, capped at `PUMP_TOP_SPEED` 8 m/s at the landing point.
+  `DROP_IN_MAX_SPEED` 5 -> 9 m/s: rolling in fast is how a big bowl
+  gets going (pushing on its flat can't reach a 5 m coping). **Air out:**
+  UP held leaving a vertical lip (or within 0.3 s, not grabbing) turns
+  the re-entry helper off, pushes the board toward the deck to come down
+  0.8 m past the coping, and eases it flat: lands on the deck. **Spins**
+  (LEFT/RIGHT in the air, now 6 rad/s, was 5) score FS/BS 180/360/540
+  (within 30 degrees of each 180; frontside = chest first). **Body
+  flips:** grabbing, UP frontflip / DOWN backflip, rider and board turn
+  about the board's long axis at 9 rad/s (0.7 s) pivoting 0.8 m above
+  the board (drawn only: physics keeps the unflipped frame, so camera,
+  flow and lip guide are untouched). **Landing:** CLEAN needs tilt and
+  yaw within 30 degrees (was 20 tilt / any yaw up to 60), board caught,
+  grab released, flip round; SKETCHY up to 45 / 60, or a flip short by
+  under 30 degrees; beyond: bail (new `BAIL_FLIP`). Readout line `RE
+  ON|OFF speed/top +gain`. Arch pipe: its lift now leaves you on the
+  north wall's deck to drop in (the old start was at floor level). Replays
+  can start at a spawn (`start city:bowlrun`); test spawns `hpdeck`,
+  `bowlrun`, `smalljump`. Tests: no-input bowl and half-pipe passes come
+  back in and lose 3-5% per pass; a trick each air reaches the cap and
+  holds it; UP airs out onto the deck (held, 0.2 s in; 0.4 s is too
+  late); grab + backflip / frontflip off the big jump clean; a late
+  backflip bails; spins named and landing fakie after a 180; big bowl
+  and arch pipe sessions with grabs (no UP); BIG BOWL SESSION still
+  completed (41 s). Replays (goldens checked by eye): `bowl_airout`,
+  `vert_air` (five indies, each re-entry +0.5-0.7 m/s, airs 0.2 -> 0.9
+  m), `spin360` (ollie + FS 360 off the small jump), `backflip` (indy +
+  backflip off the big jump, 1,283), `flip_bail`. Other goldens changed
+  for the readout line; ramp, ramp_grab, kickflip_boardslide and
+  challenge_bowl also by the physics (same outcomes). Static RAM 64,436
+  B (+68); binary 349.1 KB; worst estimated frame 26.1 ms (unchanged).
+  `run_tests NAME` runs only matching tests; `run_tests --trace FILE`
+  prints the skater per frame of a replay.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -484,7 +524,11 @@ headroom.
 To do:
 - Run FLY-THROUGH TEST on the N0120 for real frame times (all M7 numbers
   are estimates); then play-test M7 on the calculator (menus, lift,
-  bowls, pumping; UP + number keys for ghosting).
+  bowls; UP + number keys for ghosting).
+- Play-test milestone 8 on the calculator: auto-pump feel (8 m/s top
+  speed, +8% a trick), air out timing (0.3 s window), flips (UP/DOWN
+  while holding 0 + a number key: a three-key chord, check ghosting),
+  spin rate 6 rad/s.
 - Challenge balance by hand: the scripted riders balance perfectly, so
   their times are a floor (WARM-UP 13 s of 90, COMBO STARTER 13 s, PARK
   SESSION 34 s of 120, BIG BOWL SESSION 48 s of 90). Play them on the
@@ -493,7 +537,7 @@ To do:
   flash.
 - Play-test the roads on the calculator: climb and descent feel, HILL
   GAP, LAUNCH, RAIL GAP (only tested by straight scripted rides), sign
-  labels; pumping feel in the big bowl and the sloped arch pipe. The
+  labels; the big bowl and the sloped arch pipe without a pump key. The
   mega area's queue peak (933, 73%) is the closest to the 75% gate: add
   little more there without trimming something. BIG BOWL SESSION may
   now be too easy (raise its 4,000 target after a play-test?).
@@ -508,6 +552,18 @@ To do:
   (should be untracked and ignored).
 
 ## Known issues / open questions
+
+- Auto-pump: within a pass (6 s from a re-entry landing or a drop-in)
+  riding is lossless, so a rider who stalls below the coping rocks back
+  and forth without slowing until it runs out. The top speed is checked
+  at the landing point, a little below the coping (8 m/s there is about
+  2.5 m of air on the park half pipe). Coasting without airs dies out
+  as before: a half pipe needs ~8.5 m/s at its bottom to reach the lip,
+  so get speed on the run-in (the park half pipe's open ends, a deck).
+- Body flips turn about the board's long axis (a backflip for the
+  rider, who stands sideways): from the chase camera behind it reads as
+  a roll. The lip-air auto-turn finishes an under-rotated spin, so spins
+  off a vert wall are easy; on jumps it doesn't help.
 
 - Calculator saves rely on the community NumWorks Extapp Storage
   library, which finds Epsilon's storage at fixed, firmware-dependent
@@ -606,8 +662,8 @@ To do:
   the rail (0.7 m), which collides as a solid box.
 - Airs off the vertical keep the board perpendicular to the ground (as it
   left the wall), turning only to line up with the path along the wall;
-  the camera swings 60 degrees to the side for them. Pumping and lip
-  ollies are untested on the calculator (feel, UP + number keys). Its
+  the camera swings 60 degrees to the side for them. Lip ollies are
+  untested on the calculator. Its
   raise/swing fallbacks (behind walls) can still move it quickly, eased.
 - Angled airs at top speed (8.5 m/s, ~10+ degrees) carry the skater past
   the end of the 6 m wide quarter pipe; they come down on the flat with

@@ -1,0 +1,32 @@
+# Vert airs in the park's half pipe, built up by the auto-pump. From the
+# north wall's deck: one push, drop in, and on every air off the far wall
+# an indy (0 + 6) let go before coming back in: each re-entry pumps
+# (readout: PUMP +), so the airs grow.
+# Golden images: tests/golden/vert_air/, a shot every 10 frames.
+start city:hpdeck
+seed 1
+0 SHIFT down
+1 SHIFT up
+2 OK down
+20 OK up
+94 0 down
+94 6 down
+102 6 up
+102 0 up
+168 0 down
+168 6 down
+177 6 up
+177 0 up
+243 0 down
+243 6 down
+254 6 up
+254 0 up
+318 0 down
+318 6 down
+331 6 up
+331 0 up
+394 0 down
+394 6 down
+410 6 up
+410 0 up
+460 end

@@ -26027,16 +26027,19 @@ static const lvl_spawn_t k_city_spawns[] = {
     {"rollin", 122.0f, 5.0f, -17.0f, -1.5707964f},
     {"bowl", 160.0f, 0.0f, 29.3f, 3.1415927f},
     {"parkrail", 108.0f, 0.0f, 6.0f, -1.5707964f},
+    {"hpdeck", 126.0f, 3.0f, -43.6f, 3.1415927f},
+    {"bowlrun", 160.0f, 0.0f, 21.0f, 3.1415927f},
+    {"smalljump", 184.0f, 0.0f, 20.0f, 1.5707964f},
     {"megatop", -276.0f, 20.0f, -30.0f, -1.5707964f},
     {"launchtop", -193.0f, 5.0f, 15.0f, -1.5707964f},
-    {"pipetop", -194.0f, 4.0f, 39.0f, -1.5707964f},
+    {"pipetop", -186.0f, 8.733f, 29.0f, 3.1415927f},
     {"bigbowl", -215.0f, 0.0f, 16.8f, 3.1415927f},
 };
 static const lvl_area_t k_city_areas[] = {
     {"CITY PLAZA", 0},
     {"SKATEPARK", 4},
-    {"MEGA RAMP TOP", 8},
-    {"BIG BOWL", 11},
+    {"MEGA RAMP TOP", 11},
+    {"BIG BOWL", 14},
 };
 static const lvl_gap_t k_city_gaps[] = {
     {"HILL GAP", -109.0f, 22.5f, -100.0f, 26.5f, -109.0f, 10.0f, -100.0f, 20.2f, 0},
@@ -26063,9 +26066,9 @@ static const lvl_challenge_t k_city_challenges[] = {
     {"BIG JUMP", "DROP IN AND CLEAR THE BIG JUMP|TO THE TABLE OR ITS LANDING.", 4, 1, 5, 0, 5, -1, 0u, 60, 124.0f, 5.0f, -14.0f},
     {"BOWL GRAB", "LAND ANY GRAB IN THE ROUND BOWL.|HOLD 0 AND A DIRECTION IN THE AIR.", 1, 1, 6, CH_ANY_GRAB, 9, -1, 0u, 90, 156.0f, 0.0f, 30.0f},
     {"LONG RAIL", "GRIND THE 20 M FLAT RAIL|FROM ONE END TO THE OTHER.", 2, 1, 7, 0, -1, 9, 0u, 60, 110.0f, 0.0f, 3.0f},
-    {"MEGA GAP", "DROP IN FROM THE TOWER AND|CLEAR THE MEGA GAP.|YELLOW LINE: BACK TO THE LIFT.", 4, 2, 8, 0, 10, -1, 0u, 60, -279.0f, 20.0f, -33.0f},
-    {"GIANT GRAB", "RIDE THE MEGA RAMP, THEN GRAB|OVER THE GIANT QUARTER PIPE.|YELLOW LINE: BACK TO THE LIFT.", 1, 2, 8, CH_ANY_GRAB, 11, -1, 0u, 90, -279.0f, 20.0f, -27.0f},
-    {"BIG BOWL SESSION", "SCORE 4,000 POINTS|IN THE BIG BOWL.", 0, 3, 11, 0, -1, -1, 4000u, 90, -211.0f, 0.0f, 17.0f},
+    {"MEGA GAP", "DROP IN FROM THE TOWER AND|CLEAR THE MEGA GAP.|YELLOW LINE: BACK TO THE LIFT.", 4, 2, 11, 0, 10, -1, 0u, 60, -279.0f, 20.0f, -33.0f},
+    {"GIANT GRAB", "RIDE THE MEGA RAMP, THEN GRAB|OVER THE GIANT QUARTER PIPE.|YELLOW LINE: BACK TO THE LIFT.", 1, 2, 11, CH_ANY_GRAB, 11, -1, 0u, 90, -279.0f, 20.0f, -27.0f},
+    {"BIG BOWL SESSION", "SCORE 4,000 POINTS|IN THE BIG BOWL.", 0, 3, 14, 0, -1, -1, 4000u, 90, -211.0f, 0.0f, 17.0f},
 };
 static const lvl_zone_t k_city_zones[] = {
     {46.0f, -60.0f, 112.0f, 60.0f, 26.0f, 80.0f, 48.0f, 8.0f},
@@ -26073,9 +26076,9 @@ static const lvl_zone_t k_city_zones[] = {
     {-300.0f, -60.0f, -112.0f, 60.0f, 40.0f, 150.0f, 35.0f, 25.0f},
 };
 static const lvl_lift_t k_city_lifts[] = {
-    {-278.0f, -23.0f, -272.0f, -17.0f, 8},
-    {-193.0f, 21.0f, -188.0f, 25.0f, 9},
-    {-128.0f, 37.0f, -124.0f, 41.0f, 10},
+    {-278.0f, -23.0f, -272.0f, -17.0f, 11},
+    {-193.0f, 21.0f, -188.0f, 25.0f, 12},
+    {-128.0f, 37.0f, -124.0f, 41.0f, 13},
 };
 static const lvl_fly_t k_city_fly[] = {
     {0.0f, 3.0f, 24.0f, 0.0f, 1.0f, 4.0f},
@@ -26161,7 +26164,7 @@ const level_t k_level_city = {
     k_city_cols, 301, k_city_segs, 93,
     8.0f, 64, 15, k_city_col_start, k_city_seg_start, k_city_items,
     k_city_chunks, 256, k_city_insts,
-    k_city_spawns, 12, k_city_areas, 4,
+    k_city_spawns, 15, k_city_areas, 4,
     k_city_gaps, 14, k_city_challenges, 11,
     k_city_zones, 3, k_city_lifts, 3,
     k_city_holes, 4,

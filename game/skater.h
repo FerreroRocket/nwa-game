@@ -35,7 +35,11 @@ typedef struct {
                       turning it, or grabbed): landing now is a bail */
   int manual;      /* wanted: +1 manual, -1 nose manual, 0 none (grounded:
                       starts/ends one; airborne: landing starts one) */
-  bool pump;       /* pump: on a transition, going down it, gain speed */
+  bool air_out;    /* UP held, not grabbing: off a vertical lip (at takeoff
+                      or just after), air out onto the deck (tuning.h) */
+  int flip;        /* airborne: start a body flip, +1 backflip, -1
+                      frontflip (ignored while one is turning) */
+  float air_score; /* points of the tricks in this air so far (auto-pump) */
 } skater_input_t;
 
 /* How the last landing went (tuning.h, "Landing quality"). BAD = bailed. */
@@ -49,6 +53,7 @@ typedef enum {
   BAIL_LOOSE,   /* landed (or locked on) with the board not caught */
   BAIL_BALANCE, /* the balance meter ran out */
   BAIL_WALL,    /* hit a wall head-on */
+  BAIL_FLIP,    /* landed with a body flip well short */
 } bail_reason_t;
 
 /* Balance meter for grinds and manuals (tuning.h, "Balance meter"). */
@@ -78,7 +83,22 @@ typedef struct {
   int lip_id;          /* this air left a vertical lip (its surface id;
                           0: no): park_lip_guide keeps it over the
                           transition */
-  bool pumping;        /* pumped this tick (visual: crouch) */
+  bool pumping;        /* just auto-pumped a landing (visual: crouch) */
+  float pump_vis_t;    /* s left of that crouch */
+  bool aired_out;      /* this air off a lip has the re-entry helper off */
+  bool reentry;        /* the last air off a vertical lip came back in
+                          (readout: RE ON) */
+  float air_spin;      /* rad turned about the board's up in this air
+                          (+ = left) */
+  float body_flip;     /* rad of body flip in this air (+ = backflip);
+                          the drawn rider and board turn by it about the
+                          long axis, up/fwd stay the unflipped frame */
+  float body_flip_to;  /* where the flip in progress stops (a multiple of
+                          2 pi); equal to body_flip when none is */
+  /* Auto-pump (tuning.h): reference energy per kg (v^2/2 + g y) from the
+   * last re-entry landing or drop-in, its age (s; < 0: none), and the
+   * speed the last re-entry landing gained (m/s, may be < 0). */
+  float pump_ref_e, pump_ref_t, pump_gain;
   bool lip_popped;     /* ollied at the lip on this climb already */
 
   /* Grinding: locked onto k_park_segs[grind] (park.h), else -1. While
@@ -110,10 +130,12 @@ typedef struct {
 
   /* For tests and the readout. */
   uint32_t landings, bails, wall_hits, pops, pushes, grinds, respawns;
+  uint32_t pumps, airs_out;
   land_quality_t land_quality; /* of the last landing */
   float land_tilt;             /* rad between board up and the surface */
   float land_catch_age;        /* catch_age when it landed */
   float takeoff_speed; /* speed at the last takeoff */
+  float takeoff_y;     /* height of the last takeoff */
   float land_speed_in, land_speed_out; /* speed just before/after landing */
 } skater_t;
 
