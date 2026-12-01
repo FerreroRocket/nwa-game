@@ -553,10 +553,24 @@
   test `test_road_drops` (1-5 pushes: no bails; 3+ land on the ramp
   and score); replays `park_drop`, `mega_drop` (goldens checked by
   eye). Other goldens changed only by the new ramps in the distance.
-  Fly-through queue peak 933 -> 956 of 1280: **the 75% gate is 960**,
-  so the mega side has no room left for more geometry without trimming
-  (LOD, fewer pieces) or raising R_MAX_TRIS (34 B a slot). Play peak
+  Fly-through queue peak 933 -> 956 of 1280 (then raised: see below). Play peak
   940; worst estimated frame 26.1 ms (unchanged); binary 354.8 KB.
+- 2026-12-01: **PARK DROP lands inside the park; arch pipe end
+  quarter.** The park's north fence ran across the PARK DROP's landing
+  (z -46), so most landings ended outside: the park now reaches the
+  building behind it (fence at z -49.6, floor to -50, the west fence
+  open where the drop comes in; the north-east corner bank tops out on
+  a platform to the new fence). The arch pipe's bottom end gets a quarter
+  pipe (3 m + 0.3 m vert, z 34..41) beside the MEGA DROP's run-out (z
+  41..44): carving down the pipe you turn on it (airs come back in);
+  its lift pad moved just south of the pipe's end (z 28..32). Tests: the
+  PARK DROP's run-out stays inside the fence; rolling down the pipe into
+  the end quarter from 20 m and 55 m up comes back (the faster one airs
+  0.2 m), no bails. **Triangle queue:** the fly-through peak rose to 992,
+  over the 75% gate of 1280, so `R_MAX_TRIS` 1280 -> 1408 (gate 1056):
+  static RAM 64,464 -> 69,072 B (the N0120's window is 149 KiB);
+  worst estimated frame still 26.1 ms. Binary 358.0 KB. Goldens with
+  these areas in view re-recorded; drops checked by eye.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 

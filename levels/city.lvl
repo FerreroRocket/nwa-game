@@ -105,7 +105,8 @@ slope rect=98,0,101,12 y=0,1.0 up=w mat=darkgranite
 # a hedge along the park fence: the hill is higher than the fence. Where
 # the top runs out (z -48..-44, straight on past the bend), a gap in it:
 # the PARK DROP, a kicker at the hilltop's end over a landing ramp down
-# into the park (north of the half pipe's back wall), its top flush with
+# into the park (between the half pipe's back wall and the park's north
+# fence), its top flush with
 # the hilltop. Road speed (3+ pushes) clears the kicker; slower, you
 # roll back off it (the road bends south before it).
 box rect=111,-52,112,-48 top=3.6 mat=hedge
@@ -319,15 +320,19 @@ lift rect=-193,21,-188,25 spawn=launchtop
 
 # The arch pipe: a 60 m half pipe (5 m walls, 1 m of vert, 10 m of
 # flat) on a slope, 4 m down from west to east (3.8 deg), under three
-# arches. Its lift (the pad past the bottom end) leaves you on the north
-# wall's deck at the top end: drop in and carve wall to wall down it;
-# the slope and the auto-pump (a trick on every air) build the speed.
+# arches. Its lift (the pad just south of the bottom end) leaves you on
+# the north wall's deck at the top end: drop in and carve wall to wall
+# down it; the slope and the auto-pump (a trick on every air) build the
+# speed.
 box rect=-197,28,-190,50 top=4 mat=scaffold
 slope rect=-190,34,-130,44 y=0,4 up=w walls=none mat=parkconcrete
 qp rect=-190,28,-130,34 face=s r=4 h=5 base=4 rise=-4 mat=ramp
 qp rect=-190,44,-130,50 face=n r=4 h=5 base=4 rise=-4 mat=ramp
-floor rect=-128,37,-124,41 mat=yellow
-lift rect=-128,37,-124,41 spawn=pipetop
+# A quarter pipe closes the bottom end beside the MEGA DROP's run-out
+# (which comes in along z 41..44): carve down the pipe and turn on it.
+qp rect=-130,34,-126,41 face=w r=3 h=3.3 mat=ramp
+floor rect=-128,28,-124,32 mat=yellow
+lift rect=-128,28,-124,32 spawn=pipetop
 box rect=-181,26,-179,27.5 top=15.5 mat=brick
 box rect=-181,50.5,-179,52 top=15.5 mat=brick
 box rect=-181,26,-179,52 base=15.5 top=16.5 mat=brick
@@ -351,12 +356,15 @@ bush at=-262,48
 bush at=-118,-40
 
 # ------------------------------------------------------------ skatepark
-# Behind a low fence, gate on the street side (z -10..10).
-floor rect=112,-46,196,46 mat=parkconcrete
-box rect=112,-46,196,-45.6 top=1.0 mat=metal
+# Behind a low fence, gate on the street side (z -10..10). The north
+# fence runs up to the building behind the park (z -50), so the PARK
+# DROP's landing (z -48..-44, through a gap in the west fence) is inside.
+floor rect=112,-50,196,46 mat=parkconcrete
+box rect=112,-50,196,-49.6 top=1.0 mat=metal
 box rect=112,45.6,196,46 top=1.0 mat=metal
-box rect=195.6,-45.6,196,45.6 top=1.0 mat=metal
-box rect=112,-45.6,112.4,-10 top=1.0 mat=metal
+box rect=195.6,-49.6,196,45.6 top=1.0 mat=metal
+box rect=112,-49.6,112.4,-48 top=1.0 mat=metal
+box rect=112,-44,112.4,-10 top=1.0 mat=metal
 box rect=112,10,112.4,45.6 top=1.0 mat=metal
 building rect=112,-60,196,-50 h=10 mat=bldg2 floors=2
 
@@ -419,6 +427,7 @@ slope rect=172,32,176,36 y=0,1.0 up=e mat=ramp
 slope rect=180,32,184,36 y=0,1.0 up=w mat=ramp
 box rect=168,-12,178,-8 top=0.2 mat=darkgranite grind=all
 slope rect=179,-45.6,187,-38 y=0,1.5 up=n mat=parkconcrete
+box rect=179,-49.6,187,-45.6 top=1.5 mat=parkconcrete
 bench at=176,4 size=2.6,0.6 grind=ns
 bench at=140,-6 size=2.6,0.6 grind=ns
 

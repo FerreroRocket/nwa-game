@@ -2672,12 +2672,39 @@ static void test_road_drops(void) {
       printf(" %d: %.1f s air, lands x %.1f, %s%s;", pushes, air, land_x,
              gap, bails ? ", BAIL" : "");
       CHECK(bails == 0);
+      /* the PARK DROP comes down inside the park's fence */
+      if (d == 0) CHECK(game_skater()->pos.z > -49.6f);
       if (pushes >= 3) {
         CHECK(past && !strcmp(gap, k_drops[d].name));
         CHECK(land_x >= k_drops[d].ramp0 && land_x <= k_drops[d].ramp1);
       }
     }
     printf("\n");
+  }
+  /* The arch pipe's bottom end: a quarter pipe beside the MEGA DROP's
+   * run-out. Rolling down the pipe's floor into it, the rider rides up
+   * it and comes back down, back up the pipe. */
+  for (int run = 0; run < 2; run++) {
+    /* from 20 m or 55 m up the pipe: the second fast enough to air */
+    float x0 = run ? -185.0f : -150.0f;
+    s_save_len = 0;
+    (game_init)(0);
+    game_start_level("city");
+    game_debug_place(x0, 4.0f * (-130.0f - x0) / 60.0f, 37.5f,
+                     -0.5f * M_PI_F);
+    float top = 0.0f;
+    bool back = false;
+    for (int f = 0; f < 30 * 15 && !back; f++) {
+      const skater_t *sk = game_skater();
+      buttons_t held = (int)sk->pushes < 3 && sk->push_t < 0.0f ? BTN_OK : 0;
+      game_frame(held);
+      if (sk->pos.x > -130.0f && sk->pos.y > top) top = sk->pos.y;
+      back = sk->pos.x < -140.0f && sk->vel.x < 0.0f;
+    }
+    printf("arch pipe's end quarter pipe, from x %.0f: up %.1f m (coping "
+           "3.3), %s, %u bails\n", x0, top,
+           back ? "back up the pipe" : "not back", game_skater()->bails);
+    CHECK(back && top > 1.0f && game_skater()->bails == 0);
   }
   park_set_level(&k_level_lab);
 }
