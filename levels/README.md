@@ -51,4 +51,5 @@ they are.
 Chunk visibility is precomputed too (`chunk_pvs`, solved by
 `tools/pvs.c`): per 8 m camera cell, which render chunks drawn boxes,
 buildings and slopes hide completely from every eye under the cell's
-ceiling. Nothing to set; it only culls, never changes the image.
+ceiling, and again for eyes up to 10 m above it (big airs, the
+fly-through). Nothing to set; it only culls, never changes the image.

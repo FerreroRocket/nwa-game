@@ -856,8 +856,11 @@ static const uint8_t *pvs_row(const level_t *lv, vec3_t eye) {
   const int i = (int)fx, j = (int)fz;
   if (i >= lv->pvs_w || j >= lv->pvs_h) return NULL;
   const int cell = j * lv->pvs_w + i;
-  if (eye.y > (float)lv->pvs_ceil[cell]) return NULL;
-  return lv->pvs + cell * lv->pvs_stride;
+  const float ceil = (float)lv->pvs_ceil[cell];
+  if (eye.y <= ceil) return lv->pvs + cell * lv->pvs_stride;
+  if (eye.y <= ceil + lv->pvs_hi) /* the high tier */
+    return lv->pvs + (lv->pvs_w * lv->pvs_h + cell) * lv->pvs_stride;
+  return NULL;
 }
 
 static void draw_level(const level_t *lv, vec3_t eye, float lod) {

@@ -1927,7 +1927,10 @@ PVS_CEIL_R = 2.0      # m: the ceiling is the highest ridable collider this
                       # near (not buildings) ...
 PVS_AIR = 4.0         # m: ... plus this (airs, the camera above the rider).
                       # Only how much is culled depends on it: an eye
-                      # above the ceiling draws every chunk.
+                      # above the ceiling uses the high tier ...
+PVS_HI = 10.0         # m: ... solved again for eyes up to this much
+                      # higher (a big air, the fly-through's camera); above
+                      # that every chunk is drawn.
 PVS_SLAB = 2.0        # m: slopes are cut into steps this long
 PVS_FOV_K = 1.5       # view distance / fog end at the screen's corners (1.42)
 
@@ -2017,8 +2020,9 @@ def chunk_pvs(lv, chunk_keys):
     half that (+ PVS_EPS): then every segment between points within half a
     step sideways of two samples is blocked too, so the result holds (it
     isn't a guess) for any camera under the ceiling. Chunks too far to see
-    (fog) are left in. Returns (rows of bits, ceilings in whole m, cells
-    across, down)."""
+    (fog) are left in. Solved twice: up to the ceiling, and up to PVS_HI
+    m above it (the high tier). Returns (rows of bits, the high tier's
+    rows, ceilings in whole m, cells across, down)."""
     x0, z0 = lv.bounds[0], lv.bounds[1]
     size = PVS_CELL
     cw = int(math.ceil((lv.bounds[2] - x0) / size))
@@ -2041,10 +2045,18 @@ def chunk_pvs(lv, chunk_keys):
                 if cx0 <= f[0] <= cx1 and cz0 <= f[2] <= cz1:
                     top = max(top, f[1])
             ceils.append(min(255, int(math.ceil(top + PVS_AIR))))
+    rows = pvs_solve(cw, chh, size, x0, z0, fog_max, occ, ceils, chunk_keys)
+    rows_hi = pvs_solve(cw, chh, size, x0, z0, fog_max, occ,
+                        [c + PVS_HI for c in ceils], chunk_keys)
+    return rows, rows_hi, ceils, cw, chh
+
+
+def pvs_solve(cw, chh, size, x0, z0, fog_max, occ, ceils, chunk_keys):
+    """tools/pvs.c on one set of ceilings: a row of chunk bits per cell."""
     lines = [f"{cw} {chh} {size!r} {x0!r} {z0!r} {PVS_STEP!r} {fog_max * PVS_FOV_K!r}",
              str(len(occ))]
     lines += [" ".join(repr(float(v)) for v in o) for o in occ]
-    lines.append(" ".join(str(c) for c in ceils))
+    lines.append(" ".join(repr(float(c)) for c in ceils))
     lines.append(str(len(chunk_keys)))
     for _, boxes in chunk_keys:
         lines.append(str(len(boxes)))
@@ -2062,7 +2074,7 @@ def chunk_pvs(lv, chunk_keys):
     rows = [bytes.fromhex(r) for r in res.stdout.split()]
     if len(rows) != cw * chh:
         raise LevelError("PVS solver: wrong output")
-    return rows, ceils, cw, chh
+    return rows
 
 
 def emit_level(lv, out, mesh_names):
@@ -2300,9 +2312,9 @@ def emit_level(lv, out, mesh_names):
             tuple(max(b[i] for b in boxes) for i in range(3, 6))
         chunk_keys.append((key, [whole] + boxes))
     lv.stats.update(chunks=len(chunks), pieces=len(mesh_defs), tris=n_tris)
-    pvs_rows, pvs_ceil = [], []
+    pvs_rows, pvs_hi, pvs_ceil = [], [], []
     if chunk_keys and len(chunk_keys) == len(chunks):
-        pvs_rows, pvs_ceil, pw, ph = chunk_pvs(lv, chunk_keys)
+        pvs_rows, pvs_hi, pvs_ceil, pw, ph = chunk_pvs(lv, chunk_keys)
 
     for sym, piece, prelit in mesh_defs:
         verts = {}
@@ -2351,13 +2363,14 @@ def emit_level(lv, out, mesh_names):
     stride = (len(chunks) + 7) // 8
     if pvs_rows:
         out.append(f"static const uint8_t {p}_pvs[] = {{")
-        for row in pvs_rows:
+        for row in pvs_rows + pvs_hi:  # the high tier after
             out.append("    " + ", ".join(f"0x{b:02X}" for b in row) + ",")
         out.append("};")
         arr(f"{p}_pvs_ceil", 'uint8_t', pvs_ceil)
-        pvs_c = f"{p}_pvs, {p}_pvs_ceil, {pw}, {ph}, {cfloat(PVS_CELL)}, {stride}"
+        pvs_c = (f"{p}_pvs, {p}_pvs_ceil, {pw}, {ph}, {cfloat(PVS_CELL)}, {stride}, "
+                 f"{cfloat(PVS_HI)}")
     else:
-        pvs_c = "NULL, NULL, 0, 0, 0.0f, 0"
+        pvs_c = "NULL, NULL, 0, 0, 0.0f, 0, 0.0f"
     out.append(f"static const lvl_spawn_t {p}_spawns[] = {{")
     for name, x, y, z, yaw in lv.spawns:
         out.append(f"    {{{cstr(name)}, {cfloat(x)}, {cfloat(y)}, {cfloat(z)}, {cfloat(yaw)}}},")

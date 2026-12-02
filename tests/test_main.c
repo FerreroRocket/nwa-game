@@ -2255,7 +2255,9 @@ static void test_pvs_conservative(void) {
               j = (int)((z - lv->z0) / lv->pvs_cell);
     if (i >= lv->pvs_w || j >= lv->pvs_h) continue;
     const float ceil = (float)lv->pvs_ceil[j * lv->pvs_w + i];
-    vec3_t eye = v3(x, 0.5f + RND() * (ceil - 0.5f), z);
+    /* Under the ceiling, or (one view in three) in the high tier. */
+    const float top = k % 3 == 2 ? ceil + lv->pvs_hi : ceil;
+    vec3_t eye = v3(x, 0.5f + RND() * (top - 0.5f), z);
     if (park_in_hole(eye)) eye.y -= RND() * 4.0f;
     if (park_solid(eye, CAM_MARGIN)) continue;
     const float yaw = RND() * 6.2831853f, pitch = (RND() - 0.6f) * 1.2f;

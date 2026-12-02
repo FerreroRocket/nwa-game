@@ -206,11 +206,14 @@ typedef struct {
    * pvs[cell * pvs_stride ..] has bit c (byte c / 8, bit c % 8) set if
    * chunk c can be seen from anywhere in the cell with the eye at most
    * pvs_ceil[cell] m up; a hidden chunk is behind solid from all of it.
-   * Higher, or outside the grid, every chunk may be seen. NULL: none. */
+   * The high tier, rows pvs[(pvs_w * pvs_h + cell) * pvs_stride ..], is
+   * the same for the eye up to pvs_hi m above that. Higher, or outside
+   * the grid, every chunk may be seen. NULL: none. */
   const uint8_t *pvs, *pvs_ceil;
   uint16_t pvs_w, pvs_h;
   float pvs_cell;
   uint16_t pvs_stride;
+  float pvs_hi;
   const lvl_spawn_t *spawns;
   uint8_t n_spawns;
   const lvl_area_t *areas;

@@ -247,7 +247,7 @@ tree at=-299,30 base=3
 # ------------------------------------------------------ mega ramp area
 # Seen from far away: the draw distance opens out here, and distant
 # chunks are drawn simplified (LOD), so the landing shows from the top.
-zone rect=-300,-60,-112,60 fog=40,150 lod=35 blend=25
+zone rect=-300,-60,-112,60 fog=40,150 lod=28 blend=25
 floor rect=-292,-50,-112,58 mat=parkconcrete
 # The way back to the lift: a yellow line from the run-out (south off
 # the ramp, then west) to the lift's yellow pad.

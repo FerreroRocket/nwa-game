@@ -249,10 +249,10 @@ class Visibility(unittest.TestCase):
         rows = [bytes(int(b, 16) for b in re.findall(r"0x([0-9A-F]{2})", line))
                 for line in out.split("k_t_pvs[] = {")[1].split("};")[0].splitlines()
                 if "0x" in line]
-        self.assertEqual(len(rows), 10 * 10)  # 8 m cells
+        self.assertEqual(len(rows), 2 * 10 * 10)  # 8 m cells, two tiers
 
-        def sees(cx, cz, c):
-            row = rows[int((cz + 40) // 8) * 10 + int((cx + 40) // 8)]
+        def sees(cx, cz, c, tier=0):
+            row = rows[tier * 100 + int((cz + 40) // 8) * 10 + int((cx + 40) // 8)]
             return bool(row[c >> 3] >> (c & 7) & 1)
         self.assertFalse(sees(30, 0, west))   # behind the wall
         self.assertFalse(sees(-30, 0, east))
@@ -260,6 +260,12 @@ class Visibility(unittest.TestCase):
         self.assertTrue(sees(30, 30, east))
         ceil = [int(v) for v in re.findall(r"\d+", out.split("k_t_pvs_ceil[] = {")[1].split("};")[0])]
         self.assertLess(max(ceil), 10)        # under the wall's top
+        # The high tier (eyes up to 10 m over the ceiling, ~14 m) sees
+        # over it from near it (from 30 m away the bench is still under
+        # the line over the top).
+        self.assertFalse(sees(12, 0, west))
+        self.assertTrue(sees(12, 0, west, tier=1))
+        self.assertFalse(sees(30, 0, west, tier=1))
 
 
 class Scenery(unittest.TestCase):

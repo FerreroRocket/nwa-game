@@ -832,6 +832,40 @@
   fog level changes (~1260 a frame there). Goldens unchanged; RAM
   99,308 -> 98,156 B. The model now charges the blends (fog_changes, 30
   cycles; +0.2 ms) but never charged the palettes, so it shows a loss.
+- 2026-12-02: **Third and fourth device runs** (after the palette fix):
+  band 15: worst 32 ms at 4920; slow frames 4920/4919 (XF 6, RA 17), the
+  plaza 3972-4014 (XF 7-8, RA 11-14), 4331 (XF 9, RA 11). Band 8: RA at
+  4916-4926 15-19, 3966 18: more triangle-band setups cost, but modestly.
+- 2026-12-02: **Bench fitted to the calculator** (tests/bench.c
+  `k_device`): transform 3.2 us per triangle tested; raster 3.7 us per
+  triangle-band setup, 1.3 us per row, 0.05 us per pixel; the rest scaled
+  to the device's averages (UP 0.2, DE 0.2, FX 3.2, PU 5.7). Fit from
+  the stage times above (20 single frames at 1 ms, the flight's average,
+  one window): rough (rms 1.7 ms raster, 1.0 transform). It gives worst
+  30.9 at 4919 (measured 31-32 there), the plaza ~29.5 and the 84%
+  lowest distance the device showed; the cycle model said 27.5. Not
+  explained: why rows and setup cost so much more than their
+  instructions (no soft float, no 64-bit divide, at most 3 integer
+  divides a row); memory stalls from external flash are the guess.
+- 2026-12-02: **Perf: high PVS tier, shorter far-west LOD, earlier
+  adaptive distance.** (Bench, device fit, camcorder on, worst / average.)
+  Start 30.9 / 20.8. (1) Chunk visibility solved a second time for eyes
+  up to 10 m over each cell's ceiling (level.h pvs_hi); 516 of the
+  flight's 5599 frames were above their ceiling and culled nothing
+  (frame 4330: 2739 -> 2432 triangles tested, its window 28.9 -> 28.4).
+  Worst unchanged (everything in 4919 and the plaza is visible). Image
+  unchanged: goldens identical; test_pvs_conservative now puts a third
+  of its views in the high tier; flash +31 KB (545 KB, 9 sectors).
+  (2) The far-west zone's LOD distance 35 -> 28 m: worst 29.5 (frame
+  4919 out of the top 10). Changes the image: mid-distance ramps and
+  stairs there switch to their simplified pieces sooner (coarser baked
+  shading at 28-35 m): 59 golden frames in backwall_qp, challenge_mega,
+  double_backflip, mega_drop, triple_backflip re-recorded, looked at.
+  (3) Adaptive distance from 28 ms (back under 25; was 30 / 27): worst
+  28.7 at 4920, average 20.7; pulled in for 393 frames, down to 60%. The
+  plaza (~28 ms) is the floor now: near full-detail geometry; the oracle
+  finds 1.7 ms there in chunks that change nothing, not provable from
+  the whole 8 m cell.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -862,7 +896,8 @@ headroom. Milestone 8 (air control, auto-pump, flips, spins), the
 mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 
 To do:
-- **Performance pass on the calculator:** run FLY-THROUGH TEST and send
+- **Performance pass on the calculator (2026-12-02, after the PVS tier /
+  LOD 28 / adaptive 28 ms change):** run FLY-THROUGH TEST and send
   pages 1-3 of its card (summary with the lowest draw distance; time by
   stage over the flight and round the worst frame; the 10 worst frames).
   Frame numbers now match `build/test/bench city --camcorder`. Check:

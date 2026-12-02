@@ -385,9 +385,12 @@
  * the LOD distance are scaled down by ADAPT_DOWN per frame, to at most
  * ADAPT_MIN of the zone's; under ADAPT_FAST_US they come back by ADAPT_UP
  * per frame. Render only: game state never depends on it, and headless
- * runs (replays, goldens, tests) read a zero clock, so it stays at 1. */
-#define ADAPT_SLOW_US 30000u
-#define ADAPT_FAST_US 27000u
+ * runs (replays, goldens, tests) read a zero clock, so it stays at 1.
+ * The threshold is under the 30 ms target (it was 30 / 27 until
+ * 2026-12-02): it can only act after a slow frame, so it has to start
+ * on the frames leading up to the worst. */
+#define ADAPT_SLOW_US 28000u
+#define ADAPT_FAST_US 25000u
 #define ADAPT_DOWN 0.08f
 #define ADAPT_UP 0.01f
 #define ADAPT_MIN 0.5f
