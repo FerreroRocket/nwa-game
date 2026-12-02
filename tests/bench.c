@@ -3,6 +3,7 @@
  * frame's time on the N0120 from the work it does.
  *
  *   build/test/bench [LEVEL] [--csv FILE] [--camcorder] [--around FRAME]...
+ *                    [--no-adapt] [--oracle FRAME]...
  *
  * The renderer and the park count their work (raster.h r_stats_t,
  * park_stat_tests). k_cycles turns the counts into Cortex-M7 cycles: per
@@ -30,7 +31,10 @@
  * flight, over PERF_WIN frames round the worst frame and round each
  * --around frame, and for the PERF_TOP worst frames. The fly-through
  * advances one frame's worth per rendered frame on both, so frame N is the
- * same view here and on the calculator. */
+ * same view here and on the calculator.
+ *
+ * The adaptive draw distance (tuning.h ADAPT_*) is fed each frame's
+ * estimate as the calculator feeds it its clock (--no-adapt: not). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -337,6 +341,7 @@ static void oracle(const model_t *m, double scale, const level_t *lv) {
 int main(int argc, char **argv) {
   const char *level = "city", *csv = NULL;
   int around[8], n_around = 0, oracles[16], n_oracle = 0;
+  bool adapt = true;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--csv") && i + 1 < argc) csv = argv[++i];
     else if (!strcmp(argv[i], "--around") && i + 1 < argc && n_around < 8)
@@ -344,6 +349,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--oracle") && i + 1 < argc && n_oracle < 16)
       oracles[n_oracle++] = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--camcorder")) s_camcorder = true;
+    else if (!strcmp(argv[i], "--no-adapt")) adapt = false;
     else level = argv[i];
   }
 
@@ -371,8 +377,15 @@ int main(int argc, char **argv) {
   static float eye_xz[MAXF][2];
   uint32_t max_queued = 0, dropped = 0;
   work_t worst_w = {0};
+  double prev_ms = 0, min_reach = 1;
+  int pulled = 0;
   while (!game_debug_fly_done() && n < MAXF) {
+    /* The adaptive draw distance reads the last frame's time: here, its
+     * estimate (the calculator: its clock). */
+    game_debug_frame_time(adapt ? (int64_t)(prev_ms * 1000.0) : 0);
     work_t w = frame(0);
+    if (game_debug_reach() < min_reach) min_reach = game_debug_reach();
+    pulled += game_debug_reach() < 1.0f;
     for (int i = 0; i < n_oracle; i++)
       if (oracles[i] == n) {
         printf("  frame %d:\n", n);
@@ -382,6 +395,7 @@ int main(int argc, char **argv) {
         w = work_of((uint32_t)w.tests);
       }
     double ms = cycles(&k_cycles, &w) * scale / 1e6 + PUSH_MS;
+    prev_ms = ms;
     stages(&k_cycles, &w, scale, st_ms[n]);
     st_ms[n][PS_N] = ms;
     {
@@ -424,6 +438,9 @@ int main(int argc, char **argv) {
          s_camcorder ? " (camcorder filter on)" : "", n);
   printf("  estimated N0120 frame: worst %.1f ms (frame %d), average %.1f ms"
          " (limit %.0f)\n", worst, worst_f, n ? sum / n : 0, BENCH_LIMIT_MS);
+  if (adapt)
+    printf("  adaptive draw distance: down to %.0f%%, pulled in for %d frames "
+           "(--no-adapt: off)\n", min_reach * 100.0, pulled);
   printf("  worst frame's work: %.0f tris tested, %.0f queued, %.0f px "
          "scanned, %.0f covered, %.0f written, %.0f park tests\n", worst_w.tris,
          worst_w.queued, worst_w.scanned, worst_w.covered, worst_w.written,

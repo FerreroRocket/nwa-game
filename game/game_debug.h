@@ -28,6 +28,11 @@ void game_debug_fly_view(float eye[3], float look[3]);
 /* Draws only the level chunks whose bit is set (bit c of bits[c / 8]);
  * NULL: all of them (the default). For finding hidden chunks. */
 void game_debug_chunk_filter(const uint8_t *bits);
+/* The frame time the adaptive draw distance (tuning.h ADAPT_*) reads at
+ * the next render, in us, instead of the clock (-1: the clock again); and
+ * the draw distance now (1 = the zone's). */
+void game_debug_frame_time(int64_t us);
+float game_debug_reach(void);
 /* Chunk visibility (level.h pvs) on (the default) or off. */
 void game_debug_pvs(bool on);
 /* During a fly-through: the camera's eye and look-at point, until the next

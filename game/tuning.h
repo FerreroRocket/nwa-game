@@ -379,6 +379,19 @@
 #define CONTACT_PIECE_FAR 6.0f
 #define CONTACT_PIECE_PER_M 0.3f
 
+/* ------------------------------------------------ Adaptive draw distance */
+/* When a frame (updates + render + push, measured) runs over ADAPT_SLOW_US,
+ * the next frames draw less far: fog start, fog end (the far plane) and
+ * the LOD distance are scaled down by ADAPT_DOWN per frame, to at most
+ * ADAPT_MIN of the zone's; under ADAPT_FAST_US they come back by ADAPT_UP
+ * per frame. Render only: game state never depends on it, and headless
+ * runs (replays, goldens, tests) read a zero clock, so it stays at 1. */
+#define ADAPT_SLOW_US 30000u
+#define ADAPT_FAST_US 27000u
+#define ADAPT_DOWN 0.08f
+#define ADAPT_UP 0.01f
+#define ADAPT_MIN 0.5f
+
 /* ---------------------------------------------------- Camcorder filter */
 /* An optional look (pause menu: CAMCORDER, saved), applied per band after
  * rasterising and before the HUD and the push (camcorder.c). All of it is

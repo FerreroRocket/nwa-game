@@ -156,6 +156,9 @@ static struct {
   int frame_ticks;      /* ticks run since the last render */
 
   int band_h;
+  float reach;         /* adaptive draw distance: x the zone's (tuning.h) */
+  float fly_min_reach; /* the fly-through's lowest */
+  int64_t frame_us_override; /* game_debug_frame_time; -1: the clock */
   bool frame_open;     /* a tick ran since the last render */
   uint32_t perf_start; /* start of this frame's first game_update */
 } s;
@@ -232,6 +235,8 @@ void game_init(uint32_t seed) {
   s.cursor = 0;
   s.band_h = BAND_H_DEFAULT > R_BAND_H_MAX ? R_BAND_H_MAX : BAND_H_DEFAULT;
   perf_reset();
+  s.reach = 1.0f;
+  s.frame_us_override = -1;
   s.frame_open = false;
   s.frame_ticks = 0;
   s.perf_start = platform_perf_micros();
@@ -363,6 +368,7 @@ static void start_fly(const level_t *lv) {
   s.state = ST_FLY;
   s.fly_s = 0.0f;
   s.fly_page = 0;
+  s.fly_min_reach = 1.0f;
   perf_fly_start();
   s.fly_done = lv->n_fly < 2;
   if (lv->n_fly) {
@@ -806,6 +812,8 @@ void game_debug_fly_view(float eye[3], float look[3]) {
 bool game_debug_fly_done(void) { return s.fly_done; }
 void game_debug_chunk_filter(const uint8_t *bits) { s_chunk_filter = bits; }
 void game_debug_pvs(bool on) { s_no_pvs = !on; }
+void game_debug_frame_time(int64_t us) { s.frame_us_override = us; }
+float game_debug_reach(void) { return s.reach; }
 void game_debug_view(const float eye[3], const float look[3]) {
   s.fly_eye = v3(eye[0], eye[1], eye[2]);
   s.fly_look = v3(look[0], look[1], look[2]);
@@ -1139,6 +1147,9 @@ static void render_scene(void) {
   }
   float lod;
   zone_fog(s.lv, cam.eye, &cam.fog_start, &cam.fog_end, &lod);
+  cam.fog_start *= s.reach;
+  cam.fog_end *= s.reach;
+  lod *= s.reach;
   cam.fovy_deg = CAM_FOVY_DEG;
   cam.near = CAM_NEAR;
   cam.light_dir = v3(SUN_DIR_X, SUN_DIR_Y, SUN_DIR_Z); /* high, front-left */
@@ -1278,6 +1289,11 @@ static void draw_debug(const surface_t *sf) {
   p = put_uint(text[5], r_stats()->tris_drawn);
   p = put_str(p, " TRI BAND ");
   p = put_uint(p, (uint32_t)s.band_h);
+  if (s.reach < 1.0f) { /* adaptive draw distance pulled in */
+    p = put_str(p, " DIST ");
+    p = put_uint(p, (uint32_t)(s.reach * 100.0f + 0.5f));
+    *p++ = '%';
+  }
   *p = '\0';
   uint32_t ram_static, ram_window;
   platform_ram_info(&ram_static, &ram_window);
@@ -1574,6 +1590,11 @@ static void fly_card(card_text_t *c, char *buf) {
       p = put_uint(p, f->max_tris);
       *p = '\0';
       card_line(c, buf, UI_TEXT);
+      p = put_str(buf, "DRAW DISTANCE DOWN TO ");
+      p = put_uint(p, (uint32_t)(s.fly_min_reach * 100.0f + 0.5f));
+      *p++ = '%';
+      *p = '\0';
+      card_line(c, buf, UI_TEXT);
       platform_ram_info(&ram_static, &ram_window);
       p = put_str(buf, "RAM ");
       p = put_uint(p, (ram_static + 1023) / 1024);
@@ -1856,8 +1877,24 @@ static void emit_band(const surface_t *band_in, void *ctx) {
   present_band(band, s.camcorder);
 }
 
+/* Adaptive draw distance (tuning.h ADAPT_*), from the last frame's time. */
+static void adapt_reach(void) {
+  const uint32_t us = s.frame_us_override >= 0 ? (uint32_t)s.frame_us_override
+                                               : perf_last_total();
+  if (us > ADAPT_SLOW_US) {
+    s.reach -= ADAPT_DOWN;
+    if (s.reach < ADAPT_MIN) s.reach = ADAPT_MIN;
+  } else if (us < ADAPT_FAST_US && s.reach < 1.0f) {
+    s.reach += ADAPT_UP;
+    if (s.reach > 1.0f) s.reach = 1.0f;
+  }
+}
+
 void game_render(void) {
   if (s.state == ST_FLY && s.fly_done) s.card = CARD_FLY;
+  adapt_reach();
+  if (s.state == ST_FLY && !s.fly_done && s.reach < s.fly_min_reach)
+    s.fly_min_reach = s.reach;
   if (!s.frame_open) s.perf_start = platform_perf_micros();
   uint32_t t0 = platform_perf_micros();
   render_scene();

@@ -2291,6 +2291,37 @@ static void test_pvs_conservative(void) {
   park_set_level(&k_level_lab);
 }
 
+/* Adaptive draw distance (tuning.h ADAPT_*): slow frames pull fog and LOD
+ * in, down to ADAPT_MIN, and fast ones bring them back to exactly the
+ * zone's (the same image as before). */
+static void test_adaptive_reach(void) {
+  static color_t ref[FB_H][FB_W], fb[FB_H][FB_W];
+  (game_init)(0);
+  game_set_camcorder(false);
+  game_debug_fly("city");
+  for (int f = 0; f < 600; f++) {
+    game_frame(0);
+    game_render();
+  }
+  CHECK(render_game(ref) && game_debug_reach() == 1.0f);
+  const uint32_t tris = r_stats()->tris_queued;
+  game_debug_frame_time(ADAPT_SLOW_US + 5000);
+  CHECK(render_game(fb) && game_debug_reach() < 1.0f);
+  for (int i = 0; i < 40; i++) render_game(fb);
+  CHECK(game_debug_reach() == ADAPT_MIN);
+  CHECK(r_stats()->tris_queued < tris);
+  CHECK(memcmp(ref, fb, sizeof fb) != 0);
+  game_debug_frame_time(ADAPT_FAST_US + 1000); /* in between: holds */
+  render_game(fb);
+  CHECK(game_debug_reach() == ADAPT_MIN);
+  game_debug_frame_time(0);
+  for (int i = 0; i < 200; i++) render_game(fb);
+  CHECK(game_debug_reach() == 1.0f);
+  CHECK(memcmp(ref, fb, sizeof fb) == 0);
+  game_debug_frame_time(-1);
+  park_set_level(&k_level_lab);
+}
+
 /* The camcorder filter through bands of h rows, as the game runs it:
  * camfx_prepare (the glitch), an overlay drawn (a panel, if hud: marked in
  * the mask), then camfx_row per row into a 2x frame; work keeps the
@@ -4485,6 +4516,7 @@ int main(int argc, char **argv) {
   s_only = argc > 1 ? argv[1] : NULL;
   RUN(test_upscale);
   RUN(test_pvs_conservative);
+  RUN(test_adaptive_reach);
   RUN(test_png_checksums);
   RUN(test_png_file);
   RUN(test_replay_parse);

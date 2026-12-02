@@ -756,6 +756,21 @@
   that Gouraud pays per 4-pixel span; that divide is step 5's). Far
   Gouraud is already flat beyond R_GOURAUD_FAR (16 m). Both left as
   they were; no output change.
+- 2026-12-02: **Perf step 4: adaptive draw distance** (tuning.h `ADAPT_*`,
+  game.c `adapt_reach`). A frame (updates + render + push, the clock)
+  over 30 ms scales the next frame's fog start, fog end (far plane) and
+  LOD distance down 8%, to at most 50% of the zone's; under 27 ms they
+  come back 1% a frame (0.5 -> 1 in ~1.7 s). Render only; headless runs
+  read a zero clock, so goldens and replays never adapt (all goldens
+  unchanged). Readout: `DIST 85%` on the triangle line while pulled in;
+  the fly-through card: `DRAW DISTANCE DOWN TO n%`. The bench feeds it
+  its own estimate (`--no-adapt`: off). **Bench, camcorder on:** it
+  pulls in to 92% for 20 frames; worst 30.1 -> 30.1 (frame 4920 is
+  near-geometry overdraw: fog distance hardly touches it; its window
+  27.6 -> 27.2), average unchanged 22.0. Held at 50% the whole flight:
+  worst 28.4, average 20.0: what it can give the calculator, whose worst
+  frames ran ~4 ms over the model's (36 vs 32.2 before this pass) and so
+  will trip it more. Test `test_adaptive_reach`.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
