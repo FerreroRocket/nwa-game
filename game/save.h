@@ -21,9 +21,16 @@ typedef struct {
                                       0 = none) */
   uint32_t best_combo;             /* best combo landed, any mode */
   uint32_t best_session;           /* best free-skate score */
+  uint32_t options;                /* SAVE_OPT_* bits (version 2 on) */
 } save_t;
 
-#define SAVE_VERSION 1
+/* Options kept in the save. A fresh save (save_clear) has the defaults:
+ * camcorder on. */
+#define SAVE_OPT_CAMCORDER (1u << 0) /* the camcorder filter is on */
+
+/* Version 2 added `options`; a version 1 record still loads (with the
+ * default options) and is replaced by a version 2 one on the next save. */
+#define SAVE_VERSION 2
 
 typedef enum {
   SAVE_OK,      /* loaded */
@@ -32,15 +39,17 @@ typedef enum {
   SAVE_NEWER,   /* from a newer version: fresh, and left as it is */
 } save_status_t;
 
-/* Fresh: nothing done. */
+/* Fresh: nothing done, default options. */
 void save_clear(save_t *sv);
 /* Loads the stored record into sv (fresh unless SAVE_OK). */
 save_status_t save_load(save_t *sv);
 /* Stores sv; false if the platform couldn't. */
 bool save_store(const save_t *sv);
 
-/* Encoding, exposed for tests. buf needs SAVE_BYTES. */
-#define SAVE_BYTES (4 + 2 + 2 + 4 * (1 + SAVE_CHALLENGES + 2) + 4)
+/* Encoding, exposed for tests. buf needs SAVE_BYTES (a version 1
+ * record is SAVE_BYTES_V1). */
+#define SAVE_BYTES (4 + 2 + 2 + 4 * (1 + SAVE_CHALLENGES + 3) + 4)
+#define SAVE_BYTES_V1 (SAVE_BYTES - 4)
 void save_encode(const save_t *sv, uint8_t buf[SAVE_BYTES]);
 bool save_decode(save_t *sv, const uint8_t *buf, uint32_t len);
 /* What a stored buffer is (save_decode is SAVE_OK only). */

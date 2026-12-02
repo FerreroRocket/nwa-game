@@ -5,6 +5,7 @@
 
 #include <math.h>
 
+#include "../game/camcorder.h"
 #include "../game/camera.h"
 #include "../game/flick.h"
 #include "../game/game.h"
@@ -32,7 +33,10 @@
 
 /* The physics tests run in the lab: skip the title screen straight into
  * it. (game_init)(seed) is the real thing, starting at the title. */
-#define game_init(seed) ((game_init)(seed), (void)game_start_level("lab"))
+/* Tests start in the lab with the camcorder filter off (its default is
+ * on), so their images are the plain renderer's. */
+#define game_init(seed) \
+  ((game_init)(seed), game_set_camcorder(false), (void)game_start_level("lab"))
 
 static int s_failures, s_checks;
 
@@ -55,6 +59,9 @@ uint32_t platform_save_read(void *buf, uint32_t max) {
 }
 
 const char *platform_save_where(void) { return "TESTS"; }
+/* The scanline setting the game asked for last. */
+static int s_scan = -1;
+void platform_set_scanlines(int quarters) { s_scan = quarters; }
 bool platform_save_write(const void *buf, uint32_t len) {
   if (len > PLATFORM_SAVE_MAX) return false;
   memcpy(s_save_store, buf, len);
@@ -103,13 +110,33 @@ static void test_upscale(void) {
   static color_t screen[SCREEN_W * SCREEN_H];
   for (int y = 0; y < FB_H; y++)
     for (int x = 0; x < FB_W; x++) fb[y][x] = (color_t)(y * FB_W + x);
-  upscale_frame((const color_t(*)[FB_W])fb, screen);
+  upscale_frame((const color_t(*)[FB_W])fb, screen, 0);
   int bad = 0;
   for (int y = 0; y < SCREEN_H; y++)
     for (int x = 0; x < SCREEN_W; x++)
       if (screen[y * SCREEN_W + x] != fb[y / SCREEN_SCALE][x / SCREEN_SCALE])
         bad++;
   CHECK(bad == 0);
+  /* Scanlines: the last panel row of each screen row is dimmed by k
+   * quarters, per channel (c - k * floor(c / 4)); the others as before. */
+  for (int k = 1; k <= 3; k++) {
+    for (int y = 0; y < FB_H; y++)
+      for (int x = 0; x < FB_W; x++)
+        fb[y][x] = (color_t)((y * 977 + x * 131) * 2654435761u >> 16);
+    upscale_frame((const color_t(*)[FB_W])fb, screen, k);
+    bad = 0;
+    for (int y = 0; y < SCREEN_H; y++)
+      for (int x = 0; x < SCREEN_W; x++) {
+        uint32_t p = fb[y / SCREEN_SCALE][x / SCREEN_SCALE], want = p;
+        if (y % SCREEN_SCALE == SCREEN_SCALE - 1) {
+          uint32_t r = p >> 11, g = (p >> 5) & 63, b = p & 31;
+          r -= k * (r / 4), g -= k * (g / 4), b -= k * (b / 4);
+          want = r << 11 | g << 5 | b;
+        }
+        bad += screen[y * SCREEN_W + x] != want;
+      }
+    CHECK(bad == 0);
+  }
 }
 
 static void test_png_checksums(void) {
@@ -1850,6 +1877,28 @@ static void test_save(void) {
   CHECK(rejected == SAVE_BYTES);
   CHECK(!save_decode(&b, buf, SAVE_BYTES - 1) && b.done == 0);
   CHECK(!save_decode(&b, buf, 0));
+  /* Options round trip. */
+  a.options = SAVE_OPT_CAMCORDER;
+  save_encode(&a, buf);
+  CHECK(save_decode(&b, buf, SAVE_BYTES) && b.options == SAVE_OPT_CAMCORDER);
+  a.options = 0;
+  save_encode(&a, buf);
+  /* A version 1 record (no options) still loads, with the default
+   * options (camcorder on). */
+  {
+    uint8_t v1[SAVE_BYTES_V1];
+    memcpy(v1, buf, SAVE_BYTES_V1 - 4); /* header + all but the options */
+    v1[4] = 1, v1[5] = 0;
+    v1[6] = (uint8_t)(SAVE_BYTES_V1 - 12), v1[7] = 0;
+    uint32_t crc = save_crc32(v1, SAVE_BYTES_V1 - 4);
+    for (int i = 0; i < 4; i++)
+      v1[SAVE_BYTES_V1 - 4 + i] = (uint8_t)(crc >> (8 * i));
+    b.options = 99;
+    CHECK(save_decode(&b, v1, SAVE_BYTES_V1) && b.done == 0x5u &&
+          b.best_session == 77777 && b.options == SAVE_OPT_CAMCORDER);
+    CHECK(save_check(v1, SAVE_BYTES_V1) == SAVE_OK);
+    CHECK(!save_decode(&b, v1, SAVE_BYTES)); /* wrong length for v1 */
+  }
   /* Through the platform: missing, garbage, then a real one. */
   s_save_len = 0;
   CHECK(save_load(&b) == SAVE_MISSING && b.done == 0);
@@ -1869,6 +1918,11 @@ static void test_save(void) {
  * quits. */
 static void test_title_and_pause(void) {
   s_save_len = 0;
+  /* The key that launched the app, still held at startup, selects
+   * nothing on the title (it used to start free skate). */
+  (game_init)(0);
+  for (int i = 0; i < 10; i++) CHECK(game_update(BTN_OK | BTN_EXE));
+  CHECK(game_state() == 0);
   (game_init)(0);
   CHECK(game_state() == 0); /* title */
   CHECK(game_update(0));
@@ -1902,6 +1956,152 @@ static void test_title_and_pause(void) {
     frames++;
   }
   CHECK(game_debug_fly_done() && frames > 100);
+  park_set_level(&k_level_lab);
+}
+
+/* The camcorder filter (camcorder.c) on its own: the same image whatever
+ * the band height (with a tracking glitch on screen too), deterministic for
+ * a tick, new grain each tick, darker corners; the glitch only moves rows
+ * sideways. */
+static void test_camcorder_filter(void) {
+  static color_t src[FB_H][FB_W], ref[FB_H][FB_W], fb[FB_H][FB_W];
+  camfx_init();
+  /* A tick with a glitch on screen, and one without. */
+  uint32_t t_wob = 0, t_calm = 0;
+  bool found_wob = false, found_calm = false;
+  for (uint32_t t = 0; t < 120 * TICK_HZ && !(found_wob && found_calm); t++) {
+    camfx_frame(t);
+    int n = 0;
+    for (int y = 0; y < FB_H; y++) n += camfx_wobble_row(y) != 0;
+    if (n > 4 && !found_wob) t_wob = t, found_wob = true;
+    if (n == 0 && !found_calm) t_calm = t, found_calm = true;
+  }
+  CHECK(found_wob && found_calm);
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++)
+      src[y][x] = (color_t)((y * 977 + x * 131) * 2654435761u >> 16);
+  const uint32_t ticks[2] = {t_calm, t_wob};
+  for (int i = 0; i < 2; i++) {
+    for (int h = 1; h <= FB_H; h++) {
+      camfx_frame(ticks[i]);
+      memcpy(h == 1 ? ref : fb, src, sizeof src);
+      for (int y0 = 0; y0 < FB_H; y0 += h) {
+        surface_t band = {&(h == 1 ? ref : fb)[y0][0], y0,
+                          y0 + h <= FB_H ? h : FB_H - y0};
+        camfx_band(&band);
+      }
+      if (h > 1) CHECK(memcmp(ref, fb, sizeof fb) == 0);
+    }
+    CHECK(camfx_stats()->px == FB_W * FB_H);
+    CHECK((camfx_stats()->rows_shifted > 0) == (i == 1));
+  }
+  /* The glitch only moves rows sideways: against the same tick graded
+   * without it, each row is the same, shifted by camfx_wobble_row (the
+   * gap filled), except the line of snow (at most 2 rows). */
+  camfx_frame(t_wob);
+  int shift[FB_H], moved = 0;
+  for (int y = 0; y < FB_H; y++) moved += (shift[y] = camfx_wobble_row(y)) != 0;
+  memcpy(fb, src, sizeof src);
+  surface_t all = {&fb[0][0], 0, FB_H};
+  camfx_band(&all);
+  camfx_debug_no_wobble();
+  memcpy(ref, src, sizeof src);
+  surface_t r = {&ref[0][0], 0, FB_H};
+  camfx_band(&r);
+  int bad_rows = 0;
+  for (int y = 0; y < FB_H; y++) {
+    int sh = shift[y], bad = 0;
+    for (int x = 0; x < FB_W; x++) {
+      int sx = x - sh;
+      bad += sx >= 0 && sx < FB_W && fb[y][x] != ref[y][sx];
+    }
+    bad_rows += bad > 0;
+  }
+  CHECK(moved > 4 && bad_rows <= 2);
+  /* New grain each tick, the same for the same tick. */
+  camfx_frame(t_calm);
+  memcpy(ref, src, sizeof src);
+  camfx_band(&r);
+  camfx_frame(t_calm + 2);
+  memcpy(fb, src, sizeof src);
+  camfx_band(&all);
+  CHECK(memcmp(ref, fb, sizeof fb) != 0);
+  /* Vignette: a flat grey frame comes out darker in the corners. */
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) fb[y][x] = RGB565(128, 128, 128);
+  camfx_frame(t_calm);
+  camfx_band(&all);
+  uint32_t mid = 0, corner = 0;
+  for (int y = 0; y < 8; y++)
+    for (int x = 0; x < 8; x++) {
+      mid += fb[56 + y][76 + x] >> 11;
+      corner += fb[y][x] >> 11;
+      corner += fb[FB_H - 1 - y][FB_W - 1 - x] >> 11;
+    }
+  CHECK(corner / 2 < mid * 3 / 4);
+}
+
+/* Pause -> CAMCORDER (just above QUIT TO TITLE) -> OK, then resume. */
+static void toggle_camcorder(void) {
+  game_frame(0);
+  game_frame(BTN_BACK);
+  game_frame(0);
+  game_frame(BTN_UP);
+  game_frame(0);
+  game_frame(BTN_UP);
+  game_frame(0);
+  game_frame(BTN_OK);
+  CHECK(game_state() == 2); /* toggled in place: still in the menu */
+  game_frame(BTN_BACK);     /* resume */
+  CHECK(game_state() == 1);
+  game_frame(0);
+}
+
+/* The camcorder filter is on by default (no save, or a version 1 save);
+ * the pause menu's CAMCORDER item toggles it and the choice is saved and
+ * kept over the default at the next start. On, the frame shows REC and
+ * asks for scanlines; off, it's the plain image. */
+static void test_camcorder_option(void) {
+  static color_t off[FB_H][FB_W], on[FB_H][FB_W];
+  save_t sv;
+  s_save_len = 0;
+  (game_init)(0); /* fresh: on */
+  CHECK(game_save()->options & SAVE_OPT_CAMCORDER);
+  CHECK(game_update(0));
+  CHECK(game_update(BTN_OK)); /* SKATE */
+  game_frame(0);
+  CHECK(render_game(on) && s_scan == VHS_SCANLINE);
+  /* The red REC dot, bottom left (it blinks: on in the first half
+   * second of each). */
+  int red = 0;
+  for (int y = FB_H - 12; y < FB_H; y++)
+    for (int x = 0; x < 10; x++) red += on[y][x] == RGB565(240, 40, 30);
+  CHECK(red > 0);
+  toggle_camcorder(); /* off, saved */
+  CHECK(!(game_save()->options & SAVE_OPT_CAMCORDER));
+  CHECK(save_load(&sv) == SAVE_OK && !(sv.options & SAVE_OPT_CAMCORDER));
+  CHECK(render_game(off) && s_scan == 0);
+  CHECK(memcmp(off, on, sizeof on) != 0);
+  /* Saved off stays off at the next start. */
+  (game_init)(0);
+  CHECK(!(game_save()->options & SAVE_OPT_CAMCORDER));
+  game_update(0);
+  game_update(BTN_OK);
+  game_frame(0);
+  CHECK(render_game(off) && s_scan == 0);
+  toggle_camcorder(); /* on again, saved */
+  CHECK(save_load(&sv) == SAVE_OK && (sv.options & SAVE_OPT_CAMCORDER));
+  CHECK(render_game(on) && s_scan == VHS_SCANLINE);
+  (game_init)(0);
+  CHECK(game_save()->options & SAVE_OPT_CAMCORDER);
+  /* game_set_camcorder (desktop replays): off for the run, not saved. */
+  game_set_camcorder(false);
+  game_update(0);
+  game_update(BTN_OK);
+  game_frame(0);
+  CHECK(render_game(off) && s_scan == 0);
+  CHECK(save_load(&sv) == SAVE_OK && (sv.options & SAVE_OPT_CAMCORDER));
+  s_save_len = 0;
   park_set_level(&k_level_lab);
 }
 
@@ -3954,6 +4154,8 @@ int main(int argc, char **argv) {
   RUN(test_quick_reset);
   RUN(test_replay_grinds_bails);
   RUN(test_save);
+  RUN(test_camcorder_filter);
+  RUN(test_camcorder_option);
   RUN(test_calculator_save_store);
   RUN(test_newer_save_kept);
   RUN(test_title_and_pause);

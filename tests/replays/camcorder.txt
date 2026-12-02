@@ -1,0 +1,22 @@
+# Camcorder filter on through the pause menu (BACK, UP UP to CAMCORDER,
+# OK, BACK to resume), then a ride in the city: grain, vignette, grade,
+# REC and timecode; a tracking glitch rolls up the screen at frames 25-46;
+# the final 2x shot has the scanlines.
+start city
+2 BACK down
+3 BACK up
+5 UP down
+6 UP up
+8 UP down
+9 UP up
+11 OK down
+12 OK up
+14 BACK down
+15 BACK up
+18 OK down
+30 OK up
+40 OK down
+52 OK up
+55 LEFT down
+70 LEFT up
+80 end

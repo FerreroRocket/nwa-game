@@ -70,6 +70,13 @@ uint32_t platform_perf_micros(void);
  * valid during the call. */
 void platform_present_rows(int y, int h, const color_t *rows);
 
+/* Scanlines in the SCREEN_SCALE x scale-up: from the next
+ * platform_present_rows on, the last panel row of every screen row is
+ * dimmed by `quarters` quarters of its brightness (0 = off, 1..3). Both
+ * backends scale with the shared upscale_row(), so desktop screenshots
+ * match the calculator. The game sets it every frame. */
+void platform_set_scanlines(int quarters);
+
 /* For the debug readout: the app's static RAM (.data + .bss) and the whole
  * RAM window the firmware gave it (static + heap), in bytes. On the
  * calculator the window is the real one: the .nwa is linked at install time

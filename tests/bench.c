@@ -2,7 +2,7 @@
  * fly-through the title menu runs on the calculator) and estimates each
  * frame's time on the N0120 from the work it does.
  *
- *   build/test/bench [LEVEL] [--csv FILE]
+ *   build/test/bench [LEVEL] [--csv FILE] [--camcorder]
  *
  * The renderer and the park count their work (raster.h r_stats_t,
  * park_stat_tests). k_cycles turns the counts into Cortex-M7 cycles: per
@@ -19,11 +19,16 @@
  * (title menu, FLY-THROUGH TEST), which times every frame with its clock.
  * Exits 1 if the worst frame is over BENCH_LIMIT_MS, the queue peaks above
  * R_TRIS_HEADROOM of R_MAX_TRIS, or a triangle was
- * dropped. */
+ * dropped.
+ *
+ * --camcorder flies with the camcorder filter on (camcorder.c): its work
+ * (pixels graded, rows shifted) and the scanlines in the push's scale-up
+ * are added with the same scale, and reported separately. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../game/camcorder.h"
 #include "../game/game.h"
 #include "../game/game_debug.h"
 #include "../game/park.h"
@@ -36,7 +41,7 @@
 /* Estimated Cortex-M7 cycles per unit of work. */
 typedef struct {
   double fixed, verts, tris, meshes, queued, fills, scanned, covered, tests,
-      written;
+      written, fx_px, fx_rows, fx_shifted, scan_rows;
 } model_t;
 static const model_t k_cycles = {
     /* fixed: per frame. 8 band clears (2400 colours + 4800 B of z each,
@@ -66,6 +71,20 @@ static const model_t k_cycles = {
     40,
     /* written: won the depth test: the fog level (a divide), two stores */
     25,
+    /* fx_px: camcorder grain + vignette + grade, per pixel: 20
+     * instructions (arm-none-eabi-gcc 15.2 -Os: an LCG step, a noise
+     * byte, three table lookups, the store, the loop), no spills; taken
+     * as 1 cycle each (no dual issue counted) */
+    20,
+    /* fx_rows: per row: the row's hash, up to 31 vignette spans (a call
+     * and setup each) */
+    500,
+    /* fx_shifted: a row the tracking glitch moves: the sine, a 320 B
+     * memmove, the gap fill */
+    300,
+    /* scan_rows: per screen row, the scanline in the push's scale-up: 160
+     * dimmed pixels (11 instructions each) instead of a 640 B memcpy */
+    1700,
 };
 /* --------------------------------------------------- platform stubs ---- */
 
@@ -79,6 +98,7 @@ uint32_t platform_save_read(void *buf, uint32_t max) {
   return 0;
 }
 const char *platform_save_where(void) { return "TESTS"; }
+void platform_set_scanlines(int quarters) { (void)quarters; }
 bool platform_save_write(const void *buf, uint32_t len) {
   (void)buf, (void)len;
   return true;
@@ -86,18 +106,27 @@ bool platform_save_write(const void *buf, uint32_t len) {
 
 typedef struct {
   double verts, tris, meshes, queued, fills, scanned, covered, tests,
-      written;
+      written, fx_px, fx_rows, fx_shifted, scan_rows;
 } work_t;
+
+/* The camcorder filter's share. */
+static double fx_cycles(const model_t *m, const work_t *w) {
+  return m->fx_px * w->fx_px + m->fx_rows * w->fx_rows +
+         m->fx_shifted * w->fx_shifted + m->scan_rows * w->scan_rows;
+}
 
 static double cycles(const model_t *m, const work_t *w) {
   return m->fixed + m->verts * w->verts + m->tris * w->tris +
          m->meshes * w->meshes + m->queued * w->queued + m->fills * w->fills +
          m->scanned * w->scanned + m->covered * w->covered +
-         m->tests * w->tests + m->written * w->written;
+         m->tests * w->tests + m->written * w->written + fx_cycles(m, w);
 }
 
 /* One frame of whatever the game is doing: two ticks, then the render.
  * Returns its work. */
+static bool s_camcorder; /* --camcorder */
+static bool s_fx_on;     /* the filter is on (not in the calibration) */
+
 static work_t frame(buttons_t held) {
   park_stat_tests = 0;
   for (int t = 0; t < TICKS_PER_FRAME; t++) game_update(held);
@@ -106,7 +135,14 @@ static work_t frame(buttons_t held) {
   const r_stats_t *st = r_stats();
   work_t w = {st->verts, st->tris_tested, st->meshes, st->tris_queued,
               st->fills, st->px_scanned, st->pixels_covered, tests,
-              st->px_written};
+              st->px_written, 0, 0, 0, 0};
+  if (s_fx_on) {
+    const camfx_stats_t *fx = camfx_stats();
+    w.fx_px = fx->px;
+    w.fx_rows = fx->px / FB_W;
+    w.fx_shifted = fx->rows_shifted;
+    w.scan_rows = FB_H;
+  }
   return w;
 }
 
@@ -116,11 +152,14 @@ int main(int argc, char **argv) {
   const char *level = "city", *csv = NULL;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--csv") && i + 1 < argc) csv = argv[++i];
+    else if (!strcmp(argv[i], "--camcorder")) s_camcorder = true;
     else level = argv[i];
   }
 
-  /* The device scale: the lab's start view on the calculator. */
+  /* The device scale: the lab's start view on the calculator (measured
+   * without the camcorder filter, which defaults to on). */
   game_init(0);
+  game_set_camcorder(false);
   if (!game_start_level("lab")) return 2;
   work_t lab = frame(0);
   double lab_cycles = cycles(&k_cycles, &lab);
@@ -128,6 +167,9 @@ int main(int argc, char **argv) {
 
   game_init(0);
   game_debug_fly(level);
+  game_set_camcorder(s_camcorder);
+  s_fx_on = s_camcorder;
+  double fx_worst = 0, fx_sum = 0;
   FILE *out = csv ? fopen(csv, "w") : NULL;
   if (out) fprintf(out, "frame,est_ms,tris,queued,scanned,covered,tests,eye_x,eye_z\n");
   double worst = 0, sum = 0;
@@ -137,6 +179,9 @@ int main(int argc, char **argv) {
   while (!game_debug_fly_done() && n < 100000) {
     work_t w = frame(0);
     double ms = cycles(&k_cycles, &w) * scale / 1e6 + PUSH_MS;
+    double fx_ms = fx_cycles(&k_cycles, &w) * scale / 1e6;
+    if (fx_ms > fx_worst) fx_worst = fx_ms;
+    fx_sum += fx_ms;
     const r_stats_t *st = r_stats();
     if (st->tris_queued > max_queued) max_queued = st->tris_queued;
     dropped += st->tris_dropped;
@@ -156,13 +201,18 @@ int main(int argc, char **argv) {
     n++;
   }
   if (out) fclose(out);
-  printf("bench %s: %d frames along the fly path\n", level, n);
+  printf("bench %s%s: %d frames along the fly path\n", level,
+         s_camcorder ? " (camcorder filter on)" : "", n);
   printf("  estimated N0120 frame: worst %.1f ms (frame %d), average %.1f ms"
          " (limit %.0f)\n", worst, worst_f, n ? sum / n : 0, BENCH_LIMIT_MS);
   printf("  worst frame's work: %.0f tris tested, %.0f queued, %.0f px "
          "scanned, %.0f covered, %.0f written, %.0f park tests\n", worst_w.tris,
          worst_w.queued, worst_w.scanned, worst_w.covered, worst_w.written,
          worst_w.tests);
+  if (s_camcorder)
+    printf("  camcorder filter: %.2f ms a frame (worst %.2f; scanlines %.2f of "
+           "it), included above\n", n ? fx_sum / n : 0, fx_worst,
+           k_cycles.scan_rows * FB_H * scale / 1e6);
   printf("  triangle queue: peak %u of R_MAX_TRIS %d, %u dropped\n",
          max_queued, R_MAX_TRIS, dropped);
   printf("  (scale: the lab start view, %.0f tris tested, %.0f px covered, "

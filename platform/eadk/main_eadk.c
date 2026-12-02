@@ -129,9 +129,13 @@ static buttons_t read_buttons(void) {
   return held;
 }
 
+static int s_scan;
+
+void platform_set_scanlines(int quarters) { s_scan = quarters; }
+
 void platform_present_rows(int y, int h, const color_t *rows) {
   for (int i = 0; i < h; i++) {
-    upscale_row(rows + i * FB_W, s_row);
+    upscale_row(rows + i * FB_W, s_row, s_scan);
     eadk_rect_t rect = {0, (uint16_t)((y + i) * SCREEN_SCALE), SCREEN_W,
                         SCREEN_SCALE};
     eadk_display_push_rect(rect, s_row);

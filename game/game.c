@@ -36,6 +36,9 @@
  *   SHIFT  toggle the debug readout (ms per frame: render and display push;
  *          speed and grounded/airborne; triangles; band height; RAM)
  *   ALPHA  cycle the band height (8, 15 or 20 rows; the image is the same)
+ * The pause menu's CAMCORDER item turns the camcorder look on or off
+ * (camcorder.c: grain, vignette, grade, tracking wobble, scanlines; REC
+ * and a timecode on the HUD); on by default, the choice kept in the save.
  * Menus: UP/DOWN choose, OK selects, BACK goes back. Riding through a
  * challenge marker (the floating diamonds) shows its name in a small
  * banner; stopping in it opens its intro card, and so does the pause
@@ -49,6 +52,7 @@
 
 #include <stddef.h>
 
+#include "camcorder.h"
 #include "camera.h"
 #include "challenge.h"
 #include "game_debug.h"
@@ -132,6 +136,8 @@ static struct {
   chal_t chal;
   save_t save;
   bool save_locked;   /* the stored save is from a newer version */
+  bool camcorder;     /* the camcorder filter is on (saved option) */
+  uint32_t rec_ticks; /* ticks of play: the camcorder's timecode */
   uint32_t respawns_seen;
   uint32_t airs_seen;
   uint32_t seed;
@@ -201,7 +207,11 @@ static void move_to_spawn(int spawn) {
 
 void game_init(uint32_t seed) {
   s.debug = false;
-  s.prev = 0;
+  /* Keys already down at startup count as held, not pressed: the OK or
+   * EXE that opened the app from the calculator's home screen is still
+   * down on the first tick, and would select SKATE on the title. They
+   * act again once released. */
+  s.prev = ~(buttons_t)0;
   s.ticks = 0;
   s.seed = seed;
   /* The skater's random state (balance wobble, bail scatter) comes only
@@ -210,6 +220,9 @@ void game_init(uint32_t seed) {
   /* A missing or corrupt save just starts fresh; one from a newer version
    * of the game starts fresh too, and is left alone. */
   s.save_locked = save_load(&s.save) == SAVE_NEWER;
+  s.camcorder = (s.save.options & SAVE_OPT_CAMCORDER) != 0;
+  s.rec_ticks = 0;
+  camfx_init();
   /* The title screen shows the city behind it. */
   start_session(&k_level_city, 0);
   s.state = ST_TITLE;
@@ -221,6 +234,8 @@ void game_init(uint32_t seed) {
   s.frame_open = false;
   s.perf_start = platform_perf_micros();
 }
+
+void game_set_camcorder(bool on) { s.camcorder = on; }
 
 bool game_start_level(const char *name) {
   /* "level" or "level:spawn" */
@@ -239,6 +254,7 @@ bool game_start_level(const char *name) {
   int sp = spawn ? level_spawn(lv, spawn) : 0;
   if (sp < 0) return false;
   start_session(lv, sp);
+  s.prev = 0; /* replays and tests: keys act from the first tick */
   return true;
 }
 
@@ -254,6 +270,7 @@ enum {
   ACT_CHALLENGES,
   ACT_TRAVEL,
   ACT_END,
+  ACT_CAMCORDER,
   ACT_QUIT
 };
 
@@ -278,6 +295,8 @@ static int menu_items(const char *items[], int acts[], int max) {
       acts[n] = ACT_CHALLENGES, items[n++] = "CHALLENGES";
       acts[n] = ACT_TRAVEL, items[n++] = "TRAVEL";
       if (s.chal.active >= 0) acts[n] = ACT_END, items[n++] = "END CHALLENGE";
+      acts[n] = ACT_CAMCORDER;
+      items[n++] = s.camcorder ? "CAMCORDER: ON" : "CAMCORDER: OFF";
       acts[n] = ACT_QUIT, items[n++] = "QUIT TO TITLE";
       break;
     case MENU_CHALLENGES:
@@ -401,6 +420,12 @@ static bool menu_select(void) {
         case ACT_END:
           chal_stop(&s.chal);
           s.state = ST_PLAY;
+          break;
+        case ACT_CAMCORDER: /* toggles in place; the menu stays open */
+          s.camcorder = !s.camcorder;
+          if (s.camcorder) s.save.options |= SAVE_OPT_CAMCORDER;
+          else s.save.options &= ~SAVE_OPT_CAMCORDER;
+          store_save();
           break;
         default:
           quit_to_title();
@@ -732,6 +757,7 @@ bool game_update(buttons_t held) {
         open_menu(MENU_PAUSE);
         return true;
       }
+      s.rec_ticks++;
       update_play(held, pressed);
       return true;
   }
@@ -1521,9 +1547,37 @@ static void draw_gap_popup(const surface_t *sf) {
   centred_text(sf, HUD_POPUP_Y - 9, buf, UI_GOOD);
 }
 
-/* Each finished band: overlay, then straight to the display. */
+/* Camcorder HUD: a blinking red dot and REC bottom left (STBY while
+ * paused), the tape's timecode H:MM:SS:FF bottom right (frames at 30). */
+static void draw_rec(const surface_t *sf) {
+  const int y = FB_H - 9;
+  if (s.state == ST_PLAY) {
+    if (s.rec_ticks % TICK_HZ < TICK_HZ / 2) {
+      fill_rect(sf, 4, y, 5, 5, RGB565(16, 20, 28));
+      fill_rect(sf, 3, y - 1, 5, 5, RGB565(240, 40, 30));
+    }
+    shadow_text(sf, 11, y, "REC", RGB565(255, 255, 255));
+  } else {
+    shadow_text(sf, 3, y, "STBY", RGB565(255, 255, 255));
+  }
+  const uint32_t sec = s.rec_ticks / TICK_HZ;
+  const uint32_t parts[3] = {sec / 60 % 60, sec % 60,
+                             s.rec_ticks % TICK_HZ * 30u / TICK_HZ};
+  char buf[16], *p = put_uint(buf, sec / 3600);
+  for (int i = 0; i < 3; i++) {
+    *p++ = ':';
+    *p++ = (char)('0' + parts[i] / 10);
+    *p++ = (char)('0' + parts[i] % 10);
+  }
+  *p = '\0';
+  shadow_text(sf, FB_W - text_width(buf) - 3, y, buf, RGB565(255, 255, 255));
+}
+
+/* Each finished band: the camcorder filter (if on), overlay, then straight
+ * to the display. */
 static void emit_band(const surface_t *band, void *ctx) {
   (void)ctx;
+  if (s.camcorder) camfx_band(band);
   switch (s.state) {
     case ST_TITLE:
       draw_title(band);
@@ -1554,6 +1608,13 @@ static void emit_band(const surface_t *band, void *ctx) {
       if (s.lift >= 0) centred_text(band, FB_H - 20, "GOING UP...", UI_HI);
       break;
   }
+  /* REC in play, STBY in the pause menu and the menus under it. */
+  if (s.camcorder &&
+      (s.state == ST_PLAY ||
+       (s.state == ST_MENU &&
+        (s.menu == MENU_PAUSE || s.menu == MENU_TRAVEL ||
+         (s.menu == MENU_CHALLENGES && s.list_parent == MENU_PAUSE)))))
+    draw_rec(band);
   if (s.debug) draw_debug(band);
   uint32_t t0 = platform_perf_micros();
   platform_present_rows(band->y0, band->h, band->px);
@@ -1563,6 +1624,8 @@ static void emit_band(const surface_t *band, void *ctx) {
 void game_render(void) {
   if (s.state == ST_FLY && s.fly_done) s.card = CARD_FLY;
   render_scene();
+  platform_set_scanlines(s.camcorder ? VHS_SCANLINE : 0);
+  if (s.camcorder) camfx_frame(s.ticks);
   s.push_acc = 0;
   r_render(s.band_h, emit_band, NULL);
   /* This frame's updates + render + push, split into the push and the rest.

@@ -165,7 +165,7 @@ TEST_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(TEST_SRC) $(GAME_SRC) $(COMM
 # upscaler path; 2x PNGs are ~230 KB, so not all are committed).
 REPLAYS := ramp:15 carve:30 slide:30 slide90:12 ollie:5 kickflip:3 \
   ollie_indy:5 kickflip_grab:5 push3:4 ramp_grab:6 grind_rail:8 \
-  kickflip_boardslide:8 manual_link:8 bail_grab:8 challenge_stairs:12 challenge_bowl:10 challenge_mega:15 \
+  kickflip_boardslide:8 manual_link:8 bail_grab:8 challenge_stairs:12 challenge_bowl:10 challenge_mega:15 camcorder:4 \
   bowl_airout:6 vert_air:15 spin360:4 backflip:5 flip_bail:5 double_backflip:4 triple_backflip:4 park_drop:6 mega_drop:6 backwall_qp:8
 GOLDEN_ROOT := tests/golden
 SHOTS = $(DESKTOP_BIN) --replay tests/replays/$(1).txt --shot-every $(2) \
@@ -183,6 +183,7 @@ $(BENCH_BIN): $(BENCH_OBJ)
 
 bench: $(BENCH_BIN) device
 	$(Q)$(BENCH_BIN) city
+	$(Q)$(BENCH_BIN) city --camcorder
 	$(Q)sh tools/check-budget.sh $(DEVICE_DIR)/$(APP).elf $(DEVICE_DIR)/$(APP).bin \
 	  $(RAM_BUDGET_KB) $(FLASH_BUDGET_KB)
 
@@ -193,6 +194,8 @@ test: check-layering $(TEST_BIN) $(BENCH_BIN) desktop
 	$(Q)$(TEST_BIN)
 	@echo "TEST    frame time (estimated N0120, city fly-through)"
 	$(Q)$(BENCH_BIN) city
+	@echo "TEST    frame time with the camcorder filter on"
+	$(Q)$(BENCH_BIN) city --camcorder
 	$(Q)for spec in $(REPLAYS); do \
 	  r=$${spec%%:*}; n=$${spec##*:}; \
 	  echo "TEST    replay $$r: deterministic, matches $(GOLDEN_ROOT)/$$r"; \

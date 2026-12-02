@@ -586,6 +586,45 @@
   an older build still holds `proto.a.sav` / `proto.b.sav`, which the
   game no longer reads (~0.5 KB each of Epsilon's storage). Goldens
   showing the title screen re-recorded.
+- 2026-12-02: **Milestone 9a, camcorder filter** (`game/camcorder.c`,
+  constants `VHS_*` in tuning.h). Pause menu item CAMCORDER: ON/OFF
+  (toggles in place), kept in the save: save version 2 adds an options
+  word; version 1 records still load (option off). Applied per band after
+  rasterising, before the HUD: film grain (LCG per pixel, new each tick),
+  vignette (per-row spans of one level, precomputed), colour grade
+  (16 vignette levels x per-channel tables, grain-padded, 4.9 KB), and a
+  tracking glitch (one 0.7 s roll in ~60% of 5 s windows: whole rows
+  shifted sideways up to 5 px, a line of snow; no vertical warp).
+  Scanlines: new `platform_set_scanlines()`, both backends dim every
+  second panel row in the shared `upscale_row()` (25%). HUD: blinking REC
+  dot + REC (STBY in the pause menus) bottom left, timecode H:MM:SS:FF of
+  play time bottom right. Off, every image is unchanged (all goldens
+  byte-identical). **Cost (estimated, bench cost model):** filter 5.5 ms a
+  frame (1.7 of it the scanlines in the push), worst city frame 26.1 ->
+  31.6 ms (limit 33); `make test` now also runs `bench city --camcorder`
+  and fails over 33. The per-pixel loop is 20 Thumb instructions (an
+  earlier per-pixel vignette lookup was ~40 with spills), counted as 1
+  cycle each at the model's 118 effective MHz: likely pessimistic for a
+  hot loop. Tests: same image for every band height (with a glitch on
+  screen), glitch rows are only sideways copies, grain changes per tick,
+  corners darker, menu toggle + save + reload, v1 save migration,
+  scanline maths. Replay `camcorder` (golden checked by eye). Static RAM
+  69,072 -> 76,280 B; binary 360.1 KB.
+- 2026-12-02: **Camcorder filter measured on the N0120 (by the user):**
+  frames ~20 ms with the filter on (the estimate, 24.4 average / 31.6
+  worst, is pessimistic); RAM readout 75/149 KB.
+- 2026-12-02: **Fixed: the app booted into free skate.** The OK/EXE
+  that opens it from the home screen is still down on the first tick,
+  which read as a press of SKATE on the title. Keys held at startup now
+  count as held until released (`game_init`; `game_start_level` clears
+  this for replays and tests). Goldens unchanged. Test: OK + EXE held
+  from startup leave the title up.
+- 2026-12-02: **Camcorder filter on by default.** A fresh save (and a
+  version 1 save) has it on; a saved choice (on or off) wins. Desktop
+  replays, unit tests and the bench calibration turn it off
+  (`game_set_camcorder`, now in game.h), so all goldens are unchanged.
+  On a calculator whose save was written by the 9a build with the
+  filter off, it stays off (that save says off).
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 

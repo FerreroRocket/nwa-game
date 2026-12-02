@@ -357,4 +357,44 @@
 #define CAM_FOVY_DEG 60.0f
 #define CAM_NEAR 0.3f
 
+/* ---------------------------------------------------- Camcorder filter */
+/* An optional look (pause menu: CAMCORDER, saved), applied per band after
+ * rasterising and before the HUD and the push (camcorder.c). All of it is
+ * per rendered frame and deterministic (noise from the tick count). */
+/* Film grain: each pixel's channels are offset by up to +-VHS_GRAIN steps
+ * of 31 (green: of 63, twice that), new noise every frame. 0 = none;
+ * at most VHS_GRAIN_MAX (sizes the tables). */
+#define VHS_GRAIN 2
+#define VHS_GRAIN_MAX 4
+/* Vignette: darkens towards the corners, by VHS_VIGNETTE (0..1) at the
+ * very corner; none inside VHS_VIGNETTE_START of the centre-to-corner
+ * distance (squared, 0..1), eased in between. In VHS_LEVELS steps. */
+#define VHS_VIGNETTE 0.5f
+#define VHS_VIGNETTE_START 0.15f
+#define VHS_LEVELS 16
+/* Colour grade, per channel (0..1): contrast about mid-grey, then
+ * lift + gain * value, clamped. Greenish shadows, a warm cast, weak blue:
+ * a cheap tape camera. */
+#define VHS_CONTRAST 1.18f
+#define VHS_LIFT_R 0.02f
+#define VHS_LIFT_G 0.04f
+#define VHS_LIFT_B 0.03f
+#define VHS_GAIN_R 1.02f
+#define VHS_GAIN_G 0.96f
+#define VHS_GAIN_B 0.82f
+/* Scanlines in the 2x scale-up: every second panel row is dimmed by
+ * VHS_SCANLINE quarters (0 = off, 1 = 25%, 2 = 50%, 3 = 75%). */
+#define VHS_SCANLINE 1
+/* Tracking wobble: in each VHS_WOBBLE_EVERY-second window there is a
+ * VHS_WOBBLE_CHANCE (0..1) of one glitch lasting VHS_WOBBLE_TIME s: a
+ * band of VHS_WOBBLE_ROWS rows rolls up the screen, its rows shifted
+ * sideways by up to VHS_WOBBLE_PX pixels (whole rows only, no vertical
+ * warp: that would break the banded renderer), a line of snow at its
+ * middle. */
+#define VHS_WOBBLE_EVERY 5.0f
+#define VHS_WOBBLE_CHANCE 0.6f
+#define VHS_WOBBLE_TIME 0.7f
+#define VHS_WOBBLE_ROWS 26
+#define VHS_WOBBLE_PX 5
+
 #endif

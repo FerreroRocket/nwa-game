@@ -3,13 +3,15 @@
 #include "../platform/platform.h"
 
 #define SAVE_MAGIC 0x53384B53u /* "SK8S" */
-#define PAYLOAD (4 * (1 + SAVE_CHALLENGES + 2))
+#define PAYLOAD (4 * (1 + SAVE_CHALLENGES + 3))
+#define PAYLOAD_V1 (4 * (1 + SAVE_CHALLENGES + 2))
 
 void save_clear(save_t *sv) {
   sv->done = 0;
   for (int i = 0; i < SAVE_CHALLENGES; i++) sv->best[i] = 0;
   sv->best_combo = 0;
   sv->best_session = 0;
+  sv->options = SAVE_OPT_CAMCORDER; /* the default */
 }
 
 /* CRC-32 (IEEE 802.3, reflected), bitwise: small and fast enough for a
@@ -46,23 +48,27 @@ void save_encode(const save_t *sv, uint8_t buf[SAVE_BYTES]) {
   for (int i = 0; i < SAVE_CHALLENGES; i++) p = put32(p, sv->best[i]);
   p = put32(p, sv->best_combo);
   p = put32(p, sv->best_session);
+  p = put32(p, sv->options);
   put32(p, save_crc32(buf, (uint32_t)(p - buf)));
 }
 
 bool save_decode(save_t *sv, const uint8_t *buf, uint32_t len) {
   save_clear(sv);
-  if (len != SAVE_BYTES) return false;
-  if (get32(buf) != SAVE_MAGIC) return false;
-  if ((buf[4] | buf[5] << 8) != SAVE_VERSION) return false;
-  if ((buf[6] | buf[7] << 8) != PAYLOAD) return false;
-  if (get32(buf + SAVE_BYTES - 4) != save_crc32(buf, SAVE_BYTES - 4))
-    return false;
+  if (len < 12 || get32(buf) != SAVE_MAGIC) return false;
+  /* Version 2, or version 1 (no options). */
+  const uint32_t version = (uint32_t)(buf[4] | buf[5] << 8);
+  const uint32_t payload = version == 1 ? PAYLOAD_V1 : PAYLOAD;
+  if (version != 1 && version != SAVE_VERSION) return false;
+  if (len != 8 + payload + 4) return false;
+  if ((uint32_t)(buf[6] | buf[7] << 8) != payload) return false;
+  if (get32(buf + len - 4) != save_crc32(buf, len - 4)) return false;
   const uint8_t *p = buf + 8;
   sv->done = get32(p);
   p += 4;
   for (int i = 0; i < SAVE_CHALLENGES; i++, p += 4) sv->best[i] = get32(p);
   sv->best_combo = get32(p);
   sv->best_session = get32(p + 4);
+  if (version >= 2) sv->options = get32(p + 8);
   return true;
 }
 
