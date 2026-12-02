@@ -27,6 +27,7 @@ errors.
 | `lamp`, `tree` | `at=x,z` (`tree`: `base size`) | street lamp / tree; the pole or trunk is solid (a thin box up to the lamp or the crown's top). Trees are one shared mesh per size, placed as instances. |
 | `bush` | `at=x,z base=0 size=1` | low bush (shared mesh), solid to its top (1 m: too tall to ollie). |
 | `sign` | `at=x,z base=0 to=PLAZA/PARK/MEGA dir=n/e/s/w` | signpost: an arrow board pointing `dir`, coloured by destination (shared mesh); the game writes `to` over it within 28 m. Its post is solid. |
+| `decal` | `tex at=x,y,z face=n/e/s/w/up size=w,h rot=0 pal=` | a textured quad on a surface: graffiti, posters, stains, cracks, wax. `tex`: a texture in `tools/gen-decals.py`; `face`: the way the surface faces (`up`: a flat top, texture right = east); `at`: its centre on the surface; `rot`: degrees counter-clockwise as seen from in front; `pal`: another palette (paint textures only; darken ones multiply what's under them). The converter checks it lies on a solid face (centre and corners); its brightness is baked from the occlusion there. Drawn within ~24 m. |
 | `checker`, `prop` | `n size` / `mesh at=x,y,z yaw` | the lab only: instances of `game/meshes.c` meshes. |
 | `spawn` | `name at=x,y,z yaw=deg` | 0 = facing north; first spawn = start. |
 | `area` | `id name spawn` | travel menu entry. |
@@ -37,3 +38,12 @@ errors.
 | `fly` | `eye=x,y,z look=x,y,z` | the benchmark's fly path, in order. |
 
 Materials: see `MATS` in `tools/gen-level.py`.
+
+Colours are baked by the converter (no keys): ambient occlusion from the
+colliders and the ground (darker at wall bases, in corners, under ledges),
+a slight random tint per surface, and wear on grind edges and ramp bottoms.
+Walls get a vertex row at 0.5 m and grind edges one 0.2 m in on the top, so
+these sit in thin strips; those strips keep per-corner colours (Gouraud),
+every other polygon gets one colour. Tuning: `AO_*`, `TINT*`, `WEAR*`,
+`DETAIL` at the top of `tools/gen-level.py`. Ground tiles are left as
+they are.

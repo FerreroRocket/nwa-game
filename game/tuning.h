@@ -354,8 +354,30 @@
 #define CAM_FLIP_SWING DEG2RAD(75.0f)
 #define CAM_FLIP_LAG 0.1f
 #define CAM_FLIP_BACK_LAG 0.3f
+/* The sun: the direction its light travels (need not be unit) and the
+ * ambient share of the light (0..1). tools/gen-level.py reads these to
+ * bake the level's lighting into its vertex colours (prelit meshes), so
+ * the level and everything lit at run time (the rider, props) match. */
+#define SUN_DIR_X 0.4f
+#define SUN_DIR_Y -1.0f
+#define SUN_DIR_Z -0.25f
+#define SUN_AMBIENT 0.4f
 #define CAM_FOVY_DEG 60.0f
 #define CAM_NEAR 0.3f
+/* Decals (posters, graffiti, stains) are drawn within DECAL_DIST m of the
+ * eye (and inside the fog), and a decal of bounding radius r only within
+ * r * DECAL_DIST_PER_M m: beyond that it'd be a pixel or two. */
+#define DECAL_DIST 24.0f
+#define DECAL_DIST_PER_M 24.0f
+/* Contact darkening runs (lvl_contact_t) are cut into pieces at most
+ * CONTACT_PIECE_NEAR m long near the eye, longer further off (dist *
+ * CONTACT_PIECE_PER_M, at most CONTACT_PIECE_FAR): a decal's affine
+ * gradient skews over long pieces seen close; shown within
+ * CONTACT_DIST m. */
+#define CONTACT_DIST 20.0f
+#define CONTACT_PIECE_NEAR 2.0f
+#define CONTACT_PIECE_FAR 6.0f
+#define CONTACT_PIECE_PER_M 0.3f
 
 /* ---------------------------------------------------- Camcorder filter */
 /* An optional look (pause menu: CAMCORDER, saved), applied per band after

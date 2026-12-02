@@ -6,7 +6,7 @@
  * are near each cell (so queries only look at what's close), render
  * chunks of mesh instances (culled as a whole), and game data: spawns,
  * areas, gaps, challenges, lifts, draw-distance zones and the fly path
- * the frame-time benchmark follows.
+ * the frame-time benchmark follows; decals (posters, graffiti, stains).
  *
  * Coordinates: metres, +y up, x east, z south (north = -z). */
 #ifndef GAME_LEVEL_H
@@ -157,6 +157,32 @@ typedef struct {
   float x, y, z;
 } lvl_sign_t;
 
+/* A decal (render/raster.h r_draw_decal) on a surface: its centre (just
+ * off the surface), bounding radius, half width and height (mm), the
+ * surface it's on (DIR_* for a wall facing that way, DECAL_UP for a flat
+ * top: texture right = east, down = south) and its turn counter-clockwise
+ * as seen from in front (cos and sin, 1 = 16384); texture and palette
+ * (game/decals.h), and its brightness (/255) baked from the occlusion. */
+#define DECAL_UP 4
+typedef struct {
+  float x, y, z, radius;
+  int16_t hw, hh;
+  int16_t rc, rs;
+  uint8_t face, tex, pal, bright;
+} lvl_decal_t;
+
+/* Contact darkening along a wall's base (baked AO on the ground, drawn as
+ * darken decals: game.c draw_contacts): a run on the surface at height y
+ * in front of a wall facing `dir`, from (x, z) along +x (walls facing n or
+ * s) or +z (e, w), len long, out from the wall by its width. All in cm
+ * (len in dm). flags: DIR_* | CONTACT_SOFT (a low wall: narrower and
+ * lighter). */
+#define CONTACT_SOFT 4
+typedef struct {
+  int16_t x, z, y;
+  uint8_t len, flags;
+} lvl_contact_t;
+
 typedef struct {
   const char *name;
   float x0, z0, x1, z1; /* bounds: the world ends here (walls) */
@@ -193,6 +219,10 @@ typedef struct {
   uint16_t n_fly;
   const lvl_sign_t *signs;
   uint8_t n_signs;
+  const lvl_decal_t *decals;
+  uint16_t n_decals;
+  const lvl_contact_t *contacts;
+  uint16_t n_contacts;
 } level_t;
 
 extern const level_t k_level_lab;  /* the test park (tests, replays) */

@@ -55,6 +55,7 @@
 #include "camcorder.h"
 #include "camera.h"
 #include "challenge.h"
+#include "decals.h"
 #include "game_debug.h"
 #include "level.h"
 #include "meshes.h"
@@ -817,6 +818,87 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod) {
   }
 }
 
+/* Decals near enough to see (DECAL_DIST, tuning.h) and facing the eye.
+ * Drawn after the level: they lie on its surfaces. */
+static void draw_decals(const level_t *lv, vec3_t eye, float fog_end) {
+  /* Per face (DIR_N, E, S, W, DECAL_UP): normal, texture right, down. */
+  static const vec3_t k_n[5] = {{0, 0, -1}, {1, 0, 0}, {0, 0, 1}, {-1, 0, 0},
+                                {0, 1, 0}};
+  static const vec3_t k_u[5] = {{-1, 0, 0}, {0, 0, -1}, {1, 0, 0}, {0, 0, 1},
+                                {1, 0, 0}};
+  static const vec3_t k_v[5] = {{0, -1, 0}, {0, -1, 0}, {0, -1, 0},
+                                {0, -1, 0}, {0, 0, 1}};
+  const float far = DECAL_DIST < fog_end ? DECAL_DIST : fog_end;
+  for (int i = 0; i < lv->n_decals; i++) {
+    const lvl_decal_t *d = &lv->decals[i];
+    const vec3_t n = k_n[d->face];
+    const float dx = d->x - eye.x, dy = d->y - eye.y, dz = d->z - eye.z;
+    float r = d->radius * DECAL_DIST_PER_M;
+    if (r > far) r = far;
+    if (dx * dx + dy * dy + dz * dz > r * r) continue;
+    if (dx * n.x + dy * n.y + dz * n.z >= 0.0f) continue; /* behind */
+    const vec3_t c = v3(d->x, d->y, d->z);
+    if (!r_sphere_visible(c, d->radius)) continue;
+    /* Right and down turned by the decal's rotation, scaled to half its
+     * size. */
+    const float rc = (float)d->rc * (1.0f / 16384.0f),
+                rs = (float)d->rs * (1.0f / 16384.0f);
+    const vec3_t u0 = k_u[d->face], v0 = k_v[d->face];
+    const vec3_t u = v3_scale(v3_sub(v3_scale(u0, rc), v3_scale(v0, rs)),
+                              (float)d->hw * 0.001f);
+    const vec3_t v = v3_scale(v3_add(v3_scale(u0, rs), v3_scale(v0, rc)),
+                              (float)d->hh * 0.001f);
+    const vec3_t q[4] = {v3_sub(v3_sub(c, u), v), v3_sub(v3_add(c, u), v),
+                         v3_add(v3_add(c, u), v), v3_add(v3_sub(c, u), v)};
+    r_draw_decal(q, n, &k_decal_tex[d->tex], k_decal_pal[d->pal],
+                 (float)d->bright * (1.0f / 255.0f));
+  }
+}
+
+/* Contact darkening (lvl_contact_t) near the eye: each run cut into
+ * pieces (shorter near the eye), each a darken decal with the contact
+ * gradient, dark at the wall. */
+static void draw_contacts(const level_t *lv, vec3_t eye, float fog_end) {
+  const float far = CONTACT_DIST < fog_end ? CONTACT_DIST : fog_end;
+  const vec3_t up = v3(0, 1, 0);
+  for (int i = 0; i < lv->n_contacts; i++) {
+    const lvl_contact_t *c = &lv->contacts[i];
+    const int dir = c->flags & 3;
+    const bool soft = (c->flags & CONTACT_SOFT) != 0;
+    const float x = (float)c->x * 0.01f, z = (float)c->z * 0.01f,
+                y = (float)c->y * 0.01f, len = (float)c->len * 0.1f;
+    if (eye.y <= y) continue; /* seen from below */
+    const float w = soft ? 0.6f : 1.2f; /* gen-level.py CONTACT_W */
+    /* along the wall (a), out from it (n) */
+    const float ax = (dir == DIR_N || dir == DIR_S) ? 1.0f : 0.0f,
+                az = 1.0f - ax;
+    const float nx = dir == DIR_E ? 1.0f : dir == DIR_W ? -1.0f : 0.0f,
+                nz = dir == DIR_S ? 1.0f : dir == DIR_N ? -1.0f : 0.0f;
+    const vec3_t mid = v3(x + ax * len * 0.5f + nx * w * 0.5f, y,
+                          z + az * len * 0.5f + nz * w * 0.5f);
+    const float dx = mid.x - eye.x, dy = mid.y - eye.y, dz = mid.z - eye.z;
+    const float dist = m_sqrtf(dx * dx + dy * dy + dz * dz);
+    if (dist > far + len * 0.5f) continue;
+    if (!r_sphere_visible(mid, len * 0.5f + w)) continue;
+    float plen = dist * CONTACT_PIECE_PER_M;
+    if (plen < CONTACT_PIECE_NEAR) plen = CONTACT_PIECE_NEAR;
+    if (plen > CONTACT_PIECE_FAR) plen = CONTACT_PIECE_FAR;
+    const int n = (int)(len / plen) + 1;
+    const float step = len / (float)n;
+    for (int k = 0; k < n; k++) {
+      const float a0 = step * (float)k, a1 = a0 + step;
+      const vec3_t q[4] = {
+          v3(x + ax * a0, y, z + az * a0), v3(x + ax * a1, y, z + az * a1),
+          v3(x + ax * a1 + nx * w, y, z + az * a1 + nz * w),
+          v3(x + ax * a0 + nx * w, y, z + az * a0 + nz * w)};
+      const vec3_t pm = v3((q[0].x + q[2].x) * 0.5f, y, (q[0].z + q[2].z) * 0.5f);
+      if (!r_sphere_visible(pm, step * 0.5f + w)) continue;
+      r_draw_decal(q, up, &k_decal_tex[DTEX_CONTACT],
+                   k_decal_pal[soft ? DPAL_CONTACT_SOFT : DPAL_CONTACT], 1.0f);
+    }
+  }
+}
+
 /* The board and the rider's parts, in the board's riding frame (x right,
  * y up, z toward the tail). The rig (rig.c) poses the rider and offsets the
  * board (grabs); a flip trick turns the board on top of that
@@ -1012,11 +1094,13 @@ static void render_scene(void) {
   zone_fog(s.lv, cam.eye, &cam.fog_start, &cam.fog_end, &lod);
   cam.fovy_deg = CAM_FOVY_DEG;
   cam.near = CAM_NEAR;
-  cam.light_dir = v3(0.4f, -1.0f, -0.25f); /* high sun, from front-left */
-  cam.ambient = 0.4f;
+  cam.light_dir = v3(SUN_DIR_X, SUN_DIR_Y, SUN_DIR_Z); /* high, front-left */
+  cam.ambient = SUN_AMBIENT;
   cam.sky = SKY;
   r_begin(&cam);
   draw_level(s.lv, cam.eye, lod);
+  draw_contacts(s.lv, cam.eye, cam.fog_end);
+  draw_decals(s.lv, cam.eye, cam.fog_end);
   s_n_labels = 0;
   if (s.state == ST_PLAY) find_sign_labels(s.lv, cam.eye);
   draw_markers(s.lv);

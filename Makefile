@@ -40,9 +40,14 @@ all: device desktop test
 
 # game/level_data.c is generated from levels/*.lvl (and committed, like
 # game/meshes.c). It's remade whenever a level or the converter changes.
-game/level_data.c: tools/gen-level.py $(LEVELS) game/tricks.h game/meshes.h
+game/level_data.c: tools/gen-level.py tools/gen-decals.py $(LEVELS) game/tricks.h game/meshes.h
 	@echo "LEVEL   $@"
 	$(Q)python3 tools/gen-level.py $(LEVELS) > $@.tmp && mv $@.tmp $@
+
+# game/decals.[ch]: the decal art, drawn by a script (also committed).
+game/decals.c game/decals.h &: tools/gen-decals.py
+	@echo "DECALS  game/decals.c"
+	$(Q)python3 tools/gen-decals.py
 
 # ---------------------------------------------------------------- device ----
 

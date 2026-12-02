@@ -7,6 +7,7 @@
 
 #include "../game/camcorder.h"
 #include "../game/camera.h"
+#include "../game/decals.h"
 #include "../game/flick.h"
 #include "../game/game.h"
 #include "../game/game_debug.h"
@@ -500,7 +501,7 @@ static const vec3_t k_quad_verts[] = {
 static const mesh_tri_t k_quad_tris[] = {{{0, 1, 2}, 0x07E0},
                                          {{0, 2, 3}, 0x07E0}};
 static const mesh_t k_quad = {k_quad_verts, k_quad_tris, 4, 2, {0, 0, 0},
-                              142.0f};
+                              142.0f, NULL, 0};
 
 static void test_near_clip_ground(void) {
   static color_t fb[FB_H][FB_W];
@@ -532,7 +533,7 @@ static const vec3_t k_wall_verts[] = {
 static const mesh_tri_t k_wall_tris[] = {{{0, 2, 1}, 0x07E0},
                                          {{0, 3, 2}, 0x07E0}};
 static const mesh_t k_wall = {k_wall_verts, k_wall_tris, 4, 2, {0.2f, 0, 0},
-                              7.1f};
+                              7.1f, NULL, 0};
 
 static void test_near_clip_wall(void) {
   static color_t fb[FB_H][FB_W];
@@ -600,6 +601,254 @@ static void test_band_heights_identical(void) {
   }
   printf("park: at most %lu screen triangles queued (R_MAX_TRIS %d)\n",
          (unsigned long)max_queued, R_MAX_TRIS);
+}
+
+/* Gouraud (per-corner colours, mesh_t.vcol). A wall facing the camera,
+ * dark blue at the bottom and yellow at the top: each row is one colour
+ * (the gradient is vertical), the channels run from one end to the other,
+ * and the image is the same for every band height. Then a ground quad
+ * with a gradient across and along it, through the near plane and into
+ * the fog: every pixel stays within its corners' and the sky's range. */
+static void test_gouraud(void) {
+  static color_t ref[FB_H][FB_W], fb[FB_H][FB_W];
+  static const vec3_t wv[] = {{-2, -1, 0}, {2, -1, 0}, {2, 1, 0}, {-2, 1, 0}};
+  static const mesh_tri_t wt[] = {{{0, 1, 2}, 0}, {{0, 2, 3}, 0}};
+  const color_t lo = RGB565(40, 0, 200), hi = RGB565(248, 252, 0);
+  static color_t wc[6];
+  wc[0] = wc[1] = wc[3] = lo; /* corners 0, 1 (bottom), 0 */
+  wc[2] = wc[4] = wc[5] = hi; /* corners 2, 3 (top) */
+  const mesh_t wall = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, wc, 0};
+  r_camera_t cam = test_camera();
+  cam.ambient = 1.0f; /* lit colour = base colour */
+  mat4_t id = m4_identity();
+  for (int h = 1; h <= R_BAND_H_MAX; h++) {
+    r_begin(&cam);
+    r_draw(&wall, &id);
+    r_render(h, copy_band, h == 1 ? ref : fb);
+    if (h > 1) CHECK(memcmp(ref, fb, sizeof fb) == 0);
+  }
+  CHECK(r_stats()->g_queued == 2 && r_stats()->g_scanned > 0);
+  int rows = 0, prev_r = 99, bad = 0;
+  for (int y = 0; y < FB_H; y++) {
+    int x0 = -1, x1 = -1;
+    for (int x = 0; x < FB_W; x++)
+      if (ref[y][x] != 0) {
+        if (x0 < 0) x0 = x;
+        x1 = x;
+      }
+    if (x0 < 0) continue;
+    rows++;
+    for (int x = x0; x <= x1; x++) bad += ref[y][x] != ref[y][x0];
+    int r = ref[y][x0] >> 11, g = (ref[y][x0] >> 5) & 63, b = ref[y][x0] & 31;
+    bad += r > prev_r; /* top (yellow, r 31) to bottom (r 5) */
+    prev_r = r;
+    bad += r < 5 || r > 31 || g > 63 || b > 25;
+  }
+  CHECK(rows > 20 && bad == 0);
+  int top_r = 0, bot_r = 99;
+  for (int y = 0; y < FB_H; y++)
+    if (ref[y][FB_W / 2] != 0) {
+      int r = ref[y][FB_W / 2] >> 11;
+      if (top_r == 0) top_r = r;
+      bot_r = r;
+    }
+  CHECK(top_r >= 30 && bot_r <= 6); /* each end within a level of its corner */
+
+  /* Ground through the near plane into the fog: channels within range. */
+  static const vec3_t gv[] = {
+      {-60, 0, 2}, {60, 0, 2}, {60, 0, -60}, {-60, 0, -60}};
+  static const mesh_tri_t gt[] = {{{0, 1, 2}, 0}, {{0, 2, 3}, 0}};
+  static color_t gc[6];
+  const color_t a = RGB565(0, 0, 0), b = RGB565(248, 0, 0),
+                c = RGB565(0, 252, 248), sky = RGB565(0, 0, 248);
+  gc[0] = a, gc[1] = b, gc[2] = c, gc[3] = a, gc[4] = c, gc[5] = a;
+  const mesh_t ground = {gv, gt, 4, 2, {0, 0, -29}, 70.0f, gc, 0};
+  cam.eye = v3(0, 1.0f, 0);
+  cam.target = v3(0.3f, 0.5f, -5);
+  cam.fog_start = 10;
+  cam.fog_end = 40;
+  cam.sky = sky;
+  for (int h = 1; h <= R_BAND_H_MAX; h += 7) {
+    r_begin(&cam);
+    r_draw(&ground, &id);
+    r_render(h, copy_band, h == 1 ? ref : fb);
+    if (h > 1) CHECK(memcmp(ref, fb, sizeof fb) == 0);
+  }
+  CHECK(r_stats()->g_fog > 0);
+  int drawn = 0, odd = 0;
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) {
+      color_t p = ref[y][x];
+      if (p == sky) continue;
+      drawn++;
+      /* all corners and the sky have b = 0 or 31, g = 0 or 63, r = 0 or
+       * 31; a blend can be anything in between, but nothing wraps: green
+       * only comes from corner c, which also has full blue */
+      int g = (p >> 5) & 63, bl = p & 31;
+      odd += g > 8 && bl < g / 2 - 4;
+    }
+  CHECK(drawn > 3000 && odd == 0);
+}
+
+/* A prelit mesh (mesh_t.prelit) is drawn in its own colours whatever
+ * the light, and a Gouraud triangle wholly beyond R_GOURAUD_FAR is drawn
+ * flat in its corners' average. */
+static void test_prelit_and_shading_lod(void) {
+  static color_t fb[FB_H][FB_W];
+  static const vec3_t wv[] = {{-2, -1, 0}, {2, -1, 0}, {2, 1, 0}, {-2, 1, 0}};
+  static const mesh_tri_t wt[] = {{{0, 1, 2}, RGB565(200, 40, 40)},
+                                  {{0, 2, 3}, RGB565(200, 40, 40)}};
+  const mesh_t lit = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, NULL, 0};
+  const mesh_t pre = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, NULL, 1};
+  r_camera_t cam = test_camera();
+  cam.light_dir = v3(0, 0, 1); /* from behind the eye: the wall is unlit */
+  cam.ambient = 0.25f;
+  mat4_t id = m4_identity();
+  r_begin(&cam);
+  r_draw(&pre, &id);
+  flush(fb);
+  CHECK(fb[FB_H / 2][FB_W / 2] == RGB565(200, 40, 40));
+  CHECK(r_stats()->tris_lit == 0);
+  r_begin(&cam);
+  r_draw(&lit, &id);
+  flush(fb);
+  CHECK(fb[FB_H / 2][FB_W / 2] != RGB565(200, 40, 40)); /* ambient only */
+  CHECK(r_stats()->tris_lit == 2);
+
+  /* Shading LOD: the same Gouraud wall near and far. */
+  static color_t wc[6];
+  const color_t lo = RGB565(0, 0, 248), hi = RGB565(248, 0, 0);
+  wc[0] = wc[1] = wc[3] = lo;
+  wc[2] = wc[4] = wc[5] = hi;
+  const mesh_t g = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, wc, 1};
+  cam = test_camera();
+  cam.fog_start = 100;
+  cam.fog_end = 120;
+  for (int far = 0; far < 2; far++) {
+    mat4_t m = m4_translate(v3(0, 0, far ? -(R_GOURAUD_FAR + 2.0f) : 0));
+    r_begin(&cam);
+    r_draw(&g, &m);
+    flush(fb);
+    const r_stats_t *st = r_stats();
+    CHECK(st->g_queued == (far ? 0u : 2u) && st->g_far == (far ? 2u : 0u));
+    int colours = 0;
+    color_t seen[8];
+    for (int y = 0; y < FB_H; y++)
+      for (int x = 0; x < FB_W; x++) {
+        color_t c = fb[y][x];
+        if (c == cam.sky) continue;
+        int k = 0;
+        while (k < colours && seen[k] != c) k++;
+        if (k == colours && colours < 8) seen[colours++] = c;
+      }
+    CHECK(far ? colours == 2 : colours == 8); /* two flat halves; a ramp */
+  }
+}
+
+/* Decals (r_draw_decal) on a grey ground seen at a slant, with a post
+ * standing in front of them: a paint decal (8x8 texels, a checker of red
+ * and transparent 2x2 blocks) and a darken one (k = 16: half). Each image
+ * is the same for every band height; a decal only changes ground pixels
+ * (never the post's), the paint one to exactly its colour (ambient 1)
+ * with ground still showing through its transparent texels, the darken
+ * one to exactly half the ground's channels; one facing away isn't
+ * drawn. */
+static void test_decals(void) {
+  static color_t ref[FB_H][FB_W], fb[FB_H][FB_W], bare[FB_H][FB_W];
+  static const vec3_t gv[] = {
+      {-10, 0, 10}, {10, 0, 10}, {10, 0, -10}, {-10, 0, -10}};
+  static const mesh_tri_t gt[] = {{{0, 1, 2}, RGB565(128, 128, 128)},
+                                  {{0, 2, 3}, RGB565(128, 128, 128)}};
+  const mesh_t ground = {gv, gt, 4, 2, {0, 0, 0}, 14.2f, NULL, 0};
+  /* the post: a quad facing the camera, in front of the decals */
+  static const vec3_t pv[] = {
+      {-0.2f, 0, 1.5f}, {0.2f, 0, 1.5f}, {0.2f, 1.5f, 1.5f}, {-0.2f, 1.5f, 1.5f}};
+  static const mesh_tri_t pt[] = {{{0, 1, 2}, RGB565(0, 0, 255)},
+                                  {{0, 2, 3}, RGB565(0, 0, 255)}};
+  const mesh_t post = {pv, pt, 4, 2, {0, 0.75f, 1.5f}, 0.8f, NULL, 0};
+  static uint8_t checker[8 * 4], solid[8 * 4];
+  for (int y = 0; y < 8; y++)
+    for (int x = 0; x < 8; x += 2) {
+      int on = ((x / 2) + (y / 2)) % 2;
+      checker[y * 4 + x / 2] = on ? 0x11 : 0x00;
+      solid[y * 4 + x / 2] = 0x11;
+    }
+  const r_texture_t paint = {checker, 3, 3, 0}, dark = {solid, 3, 3, 1};
+  const color_t red = RGB565(255, 0, 0);
+  const color_t pal_paint[16] = {0, red}, pal_dark[16] = {32, 16};
+  const vec3_t up = v3(0, 1, 0);
+  /* corners: top-left, top-right, bottom-right, bottom-left */
+  const vec3_t qa[4] = {{-2.5f, 0.01f, -1}, {-0.5f, 0.01f, -1},
+                        {-0.5f, 0.01f, 1}, {-2.5f, 0.01f, 1}};
+  const vec3_t qb[4] = {{0.5f, 0.01f, -1}, {2.5f, 0.01f, -1},
+                        {2.5f, 0.01f, 1}, {0.5f, 0.01f, 1}};
+  r_camera_t cam = test_camera();
+  cam.ambient = 1.0f;
+  cam.eye = v3(0, 2.5f, 5);
+  cam.target = v3(0, 0, 0);
+  mat4_t id = m4_identity();
+
+  r_begin(&cam);
+  r_draw(&ground, &id);
+  r_draw(&post, &id);
+  r_render(R_BAND_H_MAX, copy_band, bare);
+  for (int h = 1; h <= R_BAND_H_MAX; h++) {
+    r_begin(&cam);
+    r_draw(&ground, &id);
+    r_draw_decal(qa, up, &paint, pal_paint, 1.0f);
+    r_draw_decal(qb, up, &dark, pal_dark, 1.0f);
+    r_draw(&post, &id); /* order doesn't matter: decals are filled last */
+    r_render(h, copy_band, h == 1 ? ref : fb);
+    if (h > 1) CHECK(memcmp(ref, fb, sizeof fb) == 0);
+  }
+  const r_stats_t *st = r_stats();
+  CHECK(st->d_queued == 2 && st->d_tris >= 4 && st->decals_dropped == 0);
+  CHECK(st->d_written > 0 && st->d_darkened > 0);
+  const color_t grey = bare[60][2], blue = RGB565(0, 0, 255);
+  const color_t half = (color_t)((grey >> 11 >> 1 << 11) |
+                                 (((grey >> 5) & 63) >> 1 << 5) |
+                                 ((grey & 31) >> 1));
+  int n_red = 0, n_half = 0, n_grey_left = 0, bad = 0, post_px = 0;
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) {
+      color_t b = bare[y][x], p = ref[y][x];
+      post_px += b == blue;
+      if (b == blue) bad += p != blue; /* the post stays in front */
+      if (p == b) {
+        n_grey_left += x < FB_W / 2 && b != blue && y > 60 && y < 100;
+        continue;
+      }
+      if (p == red && x < FB_W / 2) n_red++;
+      else if (p == half && x >= FB_W / 2) n_half++;
+      else bad++;
+    }
+  CHECK(post_px > 50 && bad == 0);
+  CHECK(n_red > 200 && n_half > 400 && n_grey_left > 200);
+
+  /* Facing away (the eye is above, the normal points down): not drawn. */
+  r_begin(&cam);
+  r_draw(&ground, &id);
+  r_draw_decal(qa, v3(0, -1, 0), &paint, pal_paint, 1.0f);
+  r_render(R_BAND_H_MAX, copy_band, fb);
+  CHECK(r_stats()->d_queued == 0);
+}
+
+/* Every city decal's texture and palette fit each other. */
+static void test_level_decals(void) {
+  const level_t *lv = &k_level_city;
+  CHECK(lv->n_decals > 40);
+  int bad = 0;
+  for (int i = 0; i < lv->n_decals; i++) {
+    const lvl_decal_t *d = &lv->decals[i];
+    bad += d->tex >= DTEX_COUNT || d->pal >= DPAL_COUNT || d->face > DECAL_UP;
+    if (d->tex < DTEX_COUNT)
+      bad += (k_decal_tex[d->tex].darken != 0) != (d->pal == DPAL_DARK);
+  }
+  CHECK(bad == 0);
+  for (int t = 0; t < DTEX_COUNT; t++) {
+    const r_texture_t *tx = &k_decal_tex[t];
+    CHECK(tx->wlog2 >= 3 && tx->wlog2 <= 5 && tx->hlog2 >= 3 && tx->hlog2 <= 5);
+  }
 }
 
 /* ---------------------------------------------------------- physics ---- */
@@ -2327,7 +2576,7 @@ static void test_city_bank(void) {
 
 /* Triangle queue in play: the challenge riders render every few frames
  * (the chase camera sees views the fly-through doesn't) and keep the peak. */
-static uint32_t s_play_queue_peak, s_play_frames_drawn;
+static uint32_t s_play_queue_peak, s_play_frames_drawn, s_play_decal_peak;
 static void play_frame(buttons_t held, int f) {
   static color_t fb[FB_H][FB_W];
   game_frame(held);
@@ -2335,7 +2584,9 @@ static void play_frame(buttons_t held, int f) {
   render_game(fb);
   const r_stats_t *st = r_stats();
   CHECK(st->tris_dropped == 0);
+  CHECK(st->decals_dropped == 0);
   if (st->tris_queued > s_play_queue_peak) s_play_queue_peak = st->tris_queued;
+  if (st->d_queued > s_play_decal_peak) s_play_decal_peak = st->d_queued;
   s_play_frames_drawn++;
 }
 
@@ -3227,8 +3478,10 @@ static void test_all_challenges_proved(void) {
 }
 
 static void test_play_queue_headroom(void) {
-  printf("play: triangle queue peak %lu of R_MAX_TRIS %d over %lu frames\n",
+  printf("play: triangle queue peak %lu of R_MAX_TRIS %d, decals %lu of "
+         "R_MAX_DECALS %d, over %lu frames\n",
          (unsigned long)s_play_queue_peak, R_MAX_TRIS,
+         (unsigned long)s_play_decal_peak, R_MAX_DECALS,
          (unsigned long)s_play_frames_drawn);
   CHECK(s_play_frames_drawn > 200);
   CHECK(s_play_queue_peak <= R_TRIS_HEADROOM * R_MAX_TRIS);
@@ -4127,6 +4380,10 @@ int main(int argc, char **argv) {
   RUN(test_near_clip_wall);
   RUN(test_park_no_cracks);
   RUN(test_band_heights_identical);
+  RUN(test_gouraud);
+  RUN(test_prelit_and_shading_lod);
+  RUN(test_decals);
+  RUN(test_level_decals);
   RUN(test_park_matches_meshes);
   RUN(test_skater_push_coast_brake);
   RUN(test_skater_carve_circle);

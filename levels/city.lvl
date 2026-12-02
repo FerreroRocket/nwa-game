@@ -459,6 +459,103 @@ tree at=196.8,-30
 tree at=196.8,0
 tree at=196.8,30
 
+# ================================================================ decals
+# Textured quads on surfaces (art: tools/gen-decals.py): graffiti and
+# posters on walls, oil stains, cracks and skid marks on the ground, wax
+# along grind edges. face= is the way the surface faces (up: a flat top;
+# rot= turns it); the converter checks each lies on a solid face. None in
+# the mega area (its frames are the slowest).
+
+# -- the plaza
+decal tex=tag_zeko at=-9,0.5,-12 face=s size=1.7,0.85
+decal tex=throw_zo at=12,0.52,-12 face=s size=1.9,0.92
+decal tex=tag_vrum pal=blue at=19.5,0.52,-12 face=s size=1.7,0.85
+decal tex=throw_mo at=-24,1.0,-35 face=e size=1.9,1.9
+decal tex=stencil_bot at=-26,1.2,-26 face=s size=0.8,0.8
+decal tex=poster_gig at=10,1.62,-30 face=s size=0.5,1.0
+decal tex=flyer at=10.8,1.5,-30 face=s size=0.4,0.4
+decal tex=poster_pair at=8,1.1,-37 face=w size=1.6,1.6
+decal tex=tag_kai pal=orange at=8,0.9,-33.5 face=w size=1.2,1.2
+decal tex=poster_pair at=-20,1.4,-48 face=s size=1.8,1.8
+decal tex=tag_osbe at=-30,1.35,-48 face=s size=3,1.5
+decal tex=poster_gig at=46,1.5,-16 face=w size=0.7,1.4
+decal tex=flyer at=46,1.3,-17.2 face=w size=0.5,0.5
+decal tex=throw_kru at=46,1.5,-25 face=w size=3.6,1.8
+decal tex=throw_zo pal=red at=-46,1.43,-20 face=e size=3.9,1.95
+decal tex=tag_kai at=-46,1.4,-14 face=e size=1.2,1.2
+decal tex=poster_gig pal=poster_cool at=-30,1.5,38 face=n size=0.7,1.4
+decal tex=tag_vrum pal=yellow at=-20,1.45,38 face=n size=3,1.5
+decal tex=throw_mo pal=purple at=25,2,38 face=n size=3.6,3.6
+decal tex=tag_zeko pal=white at=46,1.45,20 face=w size=3,1.5
+decal tex=wax at=0,0.5,3.15 face=up rot=180 size=2.4,0.3
+decal tex=wax at=0,0.5,8.85 face=up size=2.4,0.3
+decal tex=wax at=2.85,0.5,6 face=up rot=90 size=2.4,0.3
+decal tex=wax at=-9.85,0.45,4 face=up rot=90 size=2.2,0.25
+decal tex=wax at=10.15,0.45,4 face=up rot=-90 size=2.2,0.25
+decal tex=wax at=-23.5,0.25,17.3 face=up size=3.5,0.18
+decal tex=wax at=16,0.25,19.3 face=up size=3.5,0.18
+decal tex=wax at=17,0.2,-3.85 face=up rot=180 size=3,0.25
+decal tex=oil_big at=-6,0,14 face=up size=2.4,2.4
+decal tex=oil_small at=8,0,-2 face=up size=1.1,1.1
+decal tex=crack_web at=-18,0,8 face=up size=3.4,3.4
+decal tex=crack_long at=22,0,12 face=up rot=30 size=4.2,2.1
+decal tex=skid at=4,0,18 face=up rot=-20 size=2.6,1.3
+
+# -- the east street
+decal tex=tag_vrum pal=chrome at=84,1.55,9 face=w size=3,1.5
+decal tex=poster_gig at=84,2.6,-25 face=w size=0.8,1.6
+decal tex=throw_mo pal=orange at=91,4.4,-40 face=n size=3.6,3.6
+decal tex=throw_kru pal=blue at=98,1.5,-10 face=e size=3.6,1.8
+decal tex=poster_pair at=80,1.3,14 face=n size=1.6,1.6
+decal tex=tag_osbe pal=red at=74,1.45,14 face=n size=3,1.5
+decal tex=oil_small at=60,0,2 face=up size=1.2,1.2
+decal tex=skid at=104.5,0,-12 face=up rot=90 size=3.1,1.6
+decal tex=crack_long at=90,2.5,-46 face=up size=4.2,2.1
+decal tex=wax at=88,2.95,-49.15 face=up size=4,0.25
+decal tex=wax at=92,2.95,-49.15 face=up size=4,0.25
+decal tex=wax at=60,0.45,8.15 face=up rot=180 size=5,0.2
+
+# -- the west street
+decal tex=throw_zo pal=green at=-84,1.5,7 face=e size=3.6,1.8
+decal tex=poster_gig pal=poster_lime at=-84,3.2,25 face=e size=0.7,1.4
+decal tex=tag_zeko pal=pink at=-98,1.35,0 face=w size=3,1.5
+decal tex=throw_kru pal=yellow at=-91,5.5,40 face=s size=3.6,1.8
+decal tex=poster_pair at=-108,1.4,-14 face=s size=1.6,1.6
+decal tex=stencil_bot pal=red at=-103,1.3,-14 face=s size=0.7,0.7
+decal tex=tag_osbe pal=black at=-70,1.85,12 face=w size=3,1.5
+decal tex=oil_big at=-60,0,2 face=up size=2.4,2.4
+decal tex=skid at=-90,4,46 face=up size=3.1,1.6
+decal tex=crack_web at=-104.5,0,-4 face=up size=3.4,3.4
+decal tex=wax at=-60,0.45,-8.15 face=up size=5,0.2
+decal tex=wax at=-101.15,1.0,21.5 face=up rot=90 size=2.6,0.25
+
+# -- the skatepark
+decal tex=throw_mo pal=blue at=150,3.15,-50 face=s size=3.9,3.9
+decal tex=tag_zeko pal=red at=135,2.27,-50 face=s size=3.3,1.65
+decal tex=poster_pair at=172,2.2,-50 face=s size=1.6,1.6
+decal tex=throw_zo pal=yellow at=191,2.5,-50 face=s size=3.6,1.8
+decal tex=tag_kai pal=pink at=118,1.6,-43.25 face=w size=1.1,1.1
+decal tex=throw_kru pal=green at=120,2.88,-20 face=w size=4.5,2.25
+decal tex=poster_gig at=120,1.6,-14.5 face=w size=0.8,1.6
+decal tex=throw_zo pal=purple at=124,2.58,-12 face=s size=4.5,2.25
+decal tex=tag_kai pal=red at=155,0.5,-34 face=s size=0.9,0.9
+decal tex=flyer at=152,0.55,-38 face=w size=0.5,0.5
+decal tex=throw_zo pal=orange at=152,0.5,-41 face=w size=1.8,0.9
+decal tex=throw_mo pal=red at=198,3.45,-20 face=w size=3.9,3.9
+decal tex=wax at=151.85,0.8,0 face=up rot=90 size=3,0.25
+decal tex=wax at=148.15,0.8,0 face=up rot=-90 size=3,0.25
+decal tex=wax at=132,0.45,16.65 face=up size=5,0.2
+decal tex=wax at=128,0.45,16.15 face=up rot=180 size=4,0.2
+decal tex=wax at=173,0.2,-8.15 face=up size=4,0.25
+decal tex=wax at=162.25,0.8,12.85 face=up size=2,0.25
+decal tex=wax at=178,1.0,32.15 face=up rot=180 size=3,0.2
+decal tex=oil_big at=136,0,-2 face=up size=2.4,2.4
+decal tex=skid at=165,0,0 face=up size=3.1,1.6
+decal tex=crack_web at=180,0,10 face=up size=3.4,3.4
+decal tex=oil_small at=118,0,8 face=up size=1.2,1.2
+decal tex=crack_long at=145,0,25 face=up size=4.2,2.1
+decal tex=crack_long at=126,0,-37.7 face=up size=4.2,2.1
+
 spawn name=plaza at=-14,0,22 yaw=0
 spawn name=tier at=0,1.0,-28 yaw=180
 spawn name=westplat at=-31,2.0,-34 yaw=180

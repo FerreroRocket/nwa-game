@@ -625,6 +625,54 @@
   (`game_set_camcorder`, now in game.h), so all goldens are unchanged.
   On a calculator whose save was written by the 9a build with the
   filter off, it stays off (that save says off).
+- 2026-12-02: **Milestone 9b, baked colour.** `tools/gen-level.py` bakes
+  ambient occlusion (sampled against the exact colliders and the ground),
+  a slight random tint per surface and wear (grind edges, ramp bottoms)
+  into the city's meshes; tuning at the top of the converter, overview
+  in `levels/README.md`. Walls get a vertex row at 0.5 m, grind edges one
+  0.2 m in; those thin strips (and the ramps' bottom arc rows, rails,
+  trunks) keep per-corner colours, drawn Gouraud; every other polygon
+  gets one colour, sampled at its middle. Far (LOD) meshes are flat;
+  ground tiles and the lab are untouched (lab goldens and the bench's
+  calibration unchanged). Rasteriser: `mesh_t.vcol`, flat path
+  unchanged; Gouraud rows run in their own function, colour stepped in
+  fixed point (R|B packed, G), held across 4-pixel spans (with the fog
+  per span). The generator's `Mesh` now keeps polygons (plane cuts add
+  as few triangles as possible). City tris 9,496 -> 10,993.
+  Frame time (bench estimate, worst / average): before 26.1 / 18.9 ms,
+  camcorder on 31.6 / 24.4; after 26.7 / 19.6, camcorder on 32.2 / 25.1
+  (limit 33). Gouraud on *every* baked surface was tried first and
+  doesn't fit: camcorder on 37.7 / 28.6 per-pixel, 35.9 / 27.5 with
+  8-pixel spans (whole-screen Gouraud views). Queue peak 1,034 of the
+  1,056 gate (mega area); static RAM 82.0 KB (queue entries 28 -> 32 B);
+  flash 447 KB, 7 sectors.
+- 2026-12-02: **Milestone 9c, decals.** Art drawn by `tools/gen-decals.py`
+  into `game/decals.[ch]` (17 textures, 8x8..32x32, 4 bits a texel, 14
+  palettes; `--preview OUT.png` draws a sheet): made-up tags (ZEKO, VRUM,
+  KAJ, OSBE in a home-made stroke font), bubble throw-ups (ZO, KRU, MO),
+  a stencil robot head, torn posters and a flyer (fake print, no names),
+  oil stains, cracks, wax smears, skid marks. Two kinds: *paint* (palette
+  colours, lit like a face, palette swappable per decal) and *darken*
+  (factors k/32 multiplying what's drawn: stains suit any surface).
+  Level format: `decal tex= at= face=n/e/s/w/up size= rot= pal=`; the
+  converter checks each lies on a solid face (centre and corners) and
+  bakes its brightness from the AO. 82 placed: plaza 33, east street 12,
+  west street 12, park 25; none in the mega area (slowest frames).
+  Rasteriser: `r_draw_decal` queues into its own small queue (32 decals,
+  80 triangles), filled after each band's triangles: affine UVs packed
+  u|v in one 32-bit step, transparent texels skipped before the depth
+  test, depth tested with a slope-scaled bias (half a pixel's depth
+  change + 2), never written; one fog level per decal. Drawn within
+  24 m (and radius x 24 m). Tests: decal over ground with a post in
+  front, every band height; converter errors and checks.
+  **Frame time** (bench estimate, camcorder on, worst / average):
+  overall 32.2 / 25.1 ms (unchanged: the worst frame is in the mega
+  area); by area plaza 31.2 / 23.9, east 31.7 -> 31.8 / 26.6, park
+  31.5 / 24.0, west 30.9 / 25.5. Decals cost 0.04 ms a frame on average,
+  0.99 at worst on the fly path (at most 7 at once); right up against a
+  2.6 m throw-up ~0.6 ms. **RAM** 82.0 -> 86.5 KB static (decal queues
+  4.5 KB). **Flash** binary 446.9 -> 457.6 KB, still 7 sectors with
+  1.2 KB to spare (decals kept to 28 B each to stay there).
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -657,6 +705,17 @@ mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 To do:
 - Play-test M7 on the calculator (menus, lift, bowls). FLY-THROUGH TEST
   and key ghosting: done (see the 2026-12-01 flip-axis entry).
+- Milestone 9c on the calculator: are the decals readable at the real
+  screen (ground ones are thin from the low chase camera; wall graffiti
+  was scaled up 1.5x for that), and FLY-THROUGH TEST (the decal cost
+  model is instruction counts). The next ~1.2 KB of flash takes an
+  eighth 64 KB sector.
+- Milestone 9b on the calculator: run FLY-THROUGH TEST (the Gouraud
+  cost model is instruction counts, not measured) and judge the bake at
+  the real screen (AO_STRENGTH 0.65, TINT 4%, WEAR 60%). The mega area's
+  queue peak (1,034) is 22 under the 75% gate: raise R_MAX_TRIS (40 B a
+  slot) before adding geometry there. Camcorder-on worst frame 32.2 of
+  33 ms: little room left.
 - Play-test milestone 8 on the calculator: auto-pump feel (8 m/s top
   speed, +8% a trick), air out timing (0.3 s window), flips (UP/DOWN
   while holding 0 + a number key: ghosting checked, none), spin rate 6
@@ -686,9 +745,23 @@ To do:
   reports frame time but not RAM (`make bench` does); 7d full pipe needs
   wall/ceiling physics; CI actions use deprecated Node 20;
   `tools/__pycache__/*.pyc` is tracked in git and changes on every build
-  (should be untracked and ignored).
+  (should be untracked; `/tools/__pycache__/` is now in .gitignore, so
+  only the already-tracked .pyc still shows).
 
 ## Known issues / open questions
+
+- Decals (9c): affine texturing, so big ground decals near the camera
+  bend a little along their diagonal; one fog level per decal; only on
+  flat faces (walls facing n/e/s/w, flat tops), not slopes or ramps. The
+  depth bias (half a pixel's depth change) can let a decal show over
+  something touching its surface (wheels on a stain). Stains on the
+  ground are small slivers from the chase camera unless close.
+
+- Baked colour (9b): the ground gets no contact darkening round solids
+  (splitting the ground tiles there cost ~280 queue slots in the mega
+  area); the darkening is on the walls' bases only. Along a row, Gouraud
+  colour steps every 4 pixels (vertical gradients are exact per row).
+  Colours are RGB565, so 4% tints move a channel by about one level.
 
 - Auto-pump: within a pass (6 s from a re-entry landing or a drop-in)
   riding is lossless, so a rider who stalls below the coping rocks back

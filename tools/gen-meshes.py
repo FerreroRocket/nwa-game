@@ -271,7 +271,7 @@ def emit(m):
     out.append("};")
     out.append(f"const mesh_t mesh_{m.name} = {{")
     out.append(f"    k_{m.name}_verts, k_{m.name}_tris, {len(m.verts)}, {len(m.tris)},")
-    out.append(f"    {{{fmt(c[0])}, {fmt(c[1])}, {fmt(c[2])}}}, {fmt(r)}}};")
+    out.append(f"    {{{fmt(c[0])}, {fmt(c[1])}, {fmt(c[2])}}}, {fmt(r)}, NULL, 0}};")
     return "\n".join(out)
 
 

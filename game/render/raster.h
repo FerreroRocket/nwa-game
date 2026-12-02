@@ -20,8 +20,19 @@
  * touch (a stable counting sort) and drawn in submission order within each
  * band, filled with the top-left rule into the 16-bit z-buffer.
  *
- * Shading is flat: base colour * (ambient + diffuse * max(0, n.L)) with one
- * directional light, then per-pixel depth fog that blends into the sky colour.
+ * Shading is per face: base colour * (ambient + diffuse * max(0, n.L)) with
+ * one directional light, then per-pixel depth fog that blends into the sky
+ * colour. A mesh with per-corner base colours (mesh_t.vcol) has each corner
+ * lit with its face's shade and the colours interpolated across the
+ * triangle (Gouraud: exact per row; along a row the colour and its fog are
+ * worked out per 4-pixel span, aligned to screen x, and held across it).
+ * Triangles whose lit corners are equal take the flat path, unchanged.
+ *
+ * Decals (r_draw_decal) are textured quads lying on a surface drawn
+ * earlier: posters, graffiti, stains. They go in their own small queue and
+ * are filled after each band's triangles, with affine texture coordinates,
+ * a depth test against what's there (a slope-scaled bias lets the surface
+ * they lie on pass) and no depth write. One fog level per decal.
  *
  * Model matrices must be rigid (rotation + translation, no scale): culling
  * and lighting use the transpose of the rotation as its inverse. */
@@ -39,8 +50,8 @@
 #define R_MAX_VERTS 64
 
 /* Screen triangles queued per frame (after clipping and fanning); more are
- * dropped and counted in r_stats()->tris_dropped. 28 B each + 8 B of row
- * bounds, sort and band lists: 36 B a slot, ~50 KB for 1408. The city's
+ * dropped and counted in r_stats()->tris_dropped. 32 B each + 8 B of row
+ * bounds, sort and band lists: 40 B a slot, ~55 KB for 1408. The city's
  * fly-through peaks at ~990 (mega area), the challenge riders (tests) at
  * ~960;
  * make bench fails above R_TRIS_HEADROOM of the cap, to keep room for
@@ -50,11 +61,38 @@
 #endif
 #define R_TRIS_HEADROOM 0.75f
 
+/* Shading LOD: a Gouraud triangle (mesh_t.vcol) whose nearest corner is
+ * beyond this view depth (m) is drawn flat in its corners' average
+ * colour: there it's a few pixels across, and the per-row and per-span
+ * work of Gouraud buys nothing visible. */
+#ifndef R_GOURAUD_FAR
+#define R_GOURAUD_FAR 16.0f
+#endif
+
 /* Tallest band r_render accepts; sizes the band colour and z buffers
  * (FB_W * 4 B per row). */
 #ifndef R_BAND_H_MAX
 #define R_BAND_H_MAX 15
 #endif
+
+/* Decals queued per frame (quads past the culling) and their screen
+ * triangles; more are dropped (r_stats()->decals_dropped). */
+#ifndef R_MAX_DECALS
+#define R_MAX_DECALS 64
+#endif
+#define R_MAX_DECAL_TRIS 160
+
+/* A decal texture: 2^wlog2 x 2^hlog2 texels (each side 8 .. 32), 4 bits a
+ * texel, two to a byte (the left one in the low nibble), rows of w/2
+ * bytes, top row first. Texel index 0 is transparent. */
+typedef struct {
+  const uint8_t *texels;
+  uint8_t wlog2, hlog2;
+  /* 0 (paint): palette entries are RGB565 colours, lit like a surface.
+   * 1 (darken): entries are factors k = 0 .. 32 that multiply the colour
+   * already drawn by k / 32 (stains and marks suit any surface). */
+  uint8_t darken;
+} r_texture_t;
 
 typedef struct {
   vec3_t eye;
@@ -77,10 +115,31 @@ typedef struct {
   /* Work done, for the frame-time cost model (tests/bench.c): */
   uint32_t verts;      /* vertices transformed */
   uint32_t tris_tested; /* triangles back-face tested */
+  uint32_t tris_lit;    /* front faces lit here (not prelit: normalised,
+                           shaded, colours scaled) */
   uint32_t meshes;     /* meshes past the bounding-sphere test */
   uint32_t fills;      /* triangle x band setups in the fill stage */
   uint32_t px_scanned; /* pixels stepped over in the fill loops */
   uint32_t px_written; /* pixels that passed the depth test */
+  /* Gouraud's share of the above (triangles whose corners differ): */
+  uint32_t g_queued;  /* screen triangles queued */
+  uint32_t g_fills;   /* triangle x band setups (colour planes) */
+  uint32_t g_rows;    /* rows (start colour, a call) */
+  uint32_t g_spans;   /* colour spans (a colour packed) */
+  uint32_t g_scanned; /* pixels stepped */
+  uint32_t g_written; /* pixels that passed the depth test (in px_written
+                         too) */
+  uint32_t g_far;     /* triangles drawn flat instead (R_GOURAUD_FAR) */
+  uint32_t g_fog;     /* spans fogged (a divide, a per-channel blend) */
+  /* Decals: */
+  uint32_t d_queued;  /* decals queued (palette lit, corners projected) */
+  uint32_t d_tris;    /* their screen triangles */
+  uint32_t d_fills;   /* triangle x band setups (texture planes) */
+  uint32_t d_rows;    /* rows (texture coordinates at the row's start) */
+  uint32_t d_scanned; /* pixels stepped (a texel fetched) */
+  uint32_t d_written; /* ... not transparent, past the depth test: drawn */
+  uint32_t d_darkened; /* ... of them by a darken decal (a multiply) */
+  uint32_t decals_dropped; /* decals or decal triangles lost: queue full */
 } r_stats_t;
 
 /* Receives each finished band. It may draw over band->px (overlays) and must
@@ -89,6 +148,16 @@ typedef void (*r_emit_fn)(const surface_t *band, void *ctx);
 
 void r_begin(const r_camera_t *cam);
 void r_draw(const mesh_t *mesh, const mat4_t *model);
+/* A decal: the quad corner[0..3] = the texture's top-left, top-right,
+ * bottom-right and bottom-left corners (world space), lying on (just off) a
+ * surface drawn with r_draw, facing `normal` (unit; seen from behind it
+ * isn't drawn). pal: 16 entries (index 0 unused), per tex->darken. A paint
+ * decal is lit like a face with this normal, times `bright` (baked
+ * occlusion, 0..1). Call after the meshes it lies on (any order works:
+ * decals are filled after every triangle of a band). */
+void r_draw_decal(const vec3_t corner[4], vec3_t normal,
+                  const r_texture_t *tex, const color_t pal[16],
+                  float bright);
 /* False if a world-space sphere is certainly outside the view (sides,
  * near plane, or beyond fog_end): for culling whole groups of meshes. */
 bool r_sphere_visible(vec3_t center, float radius);

@@ -27,7 +27,7 @@ static const mesh_tri_t k_cube_tris[] = {
 };
 const mesh_t mesh_cube = {
     k_cube_verts, k_cube_tris, 8, 12,
-    {0.0f, 0.0f, 0.0f}, 1.387126f};
+    {0.0f, 0.0f, 0.0f}, 1.387126f, NULL, 0};
 
 static const vec3_t k_ground_block_verts[] = {
     {0.0f, 0.0f, 0.0f},
@@ -52,7 +52,7 @@ static const mesh_tri_t k_ground_block_tris[] = {
 };
 const mesh_t mesh_ground_block = {
     k_ground_block_verts, k_ground_block_tris, 9, 8,
-    {4.0f, 0.0f, 4.0f}, 5.662611f};
+    {4.0f, 0.0f, 4.0f}, 5.662611f, NULL, 0};
 
 static const vec3_t k_ledge_verts[] = {
     {0.6f, 0.0f, -2.5f},
@@ -78,7 +78,7 @@ static const mesh_tri_t k_ledge_tris[] = {
 };
 const mesh_t mesh_ledge = {
     k_ledge_verts, k_ledge_tris, 8, 10,
-    {0.0f, 0.25f, 0.0f}, 2.585801f};
+    {0.0f, 0.25f, 0.0f}, 2.585801f, NULL, 0};
 
 static const vec3_t k_quarter_pipe_verts[] = {
     {-3.0f, 0.0f, -0.0f},
@@ -134,7 +134,7 @@ static const mesh_tri_t k_quarter_pipe_tris[] = {
 };
 const mesh_t mesh_quarter_pipe = {
     k_quarter_pipe_verts, k_quarter_pipe_tris, 18, 30,
-    {0.0f, 1.0f, -1.6f}, 3.547653f};
+    {0.0f, 1.0f, -1.6f}, 3.547653f, NULL, 0};
 
 static const vec3_t k_rail_verts[] = {
     {0.1f, 0.5f, -3.0f},
@@ -194,7 +194,7 @@ static const mesh_tri_t k_rail_tris[] = {
 };
 const mesh_t mesh_rail = {
     k_rail_verts, k_rail_tris, 24, 28,
-    {0.0f, 0.35f, 0.0f}, 3.025125f};
+    {0.0f, 0.35f, 0.0f}, 3.025125f, NULL, 0};
 
 static const vec3_t k_board_verts[] = {
     {0.12f, 0.07f, -0.42f},
@@ -258,7 +258,7 @@ static const mesh_tri_t k_board_tris[] = {
 };
 const mesh_t mesh_board = {
     k_board_verts, k_board_tris, 24, 32,
-    {0.0f, 0.055f, 0.0f}, 0.440796f};
+    {0.0f, 0.055f, 0.0f}, 0.440796f, NULL, 0};
 
 static const vec3_t k_rider_pelvis_verts[] = {
     {0.11f, -0.07f, -0.17f},
@@ -286,7 +286,7 @@ static const mesh_tri_t k_rider_pelvis_tris[] = {
 };
 const mesh_t mesh_rider_pelvis = {
     k_rider_pelvis_verts, k_rider_pelvis_tris, 8, 12,
-    {0.0f, 0.0f, 0.0f}, 0.214557f};
+    {0.0f, 0.0f, 0.0f}, 0.214557f, NULL, 0};
 
 static const vec3_t k_rider_torso_verts[] = {
     {0.12f, 0.0f, -0.19f},
@@ -350,7 +350,7 @@ static const mesh_tri_t k_rider_torso_tris[] = {
 };
 const mesh_t mesh_rider_torso = {
     k_rider_torso_verts, k_rider_torso_tris, 24, 32,
-    {0.045f, 0.38f, 0.0f}, 0.456324f};
+    {0.045f, 0.38f, 0.0f}, 0.456324f, NULL, 0};
 
 static const vec3_t k_rider_thigh_verts[] = {
     {0.075f, -0.38f, -0.07f},
@@ -376,7 +376,7 @@ static const mesh_tri_t k_rider_thigh_tris[] = {
 };
 const mesh_t mesh_rider_thigh = {
     k_rider_thigh_verts, k_rider_thigh_tris, 8, 10,
-    {0.0f, -0.19f, 0.0f}, 0.216244f};
+    {0.0f, -0.19f, 0.0f}, 0.216244f, NULL, 0};
 
 static const vec3_t k_rider_shin_verts[] = {
     {0.065f, -0.36f, -0.06f},
@@ -400,7 +400,7 @@ static const mesh_tri_t k_rider_shin_tris[] = {
 };
 const mesh_t mesh_rider_shin = {
     k_rider_shin_verts, k_rider_shin_tris, 8, 8,
-    {0.0f, -0.17f, 0.0f}, 0.209893f};
+    {0.0f, -0.17f, 0.0f}, 0.209893f, NULL, 0};
 
 static const vec3_t k_rider_foot_verts[] = {
     {0.15f, -0.05f, -0.055f},
@@ -428,7 +428,7 @@ static const mesh_tri_t k_rider_foot_tris[] = {
 };
 const mesh_t mesh_rider_foot = {
     k_rider_foot_verts, k_rider_foot_tris, 8, 12,
-    {0.04f, -0.025f, 0.0f}, 0.125725f};
+    {0.04f, -0.025f, 0.0f}, 0.125725f, NULL, 0};
 
 static const vec3_t k_rider_upper_arm_verts[] = {
     {0.055f, -0.3f, -0.055f},
@@ -454,7 +454,7 @@ static const mesh_tri_t k_rider_upper_arm_tris[] = {
 };
 const mesh_t mesh_rider_upper_arm = {
     k_rider_upper_arm_verts, k_rider_upper_arm_tris, 8, 10,
-    {0.0f, -0.135f, 0.0f}, 0.182697f};
+    {0.0f, -0.135f, 0.0f}, 0.182697f, NULL, 0};
 
 static const vec3_t k_rider_forearm_verts[] = {
     {0.045f, -0.31f, -0.045f},
@@ -480,7 +480,7 @@ static const mesh_tri_t k_rider_forearm_tris[] = {
 };
 const mesh_t mesh_rider_forearm = {
     k_rider_forearm_verts, k_rider_forearm_tris, 8, 10,
-    {0.0f, -0.155f, 0.0f}, 0.167824f};
+    {0.0f, -0.155f, 0.0f}, 0.167824f, NULL, 0};
 
 static const vec3_t k_marker_open_verts[] = {
     {0.35f, 1.6f, 0.0f},
@@ -518,7 +518,7 @@ static const mesh_tri_t k_marker_open_tris[] = {
 };
 const mesh_t mesh_marker_open = {
     k_marker_open_verts, k_marker_open_tris, 14, 16,
-    {0.0f, 1.05f, 0.0f}, 1.052008f};
+    {0.0f, 1.05f, 0.0f}, 1.052008f, NULL, 0};
 
 static const vec3_t k_marker_done_verts[] = {
     {0.35f, 1.6f, 0.0f},
@@ -556,4 +556,4 @@ static const mesh_tri_t k_marker_done_tris[] = {
 };
 const mesh_t mesh_marker_done = {
     k_marker_done_verts, k_marker_done_tris, 14, 16,
-    {0.0f, 1.05f, 0.0f}, 1.052008f};
+    {0.0f, 1.05f, 0.0f}, 1.052008f, NULL, 0};

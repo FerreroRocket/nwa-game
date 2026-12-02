@@ -13,13 +13,15 @@ static uint16_t s_band_z[R_BAND_H_MAX * FB_W];
 
 /* A queued screen triangle: snapped 28.4 fixed-point corners (they lie in
  * the guard band, x in [-80, 240] px, y in [-60, 180] px, so int16 holds
- * them), inverse depth per corner, lit colour, and whether it may need fog.
- * 28 bytes. */
+ * them), inverse depth per corner, lit colour per corner, whether it may
+ * need fog and whether its corners differ (Gouraud; else color[0] is the
+ * flat colour). 32 bytes. */
 typedef struct {
   float iw[3];
   int16_t x[3], y[3];
-  color_t color;
+  color_t color[3];
   uint8_t fog;
+  uint8_t gouraud;
 } stri_t;
 
 static stri_t s_tris[R_MAX_TRIS];
@@ -32,6 +34,25 @@ static uint16_t s_order[R_MAX_TRIS];
 static uint16_t s_active[2][R_MAX_TRIS];
 static uint16_t s_band_first[FB_H + 1];
 
+/* Decals: each queued decal's texture and its palette lit and fogged for
+ * this frame (paint), or its factors faded by the fog (darken); and their
+ * screen triangles, texture coordinates in 1/64 texel. */
+typedef struct {
+  const uint8_t *texels;
+  uint8_t wlog2, hlog2, darken;
+  color_t lpal[16];
+} decal_t;
+typedef struct {
+  float iw[3];
+  int16_t x[3], y[3];
+  int16_t u[3], v[3];
+  uint8_t decal, y0, y1;
+} dtri_t;
+#define UV_ONE 64 /* dtri_t texture coordinate units per texel */
+static decal_t s_decals[R_MAX_DECALS];
+static dtri_t s_dtris[R_MAX_DECAL_TRIS];
+static uint16_t s_n_decals, s_n_dtris;
+
 /* Vertex scratch for the mesh being drawn. */
 static vec4_t s_clip[R_MAX_VERTS];
 static uint8_t s_outcode[R_MAX_VERTS];
@@ -42,6 +63,7 @@ static mat4_t s_view;
 static mat4_t s_vp; /* projection * view */
 static vec3_t s_to_light; /* unit vector pointing at the light, world space */
 static float s_depth_scale; /* iw -> z-buffer units */
+static float s_zmax;        /* largest iw: 1 / near */
 static float s_fog_k;       /* view depth -> fog level */
 static float s_tan_x, s_tan_y;
 static float s_side_nx, s_side_ny; /* lengths of the side-plane normals */
@@ -54,6 +76,10 @@ static r_stats_t s_stats;
 #define GUARD 2.0f
 #define SUBPIX 16 /* 4 bits of sub-pixel precision */
 #define FOG_LEVELS 32
+/* Gouraud colour (and its fog) is worked out once per span of
+ * 2^GOURAUD_SPAN_LOG2 pixels, aligned to screen x, and held across it. */
+#define GOURAUD_SPAN_LOG2 2
+#define GOURAUD_SPAN (1 << GOURAUD_SPAN_LOG2)
 
 enum {
   CLIP_NEAR = 1,
@@ -89,6 +115,10 @@ typedef struct {
   color_t solid;      /* lit colour without fog */
   const color_t *pal; /* fog palette, level 0 = solid ... last = sky; NULL:
                          no fog, every pixel is `solid` */
+  const color_t *vc;  /* Gouraud: the 3 corners' lit colours (solid
+                         unused; pal only tested: non-NULL = fog, blended
+                         per span); NULL: flat */
+  const dtri_t *dt;   /* a decal triangle (solid, pal and vc unused) */
 } shade_t;
 
 static void unpack(color_t c, int *r, int *g, int *b) {
@@ -122,6 +152,11 @@ static void build_fog_palette(color_t solid, color_t pal[FOG_LEVELS]) {
     pal[i] = (color_t)((r << 11) | (g << 5) | b);
   }
 }
+
+/* Gouraud fog: level i of FOG_LEVELS blends i / (FOG_LEVELS - 1) of the
+ * way to the sky, as the palettes do, in 1/256ths. */
+static uint16_t s_fog_w[FOG_LEVELS];
+static int s_sky_r, s_sky_g, s_sky_b;
 
 /* Fog palettes depend only on the lit colour (and the frame's sky), and a
  * scene has few distinct lit colours, so they are cached per frame instead
@@ -171,7 +206,7 @@ static bool pixel_bounds(const int32_t X[3], const int32_t Y[3], int *px0,
 
 /* Narrows [*k0, *k1] to the steps k where an edge function, w at k = 0
  * and changing by a per step, is >= 0. */
-static void edge_span(int32_t w, int32_t a, int *k0, int *k1) {
+static inline __attribute__((always_inline)) void edge_span_in(int32_t w, int32_t a, int *k0, int *k1) {
   if (a > 0) {
     if (w < 0) {
       int32_t k = (-w + a - 1) / a; /* first k with w + a k >= 0 */
@@ -187,6 +222,186 @@ static void edge_span(int32_t w, int32_t a, int *k0, int *k1) {
   } else if (w < 0) {
     *k1 = -1;
   }
+}
+static void edge_span(int32_t w, int32_t a, int *k0, int *k1) {
+  edge_span_in(w, a, k0, k1);
+}
+
+/* One row of a Gouraud triangle, pixels px .. pend: depth z (stepping by
+ * dzdx), colour accumulators rb and g (see fill_triangle; stepping by drb
+ * and dg). The colour, fogged if `fog`, is worked out at the first pixel
+ * of each span and held across it. Returns the pixels written. */
+/* The frame's constants gouraud_row needs, copied into locals once per
+ * triangle and band (stores to the band buffers would otherwise make the
+ * compiler reload them). */
+typedef struct {
+  float zmax, depth_scale, fog_start, fog_k;
+  int sky_r, sky_g, sky_b;
+} gconst_t;
+
+static inline __attribute__((always_inline)) uint32_t gouraud_row(
+    uint16_t *zline, color_t *line, int px, int pend, float z, float dzdx,
+    uint32_t rb, uint32_t drb, uint32_t g, uint32_t dg, bool fog,
+    const gconst_t *k, uint32_t *fogged) {
+  const float zmax = k->zmax, depth_scale = k->depth_scale;
+  uint32_t written = 0;
+  while (px <= pend) {
+    int send = px | (GOURAUD_SPAN - 1);
+    if (send > pend) send = pend;
+    color_t c;
+    float zc = z < zmax ? z : zmax;
+    int lvl = fog && zc > 0.0f
+                  ? (int)((1.0f / zc - k->fog_start) * k->fog_k)
+                  : 0;
+    if (lvl > 0) {
+      int w = s_fog_w[lvl < FOG_LEVELS ? lvl : FOG_LEVELS - 1];
+      int cr = (int)(rb >> 27), cg = (int)(g >> 11),
+          cb = (int)((rb >> 11) & 31);
+      cr += ((k->sky_r - cr) * w + 128) >> 8;
+      cg += ((k->sky_g - cg) * w + 128) >> 8;
+      cb += ((k->sky_b - cb) * w + 128) >> 8;
+      c = (color_t)((cr << 11) | (cg << 5) | cb);
+      (*fogged)++;
+    } else {
+      c = (color_t)(((rb >> 16) & 0xF800u) | ((g >> 6) & 0x07E0u) |
+                    ((rb >> 11) & 0x001Fu));
+    }
+    const uint32_t len = (uint32_t)(send - px + 1);
+    rb += drb * len;
+    g += dg * len;
+    uint16_t *zp = zline + px, *zend = zline + send;
+    color_t *cp = line + px;
+    do {
+      zc = z < zmax ? z : zmax;
+      int d = (int)(zc * depth_scale);
+      if (d < 1) d = 1;
+      if (d > *zp) {
+        *zp = (uint16_t)d;
+        *cp = c;
+        written++;
+      }
+      zp++;
+      cp++;
+      z += dzdx;
+    } while (zp <= zend);
+    px = send + 1;
+  }
+  return written;
+}
+
+/* Decal texture coordinates are stepped along a row as one 32-bit value:
+ * u in the top 16 bits, v in the low 16, each with UV_FRAC fraction bits
+ * (texels below 32, so each field is 15 bits). Adding a packed step is
+ * exact modulo 2^32, so both fields stay right while v stays in 0 .. 2^16
+ * (decal_quad insets the texture by 1/UV_ONE, far more than a row's
+ * rounding drift). */
+#define UV_FRAC 10
+
+/* One row of a decal triangle, pixels px .. pend: depth z (stepping by
+ * dzdx; tested with `bias` in the decal's favour, never written), packed
+ * texture coordinates uv (stepping by duv; wrapped to the texture).
+ * Transparent texels are skipped before the depth test. Returns the pixels
+ * drawn. Paint and darken get their own copy of the loop. */
+static inline __attribute__((always_inline)) uint32_t decal_row(
+    const uint16_t *zp, color_t *cp, int n, float z, float dzdx,
+    uint32_t uv, uint32_t duv, const decal_t *d, int32_t bias, bool darken) {
+  const float zmax = s_zmax, depth_scale = s_depth_scale;
+  const uint8_t *tex = d->texels;
+  const color_t *pal = d->lpal;
+  /* Byte of texel (u, v): v's row (bits UV_FRAC.. of the low field)
+   * shifted to its place, plus u / 2; nibble: u's low bit. */
+  const unsigned rs = UV_FRAC - (d->wlog2 - 1u);
+  const uint32_t rmask = ((1u << d->hlog2) - 1u) << (d->wlog2 - 1u);
+  const uint32_t cmask = (1u << (d->wlog2 - 1u)) - 1u;
+  uint32_t written = 0;
+  const uint16_t *zend = zp + n;
+  for (; zp < zend; zp++, cp++, z += dzdx, uv += duv) {
+    const unsigned b = tex[((uv >> rs) & rmask) | ((uv >> (17 + UV_FRAC)) & cmask)];
+    const unsigned idx = (b >> ((uv >> (14 + UV_FRAC)) & 4u)) & 15u;
+    if (!idx) continue;
+    float zc = z < zmax ? z : zmax;
+    if ((int32_t)(zc * depth_scale) + bias <= (int32_t)*zp) continue;
+    written++;
+    if (darken) {
+      /* c * k / 32 per channel: R and B together, then G. */
+      const uint32_t c = *cp, k = pal[idx];
+      *cp = (color_t)((((c & 0xF81Fu) * k >> 5) & 0xF81Fu) |
+                      (((c & 0x07E0u) * k >> 5) & 0x07E0u));
+    } else {
+      *cp = pal[idx];
+    }
+  }
+  return written;
+}
+
+static __attribute__((noinline)) uint32_t decal_row_paint(
+    const uint16_t *zp, color_t *cp, int n, float z, float dzdx,
+    uint32_t uv, uint32_t duv, const decal_t *d, int32_t bias) {
+  return decal_row(zp, cp, n, z, dzdx, uv, duv, d, bias, false);
+}
+
+static __attribute__((noinline)) uint32_t decal_row_darken(
+    const uint16_t *zp, color_t *cp, int n, float z, float dzdx,
+    uint32_t uv, uint32_t duv, const decal_t *d, int32_t bias) {
+  return decal_row(zp, cp, n, z, dzdx, uv, duv, d, bias, true);
+}
+
+/* A Gouraud triangle's rows in one band, set up by fill_triangle: edge
+ * functions at the first row (bias added) and their steps, the pixel range,
+ * depth and colour planes at the first row's px0 and their steps. */
+typedef struct {
+  int32_t w[3], sA[3], sB[3];
+  int px0, span, ry0, ry1, band_y0;
+  float zrow, dzdx, dzdy;
+  uint32_t rb, g, drb, dg, drb_y, dg_y;
+  bool fog;
+} grows_t;
+
+/* Fills a Gouraud triangle's rows (the per-row work of fill_triangle,
+ * with gouraud_row inlined): one call per triangle and band instead of one
+ * per row, which matters for the many short rows of thin strips. Adds to
+ * *written and *covered. Same arithmetic as row by row, so the same
+ * pixels whatever the band. */
+static __attribute__((noinline)) void gouraud_rows(const grows_t *t,
+                                                   uint32_t *written,
+                                                   uint32_t *covered) {
+  int32_t w0 = t->w[0], w1 = t->w[1], w2 = t->w[2];
+  float zrow = t->zrow;
+  uint32_t rb_row = t->rb, g_row = t->g;
+  uint32_t wr = 0, cov = 0, rows = 0, spans = 0, fogged = 0;
+  const gconst_t k = {s_zmax, s_depth_scale, s_cam.fog_start, s_fog_k,
+                      s_sky_r, s_sky_g, s_sky_b};
+  for (int py = t->ry0; py <= t->ry1; py++) {
+    int k0 = 0, k1 = t->span;
+    edge_span_in(w0, t->sA[0], &k0, &k1);
+    edge_span_in(w1, t->sA[1], &k0, &k1);
+    edge_span_in(w2, t->sA[2], &k0, &k1);
+    if (k0 <= k1) {
+      const int off = (py - t->band_y0) * FB_W;
+      const float z = zrow + t->dzdx * (float)k0;
+      wr += gouraud_row(&s_band_z[off], &s_band_px[off], t->px0 + k0,
+                        t->px0 + k1, z, t->dzdx, rb_row + (uint32_t)k0 * t->drb,
+                        t->drb, g_row + (uint32_t)k0 * t->dg, t->dg, t->fog,
+                        &k, &fogged);
+      cov += (uint32_t)(k1 - k0 + 1);
+      rows++;
+      spans += (uint32_t)(((t->px0 + k1) >> GOURAUD_SPAN_LOG2) -
+                          ((t->px0 + k0) >> GOURAUD_SPAN_LOG2) + 1);
+    }
+    w0 += t->sB[0];
+    w1 += t->sB[1];
+    w2 += t->sB[2];
+    zrow += t->dzdy;
+    rb_row += t->drb_y;
+    g_row += t->dg_y;
+  }
+  *written += wr;
+  *covered += cov;
+  s_stats.g_written += wr;
+  s_stats.g_rows += rows;
+  s_stats.g_spans += spans;
+  s_stats.g_scanned += cov;
+  s_stats.g_fog += fogged;
 }
 
 /* Fill the part of a triangle that lies in screen rows band_y0 .. band_y1
@@ -265,6 +480,103 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
 
   uint32_t written = 0, scanned = 0;
   const int span = px1 - px0;
+
+  /* Gouraud: each channel is a plane over the triangle too, in fixed point
+   * with 11 fraction bits: R and B share one accumulator (R in the top 16
+   * bits, B in the low 16), G has its own. The planes' steps per pixel
+   * across and down are worked out once; the value is anchored at the pixel
+   * centre nearest corner 0 and stepped from there with integer adds, so
+   * every pixel gets the same value whatever the band. The arithmetic is
+   * exact modulo 2^32, so a field may wander out of range away from the
+   * triangle (the bounding box's corner) as long as it's in range where
+   * it's used: inside the triangle every channel is a blend of the
+   * corners', give or take < 0.2 of truncated steps (+0.5 rounds), so
+   * fields stay within 0 .. 2^16 and decode cleanly. */
+  uint32_t rb_row = 0, g_row = 0, drb = 0, dg = 0, drb_y = 0, dg_y = 0;
+  if (sh->vc) {
+    float c[3][3]; /* corner, channel */
+    for (int k = 0; k < 3; k++) {
+      int r, g, b;
+      unpack(sh->vc[k == 0 ? i0 : k == 1 ? i1 : i2], &r, &g, &b);
+      c[k][0] = (float)r;
+      c[k][1] = (float)g;
+      c[k][2] = (float)b;
+    }
+    /* Nearest pixel centre to corner 0, and its offset from it. */
+    const int ax = (int)((x0 + 4096 * SUBPIX) / SUBPIX) - 4096;
+    const int ay = (int)((y0 + 4096 * SUBPIX) / SUBPIX) - 4096;
+    const float ox = (float)(ax * SUBPIX + SUBPIX / 2 - x0);
+    const float oy = (float)(ay * SUBPIX + SUBPIX / 2 - y0);
+    int32_t at[3], sx_[3], sy_[3];
+    for (int ch = 0; ch < 3; ch++) {
+      /* Change per sub-pixel across and down (edge e weighs corner e). */
+      float gx = ((float)A0 * c[0][ch] + (float)A1 * c[1][ch] +
+                  (float)A2 * c[2][ch]) * inv_area;
+      float gy = ((float)B0 * c[0][ch] + (float)B1 * c[1][ch] +
+                  (float)B2 * c[2][ch]) * inv_area;
+      at[ch] = (int32_t)((c[0][ch] + gx * ox + gy * oy) * 2048.0f) + 1024;
+      sx_[ch] = (int32_t)(gx * (float)(SUBPIX * 2048));
+      sy_[ch] = (int32_t)(gy * (float)(SUBPIX * 2048));
+    }
+    drb = ((uint32_t)sx_[0] << 16) + (uint32_t)sx_[2];
+    drb_y = ((uint32_t)sy_[0] << 16) + (uint32_t)sy_[2];
+    dg = (uint32_t)sx_[1];
+    dg_y = (uint32_t)sy_[1];
+    /* Value at (px0, ry0): from the anchor, stepped across and down. */
+    const uint32_t ddx = (uint32_t)(px0 - ax), ddy = (uint32_t)(ry0 - ay);
+    rb_row = ((uint32_t)at[0] << 16) + (uint32_t)at[2] + ddx * drb + ddy * drb_y;
+    g_row = (uint32_t)at[1] + ddx * dg + ddy * dg_y;
+  }
+
+  /* Decal: texture coordinates as planes too, in texels per sub-pixel,
+   * from corner 0; each row's start is worked out from them directly (so
+   * it's the same whatever the band), then stepped in 16.16 across. The
+   * depth test gives the decal half a pixel's depth change (and 2 units)
+   * of slack over the surface it lies on. */
+  float gux = 0, guy = 0, gvx = 0, gvy = 0, u0 = 0, v0 = 0;
+  uint32_t duv = 0;
+  int32_t dbias = 0;
+  const decal_t *dec = NULL;
+  if (sh->dt) {
+    const dtri_t *dt = sh->dt;
+    float u[3], v[3];
+    const int ord[3] = {i0, i1, i2};
+    for (int k = 0; k < 3; k++) {
+      u[k] = (float)dt->u[ord[k]] * (1.0f / UV_ONE);
+      v[k] = (float)dt->v[ord[k]] * (1.0f / UV_ONE);
+    }
+    gux = ((float)A0 * u[0] + (float)A1 * u[1] + (float)A2 * u[2]) * inv_area;
+    guy = ((float)B0 * u[0] + (float)B1 * u[1] + (float)B2 * u[2]) * inv_area;
+    gvx = ((float)A0 * v[0] + (float)A1 * v[1] + (float)A2 * v[2]) * inv_area;
+    gvy = ((float)B0 * v[0] + (float)B1 * v[1] + (float)B2 * v[2]) * inv_area;
+    u0 = u[0];
+    v0 = v[0];
+    const float one = (float)(1 << UV_FRAC);
+    const int32_t du = (int32_t)floorf(gux * (float)SUBPIX * one + 0.5f);
+    const int32_t dv = (int32_t)floorf(gvx * (float)SUBPIX * one + 0.5f);
+    duv = ((uint32_t)du << 16) + (uint32_t)dv;
+    dbias = (int32_t)((fabsf(dzdx) + fabsf(dzdy)) * 0.5f * s_depth_scale) + 2;
+    dec = &s_decals[dt->decal];
+    s_stats.d_fills++;
+  }
+
+  if (sh->vc) {
+    const grows_t t = {{row0 + bias0, row1 + bias1, row2 + bias2},
+                       {sA0, sA1, sA2},
+                       {sB0, sB1, sB2},
+                       px0, span, ry0, ry1, band_y0,
+                       zrow, dzdx, dzdy,
+                       rb_row, g_row, drb, dg, drb_y, dg_y,
+                       sh->pal != NULL};
+    uint32_t written = 0, covered = 0;
+    gouraud_rows(&t, &written, &covered);
+    s_stats.pixels_covered += covered;
+    s_stats.px_written += written;
+    s_stats.px_scanned += covered;
+    s_stats.g_fills++;
+    return;
+  }
+
   for (int py = ry0; py <= ry1; py++) {
     int32_t w0 = row0 + bias0, w1 = row1 + bias1, w2 = row2 + bias2;
     /* The row's covered pixels are px0 + k0 .. px0 + k1: where all three
@@ -274,7 +586,30 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
     edge_span(w0, sA0, &k0, &k1);
     edge_span(w1, sA1, &k0, &k1);
     edge_span(w2, sA2, &k0, &k1);
-    if (k0 <= k1) {
+    if (k0 <= k1 && dec) {
+      const uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
+      color_t *line = &s_band_px[(py - band_y0) * FB_W];
+      const int px = px0 + k0;
+      const float ox = (float)(px * SUBPIX + SUBPIX / 2 - x0);
+      const float oy = (float)(py * SUBPIX + SUBPIX / 2 - y0);
+      const float one = (float)(1 << UV_FRAC);
+      const int32_t u = (int32_t)floorf((u0 + gux * ox + guy * oy) * one + 0.5f);
+      const int32_t v = (int32_t)floorf((v0 + gvx * ox + gvy * oy) * one + 0.5f);
+      const uint32_t uv = ((uint32_t)u << 16) + (uint32_t)v;
+      const int n = k1 - k0 + 1;
+      const float z = zrow + dzdx * (float)k0;
+      if (dec->darken) {
+        const uint32_t w = decal_row_darken(zline + px, line + px, n, z, dzdx,
+                                            uv, duv, dec, dbias);
+        s_stats.d_written += w;
+        s_stats.d_darkened += w;
+      } else {
+        s_stats.d_written += decal_row_paint(zline + px, line + px, n, z,
+                                             dzdx, uv, duv, dec, dbias);
+      }
+      s_stats.d_rows++;
+      s_stats.d_scanned += (uint32_t)(k1 - k0 + 1);
+    } else if (k0 <= k1) {
       uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
       color_t *line = &s_band_px[(py - band_y0) * FB_W];
       float z = zrow + dzdx * (float)k0;
@@ -312,7 +647,7 @@ static int32_t snap(float v) { return (int32_t)floorf(v * SUBPIX + 0.5f); }
 /* Queue a screen triangle for r_render. Triangles that would fill nothing
  * (zero area, off screen) are not queued. */
 static void queue_triangle(const int32_t X[3], const int32_t Y[3],
-                           const float iw[3], color_t color, bool fog) {
+                           const float iw[3], const color_t col[3], bool fog) {
   int64_t area = (int64_t)(X[1] - X[0]) * (Y[2] - Y[0]) -
                  (int64_t)(Y[1] - Y[0]) * (X[2] - X[0]);
   int px0, px1, py0, py1;
@@ -327,8 +662,12 @@ static void queue_triangle(const int32_t X[3], const int32_t Y[3],
     t->y[i] = (int16_t)Y[i];
     t->iw[i] = iw[i];
   }
-  t->color = color;
+  t->color[0] = col[0];
+  t->color[1] = col[1];
+  t->color[2] = col[2];
   t->fog = fog;
+  t->gouraud = col[0] != col[1] || col[0] != col[2];
+  if (t->gouraud) s_stats.g_queued++;
   s_tri_y0[s_n_tris] = (uint8_t)py0;
   s_tri_y1[s_n_tris] = (uint8_t)py1;
   s_n_tris++;
@@ -337,7 +676,7 @@ static void queue_triangle(const int32_t X[3], const int32_t Y[3],
 
 /* -------------------------------------------------------------- clipping */
 
-#define MAX_POLY 9 /* 3 + one extra vertex per clip plane */
+#define MAX_POLY 10 /* 4 (a decal) + one extra vertex per clip plane */
 
 /* Clip a convex polygon against one plane. The crossing point is always
  * interpolated from the inside vertex to the outside one, so two triangles
@@ -362,9 +701,45 @@ static int clip_poly(const vec4_t *in, int n, vec4_t *out, int bit) {
   return m;
 }
 
-/* Clip, project and fill one triangle. Returns true if anything reached the
- * fill stage. */
-static bool draw_clipped(const uint16_t idx[3], color_t lit) {
+/* clip_poly for a Gouraud triangle: the same positions, plus colour
+ * channels (r, g, b as floats) interpolated alongside. */
+static int clip_poly_rgb(const vec4_t *in, const float (*cin)[3], int n,
+                         vec4_t *out, float (*cout)[3], int bit) {
+  int m = 0;
+  for (int i = 0; i < n; i++) {
+    int ia = (i + n - 1) % n;
+    const vec4_t *a = &in[ia], *b = &in[i];
+    float da = plane_dist(a, bit), db = plane_dist(b, bit);
+    bool ain = da >= 0.0f, bin = db >= 0.0f;
+    if (ain != bin) {
+      const vec4_t *p = ain ? a : b, *q = ain ? b : a;
+      const float *cp = cin[ain ? ia : i], *cq = cin[ain ? i : ia];
+      float dp = ain ? da : db, dq = ain ? db : da;
+      float t = dp / (dp - dq);
+      vec4_t v = {p->x + (q->x - p->x) * t, p->y + (q->y - p->y) * t,
+                  p->z + (q->z - p->z) * t, p->w + (q->w - p->w) * t};
+      for (int k = 0; k < 3; k++) cout[m][k] = cp[k] + (cq[k] - cp[k]) * t;
+      out[m++] = v;
+    }
+    if (bin) {
+      for (int k = 0; k < 3; k++) cout[m][k] = cin[i][k];
+      out[m++] = *b;
+    }
+  }
+  return m;
+}
+
+static color_t pack_rgb(const float c[3]) {
+  int r = (int)(c[0] + 0.5f), g = (int)(c[1] + 0.5f), b = (int)(c[2] + 0.5f);
+  if (r > 31) r = 31;
+  if (g > 63) g = 63;
+  if (b > 31) b = 31;
+  return (color_t)((r << 11) | (g << 5) | b);
+}
+
+/* Clip, project and fill one triangle with lit corner colours lit[3] (all
+ * equal: flat). Returns true if anything reached the fill stage. */
+static bool draw_clipped(const uint16_t idx[3], const color_t lit[3]) {
   uint8_t c0 = s_outcode[idx[0]], c1 = s_outcode[idx[1]],
           c2 = s_outcode[idx[2]];
   if (c0 & c1 & c2) return false; /* all outside one plane */
@@ -376,14 +751,59 @@ static bool draw_clipped(const uint16_t idx[3], color_t lit) {
   poly[1] = s_clip[idx[1]];
   poly[2] = s_clip[idx[2]];
   uint8_t any = c0 | c1 | c2;
+  bool gouraud = lit[0] != lit[1] || lit[0] != lit[2];
+  color_t avg[3];
+  if (gouraud) {
+    /* Shading LOD: a triangle wholly beyond R_GOURAUD_FAR is drawn flat
+     * in its corners' average (it's small on screen there). */
+    const float w0 = poly[0].w, w1 = poly[1].w, w2 = poly[2].w;
+    const float wmin = w0 < w1 ? (w0 < w2 ? w0 : w2) : (w1 < w2 ? w1 : w2);
+    if (wmin > R_GOURAUD_FAR) {
+      int r = 0, g = 0, b = 0;
+      for (int k = 0; k < 3; k++) {
+        int cr, cg, cb;
+        unpack(lit[k], &cr, &cg, &cb);
+        r += cr;
+        g += cg;
+        b += cb;
+      }
+      avg[0] = avg[1] = avg[2] =
+          (color_t)((((r + 1) / 3) << 11) | (((g + 1) / 3) << 5) | ((b + 1) / 3));
+      lit = avg;
+      gouraud = false;
+      s_stats.g_far++;
+    }
+  }
+  float cbuf_a[MAX_POLY][3], cbuf_b[MAX_POLY][3];
+  float(*cpoly)[3] = cbuf_a, (*ctmp)[3] = cbuf_b;
+  if (gouraud) {
+    for (int k = 0; k < 3; k++) {
+      int r, g, b;
+      unpack(lit[k], &r, &g, &b);
+      cpoly[k][0] = (float)r;
+      cpoly[k][1] = (float)g;
+      cpoly[k][2] = (float)b;
+    }
+  }
   for (int bit = CLIP_NEAR; bit <= CLIP_TOP && n >= 3; bit <<= 1) {
     if (!(any & bit)) continue;
-    n = clip_poly(poly, n, tmp, bit);
+    if (gouraud) {
+      n = clip_poly_rgb(poly, (const float(*)[3])cpoly, n, tmp, ctmp, bit);
+      float(*ct)[3] = cpoly;
+      cpoly = ctmp;
+      ctmp = ct;
+    } else {
+      n = clip_poly(poly, n, tmp, bit);
+    }
     vec4_t *t = poly;
     poly = tmp;
     tmp = t;
   }
   if (n < 3) return false;
+  /* Corner colours of the clipped polygon (clipped corners are new). */
+  color_t PC[MAX_POLY];
+  for (int i = 0; i < n; i++)
+    PC[i] = !gouraud ? lit[0] : (any ? pack_rgb(cpoly[i]) : lit[i]);
 
   int32_t X[MAX_POLY], Y[MAX_POLY];
   float IW[MAX_POLY];
@@ -406,7 +826,8 @@ static bool draw_clipped(const uint16_t idx[3], color_t lit) {
     int32_t tx[3] = {X[0], X[i], X[i + 1]};
     int32_t ty[3] = {Y[0], Y[i], Y[i + 1]};
     float tz[3] = {IW[0], IW[i], IW[i + 1]};
-    queue_triangle(tx, ty, tz, lit, fog);
+    color_t tc[3] = {PC[0], PC[i], PC[i + 1]};
+    queue_triangle(tx, ty, tz, tc, fog);
   }
   return true;
 }
@@ -417,6 +838,8 @@ void r_begin(const r_camera_t *cam) {
   s_begun = true;
   s_cam = *cam;
   s_n_tris = 0;
+  s_n_decals = 0;
+  s_n_dtris = 0;
   s_frame++; /* invalidates cached fog palettes (the sky may change) */
   if (s_frame == 0) s_frame = 1; /* 0 marks never-used cache entries */
   memset(&s_stats, 0, sizeof s_stats);
@@ -432,7 +855,11 @@ void r_begin(const r_camera_t *cam) {
   s_side_ny = m_sqrtf(1.0f + s_tan_y * s_tan_y);
   s_to_light = v3_scale(v3_normalize(cam->light_dir), -1.0f);
   s_depth_scale = 65535.0f * cam->near;
+  s_zmax = 1.0f / cam->near;
   s_fog_k = (float)FOG_LEVELS / (cam->fog_end - cam->fog_start);
+  for (int i = 0; i < FOG_LEVELS; i++)
+    s_fog_w[i] = (uint16_t)((i * 256 + (FOG_LEVELS - 1) / 2) / (FOG_LEVELS - 1));
+  unpack(cam->sky, &s_sky_r, &s_sky_g, &s_sky_b);
 }
 
 /* True if the bounding sphere (world space) can't be seen. */
@@ -480,11 +907,144 @@ void r_draw(const mesh_t *mesh, const mat4_t *model) {
            c = mesh->verts[tri->v[2]];
     vec3_t n = v3_cross(v3_sub(b, a), v3_sub(c, a));
     if (v3_dot(n, v3_sub(eye, a)) <= 0.0f) continue; /* back face */
+    color_t lit[3];
+    if (mesh->prelit) {
+      if (mesh->vcol) {
+        lit[0] = mesh->vcol[3 * t];
+        lit[1] = mesh->vcol[3 * t + 1];
+        lit[2] = mesh->vcol[3 * t + 2];
+      } else {
+        lit[0] = lit[1] = lit[2] = tri->color;
+      }
+      if (draw_clipped(tri->v, lit)) s_stats.tris_drawn++;
+      continue;
+    }
+    s_stats.tris_lit++;
     n = v3_normalize(n);
     float l = v3_dot(n, light);
     float shade = s_cam.ambient + diffuse * (l > 0.0f ? l : 0.0f);
-    if (draw_clipped(tri->v, lit_color(tri->color, shade)))
-      s_stats.tris_drawn++;
+    if (mesh->vcol) {
+      const color_t *vc = &mesh->vcol[3 * t];
+      lit[0] = lit_color(vc[0], shade);
+      lit[1] = vc[1] == vc[0] ? lit[0] : lit_color(vc[1], shade);
+      lit[2] = vc[2] == vc[0] ? lit[0] : vc[2] == vc[1] ? lit[1]
+                                                        : lit_color(vc[2], shade);
+    } else {
+      lit[0] = lit[1] = lit[2] = lit_color(tri->color, shade);
+    }
+    if (draw_clipped(tri->v, lit)) s_stats.tris_drawn++;
+  }
+}
+
+void r_draw_decal(const vec3_t corner[4], vec3_t normal,
+                  const r_texture_t *tex, const color_t pal[16],
+                  float bright) {
+  if (!s_begun) return;
+  if (v3_dot(normal, v3_sub(s_cam.eye, corner[0])) <= 0.0f) return;
+  vec4_t poly_a[MAX_POLY], poly_b[MAX_POLY];
+  float uv_a[MAX_POLY][3], uv_b[MAX_POLY][3];
+  uint8_t all = 0xFF, any = 0;
+  float wsum = 0.0f;
+  /* Inset by 1/UV_ONE texel: rounding never steps outside (UV_FRAC). */
+  const float t0 = 1.0f / UV_ONE,
+              tw = (float)(1 << tex->wlog2) - 1.0f / UV_ONE,
+              th = (float)(1 << tex->hlog2) - 1.0f / UV_ONE;
+  for (int i = 0; i < 4; i++) {
+    poly_a[i] = m4_mul_point(&s_vp, corner[i]);
+    uint8_t oc = outcode(&poly_a[i]);
+    all &= oc;
+    any |= oc;
+    wsum += poly_a[i].w;
+    uv_a[i][0] = (i == 1 || i == 2) ? tw : t0;
+    uv_a[i][1] = (i >= 2) ? th : t0;
+    uv_a[i][2] = 0.0f;
+  }
+  if (all) return;
+  /* One fog level for the whole decal, at its centre's depth. */
+  int lvl = (int)((wsum * 0.25f - s_cam.fog_start) * s_fog_k);
+  if (lvl < 0) lvl = 0;
+  if (lvl >= FOG_LEVELS - 1) return; /* all sky */
+  if (s_n_decals >= R_MAX_DECALS) {
+    s_stats.decals_dropped++;
+    return;
+  }
+
+  vec4_t *poly = poly_a, *tmp = poly_b;
+  float(*uv)[3] = uv_a, (*uvt)[3] = uv_b;
+  int n = 4;
+  for (int bit = CLIP_NEAR; bit <= CLIP_TOP && n >= 3; bit <<= 1) {
+    if (!(any & bit)) continue;
+    n = clip_poly_rgb(poly, (const float(*)[3])uv, n, tmp, uvt, bit);
+    vec4_t *t = poly;
+    poly = tmp;
+    tmp = t;
+    float(*ut)[3] = uv;
+    uv = uvt;
+    uvt = ut;
+  }
+  if (n < 3) return;
+
+  int32_t X[MAX_POLY], Y[MAX_POLY];
+  float IW[MAX_POLY];
+  for (int i = 0; i < n; i++) {
+    float w = poly[i].w;
+    if (w < s_cam.near) w = s_cam.near;
+    float iw = 1.0f / w;
+    X[i] = snap((poly[i].x * iw + 1.0f) * (0.5f * FB_W));
+    Y[i] = snap((1.0f - poly[i].y * iw) * (0.5f * FB_H));
+    IW[i] = iw;
+  }
+  const int first = s_n_dtris;
+  for (int i = 1; i + 1 < n; i++) {
+    const int k[3] = {0, i, i + 1};
+    int32_t tx[3] = {X[0], X[i], X[i + 1]}, ty[3] = {Y[0], Y[i], Y[i + 1]};
+    int64_t area = (int64_t)(tx[1] - tx[0]) * (ty[2] - ty[0]) -
+                   (int64_t)(ty[1] - ty[0]) * (tx[2] - tx[0]);
+    int px0, px1, py0, py1;
+    if (area == 0 || !pixel_bounds(tx, ty, &px0, &px1, &py0, &py1)) continue;
+    if (s_n_dtris >= R_MAX_DECAL_TRIS) {
+      s_stats.decals_dropped++;
+      break;
+    }
+    dtri_t *t = &s_dtris[s_n_dtris++];
+    for (int j = 0; j < 3; j++) {
+      t->x[j] = (int16_t)tx[j];
+      t->y[j] = (int16_t)ty[j];
+      t->iw[j] = IW[k[j]];
+      t->u[j] = (int16_t)(uv[k[j]][0] * UV_ONE + 0.5f);
+      t->v[j] = (int16_t)(uv[k[j]][1] * UV_ONE + 0.5f);
+    }
+    t->decal = s_n_decals;
+    t->y0 = (uint8_t)py0;
+    t->y1 = (uint8_t)py1;
+  }
+  if (s_n_dtris == first) return;
+  s_stats.d_tris += (uint32_t)(s_n_dtris - first);
+  s_stats.d_queued++;
+
+  decal_t *d = &s_decals[s_n_decals++];
+  d->texels = tex->texels;
+  d->wlog2 = tex->wlog2;
+  d->hlog2 = tex->hlog2;
+  d->darken = tex->darken;
+  const int fw = s_fog_w[lvl];
+  if (tex->darken) {
+    for (int i = 0; i < 16; i++) {
+      int k = pal[i];
+      d->lpal[i] = (color_t)(k + (((32 - k) * fw + 128) >> 8));
+    }
+  } else {
+    float l = v3_dot(normal, s_to_light);
+    float shade = (s_cam.ambient + (1.0f - s_cam.ambient) * (l > 0.0f ? l : 0.0f)) *
+                  bright;
+    for (int i = 0; i < 16; i++) {
+      int r, g, b;
+      unpack(lit_color(pal[i], shade), &r, &g, &b);
+      r += ((s_sky_r - r) * fw + 128) >> 8;
+      g += ((s_sky_g - g) * fw + 128) >> 8;
+      b += ((s_sky_b - b) * fw + 128) >> 8;
+      d->lpal[i] = (color_t)((r << 11) | (g << 5) | b);
+    }
   }
 }
 
@@ -542,8 +1102,24 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
       const int32_t X[3] = {t->x[0], t->x[1], t->x[2]};
       const int32_t Y[3] = {t->y[0], t->y[1], t->y[2]};
       shade_t sh;
-      sh.solid = t->color;
-      sh.pal = t->fog ? fog_palette(t->color) : NULL;
+      sh.solid = t->color[0];
+      if (t->gouraud) {
+        sh.vc = t->color;
+        sh.pal = t->fog ? t->color : NULL; /* only tested for NULL */
+      } else {
+        sh.vc = NULL;
+        sh.pal = t->fog ? fog_palette(t->color[0]) : NULL;
+      }
+      sh.dt = NULL;
+      fill_triangle(X, Y, t->iw, &sh, y0, y1);
+    }
+    /* Decals, over everything in the band. */
+    for (int k = 0; k < s_n_dtris; k++) {
+      const dtri_t *t = &s_dtris[k];
+      if (t->y1 < y0 || t->y0 > y1) continue;
+      const int32_t X[3] = {t->x[0], t->x[1], t->x[2]};
+      const int32_t Y[3] = {t->y[0], t->y[1], t->y[2]};
+      const shade_t sh = {0, NULL, NULL, t};
       fill_triangle(X, Y, t->iw, &sh, y0, y1);
     }
 
@@ -578,5 +1154,6 @@ void r_fill_test_triangle(const float xy[3][2], const float iw[3],
     X[i] = snap(xy[i][0]);
     Y[i] = snap(xy[i][1]);
   }
-  queue_triangle(X, Y, iw, color, false);
+  const color_t col[3] = {color, color, color};
+  queue_triangle(X, Y, iw, col, false);
 }

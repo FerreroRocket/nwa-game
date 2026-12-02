@@ -276,5 +276,184 @@ class Scenery(unittest.TestCase):
         self.assertEqual(fine.cols, coarse.cols)
 
 
+
+class Bake(unittest.TestCase):
+    """Baked colour (gen-level.py bake): occlusion, tint, wear, and which
+    polygons keep per-corner colours."""
+
+    def baked(self, body):
+        lv = level(body)
+        emit(lv)  # bakes
+        return lv
+
+    def corner_cols(self, m):
+        """{point: [colours]} over every Gouraud polygon of m."""
+        out = {}
+        for pts, _, cc in m.polys:
+            if cc:
+                for p, c in zip(pts, cc):
+                    out.setdefault(p, []).append(c)
+        return out
+
+    def test_split_cuts_polygons_not_triangles(self):
+        m = gl.Mesh()
+        gl.box_mesh(m, 0, 2, 0, 2, 0, 2, (1, 1, 1), (2, 2, 2), skip=('-y',))
+        m.split((0, 0.5, 0), (0, 1, 0))
+        self.assertEqual(len(m.polys), 9)   # top + 4 sides cut in two
+        self.assertEqual(len(m.tris), 18)
+        # only walls cut: the others get the crossing points on their edges
+        m = gl.Mesh()
+        m.quad((0, 0, 0), (2, 0, 0), (2, 1, -2), (0, 1, -2), (0, 2, 1), (1, 1, 1))
+        m.quad((2, 0, 0), (2, 0, -2), (2, 1, -2), (2, 0, 0), (1, 0, 0), (1, 1, 1))
+        m.split((0, 0.5, 0), (0, 1, 0), which=lambda n: abs(n[1]) < 0.3)
+        slope = [p for p in m.polys if p[0][0] == (0, 0, 0)][0]
+        self.assertEqual(len(slope[0]), 6)  # two points added, not cut
+
+    def test_wall_base_darker_than_its_top(self):
+        lv = self.baked("box rect=-1,-1,1,1 top=2 mat=concrete\n")
+        m = lv.meshes[0][0]
+        # per wall strip (each wall is lit by its own facing): the corners
+        # on the ground are darker than those at the band's top
+        strips = 0
+        for pts, _, cc in m.polys:
+            if not cc or abs(gl.poly_normal(pts)[1]) > 1e-6:
+                continue
+            low = [sum(c) for p, c in zip(pts, cc) if p[1] == 0]
+            band = [sum(c) for p, c in zip(pts, cc) if abs(p[1] - gl.AO_BAND) < 1e-6]
+            if low and band:
+                strips += 1
+                self.assertLess(max(low), min(band))
+        self.assertEqual(strips, 4)
+        # above the band: one colour per polygon
+        for pts, _, c in m.polys:
+            if min(p[1] for p in pts) >= gl.AO_BAND - 1e-6:
+                self.assertIsNone(c)
+
+    def test_grind_edges_wear(self):
+        lv = self.baked("box rect=-2,-1,2,1 top=0.5 mat=granite grind=ns\n")
+        m = lv.meshes[0][0]
+        top = [p for p in m.polys if all(abs(q[1] - 0.5) < 1e-6 for q in p[0])]
+        self.assertEqual(len(top), 3)  # two edge strips and the middle
+        cc = {}
+        for pts, _, cs in top:
+            for p, c in zip(pts, cs or ()):
+                cc.setdefault(p, []).append(c)
+        edge = [c for p, cs in cc.items() if abs(p[2]) == 1 for c in cs]
+        inner = [c for p, cs in cc.items() if abs(p[2]) < 0.9 for c in cs]
+        self.assertTrue(edge and inner)
+        self.assertLess(max(sum(c) for c in edge), min(sum(c) for c in inner))
+        middle = [p for p in top if all(abs(q[2]) < 0.9 for q in p[0])][0]
+        self.assertIsNone(middle[2])  # flat: no wear or occlusion there
+
+    def test_ramp_bottom_wears_far_meshes_flat(self):
+        lv = self.baked("qp rect=0,0,4,3 face=s r=3\n")
+        near, far = lv.meshes[0]
+        cc = self.corner_cols(near)
+        foot = [c for p, cs in cc.items() if p[2] == 3 and p[1] == 0 for c in cs]
+        self.assertTrue(foot)
+        self.assertLess(max(sum(c) for c in foot), sum(gl.MATS['ramp'][0]) * 0.9)
+        self.assertTrue(all(c is None for _, _, c in far.polys))
+
+    def test_emitted_corner_colours(self):
+        lv = level("box rect=-1,-1,1,1 top=2\n")
+        text = "\n".join(emit(lv))
+        self.assertIn("static const color_t k_t_m", text)
+        self.assertIn("_c, 1};", text)  # corner colours, prelit
+        # nothing to bake: no corner colours
+        lv = level("floor rect=-20,-20,20,20 mat=paving\n")
+        text = "\n".join(emit(lv))
+        self.assertNotIn("static const color_t", text)
+
+    def test_lighting_smooth_on_curves_hard_on_corners(self):
+        lv = self.baked("qp rect=-3,-2,3,1 face=s r=2.5 h=2.5\nbox rect=5,5,7,7 top=2\n")
+        qp, box = lv.meshes[0][0], lv.meshes[1][0]
+        # along the transition, polygons meeting at a point agree on its
+        # colour (smooth); at the box's vertical corners its walls don't
+        def colours_at(m, which=lambda n: True):
+            at = {}
+            for pts, col, cc in m.polys:
+                if not which(gl.unit(gl.poly_normal(pts))):
+                    continue
+                for k, p in enumerate(pts):
+                    at.setdefault(p, set()).add(cc[k] if cc else col)
+            return at
+        arc = [cs for p, cs in colours_at(qp, lambda n: abs(n[0]) < 0.5).items()
+               if 0.05 < p[1] < 2.4]
+        self.assertTrue(arc)
+        self.assertTrue(all(len(cs) == 1 for cs in arc))
+        corner = colours_at(box)[(5.0, 2.0, 5.0)]
+        self.assertGreater(len(corner), 1)
+
+    def test_contact_runs(self):
+        lv = level("floor rect=-20,-20,20,20 mat=paving\nbox rect=-2,-2,2,2 top=2\n"
+                   "box rect=8,8,12,9 top=0.4\nbox rect=-15,10,-14.8,10.2 top=3\n")
+        runs = gl.contact_runs(lv, gl.Solids(lv))
+        tall = [r for r in runs if abs(r[0]) <= 2 and abs(r[1]) <= 2]
+        self.assertEqual(sorted(r[4] for r in tall), [0, 1, 2, 3])  # all four sides
+        self.assertTrue(all(r[5] == 0 and abs(r[3] - 4) < 1e-6 for r in tall))
+        low = [r for r in runs if r[0] >= 8]
+        self.assertTrue(low and all(r[5] == 1 for r in low))  # soft
+        self.assertFalse([r for r in runs if r[0] < -10])  # a pole: none
+        # no ground, no contact darkening
+        self.assertEqual(gl.contact_runs(level("box rect=-2,-2,2,2 top=2\n",
+                                               head="level name=t bounds=-20,-20,20,20 ground=none\nspawn name=s at=0,0,0\n"),
+                                         gl.Solids(lv)), [])
+
+    def test_deterministic(self):
+        a = "\n".join(emit(level("box rect=-1,-1,1,1 top=2\nbox rect=3,3,5,5 top=1\n")))
+        b = "\n".join(emit(level("box rect=-1,-1,1,1 top=2\nbox rect=3,3,5,5 top=1\n")))
+        self.assertEqual(a, b)
+
+
+class Decals(unittest.TestCase):
+    BOX = "box rect=-2,-2,2,2 top=2\n"
+
+    def err(self, body, text):
+        with self.assertRaises(gl.LevelError) as cm:
+            emit(level(body))
+        self.assertIn(text, str(cm.exception))
+
+    def rows(self, body):
+        text = "\n".join(emit(level(body)))
+        start = text.index("lvl_decal_t k_t_decals[]")
+        return [r for r in text[start:text.index("};", start)].split("\n")[1:] if r.strip()]
+
+    def test_on_walls_and_tops(self):
+        rows = self.rows(self.BOX +
+                         "decal tex=tag_zeko at=0,1,2 face=s size=2,1\n"
+                         "decal tex=poster_gig pal=poster_cool at=-2,1,0 face=w size=0.5,1\n"
+                         "decal tex=oil_big at=0,2,0 face=up rot=90 size=1,1\n"
+                         "decal tex=crack_web at=6,0,6 face=up size=2,2\n")
+        self.assertEqual(len(rows), 4)
+        self.assertIn("DIR_S, DTEX_TAG_ZEKO, DPAL_BLACK", rows[0])  # its own palette
+        self.assertIn("DIR_W, DTEX_POSTER_GIG, DPAL_POSTER_COOL", rows[1])
+        self.assertIn("0, 16384, DECAL_UP, DTEX_OIL_BIG, DPAL_DARK", rows[2])  # turned 90
+        # lifted 1 cm off the surface, sizes in half mm
+        self.assertTrue(rows[0].strip().startswith("{0.0f, 1.0f, 2.01f"))
+        self.assertIn("1000, 500", rows[0])
+
+    def test_corners_off_the_surface(self):
+        self.err(self.BOX + "decal tex=tag_zeko at=0,1,2 face=n size=2,1\n", "isn't on a surface")
+        self.err(self.BOX + "decal tex=tag_zeko at=0,1.6,2 face=s size=2,1\n", "isn't on a surface")  # over the top
+        self.err(self.BOX + "decal tex=tag_zeko at=1.5,1,2 face=s size=2,1\n", "isn't on a surface")  # past the end
+        self.err(self.BOX + "decal tex=oil_big at=0,0,2.5 face=up size=2,2\n", "isn't on a surface")  # under the box
+        self.err("decal tex=oil_big at=0,0.5,0 face=up size=1,1\n", "isn't on a surface")  # floating
+
+    def test_bad_keys(self):
+        self.err("decal tex=nope at=0,0,0 size=1,1\n", "unknown decal texture")
+        self.err("decal tex=oil_big pal=red at=0,0,0 size=1,1\n", "bad pal=")
+        self.err("decal tex=tag_zeko pal=dark at=0,0,0 size=1,1\n", "bad pal=")
+        self.err("decal tex=tag_zeko at=0,0,0 face=up2 size=1,1\n", "face= must be")
+
+    def test_in_shadow_darker(self):
+        # under an overhang vs out in the open: baked brightness
+        rows = self.rows("box rect=-2,-2,2,2 top=3 base=0.5\n"
+                         "decal tex=tag_zeko at=0,0,0 face=up size=1,1\n"
+                         "decal tex=tag_zeko at=8,0,8 face=up size=1,1\n")
+        b = [int(r.strip().rstrip('},').split(',')[-1]) for r in rows]
+        self.assertLess(b[0], b[1])
+        self.assertEqual(b[1], 255)
+
+
 if __name__ == '__main__':
     unittest.main()

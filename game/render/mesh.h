@@ -2,10 +2,15 @@
  * they live in flash, not RAM.
  *
  * Winding: counter-clockwise when seen from the front (outside). Faces seen
- * from behind are culled. Each triangle carries its own flat base colour. */
+ * from behind are culled. Each triangle carries its own flat base colour;
+ * a mesh may also give each triangle's corners their own base colours
+ * (vcol), which the rasteriser interpolates across the triangle (Gouraud).
+ * tris[].color is then their average. A prelit mesh's colours already
+ * include the lighting. */
 #ifndef RENDER_MESH_H
 #define RENDER_MESH_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "../../platform/platform.h"
@@ -24,6 +29,13 @@ typedef struct {
   /* Bounding sphere in model space, used to skip off-screen instances. */
   vec3_t center;
   float radius;
+  /* Per-corner base colours, 3 per triangle in tris[].v order; NULL: each
+   * triangle is flat (tris[].color). */
+  const color_t *vcol;
+  /* Nonzero: the colours (tris[].color, vcol) are already lit (baked for
+   * the camera's light: level meshes, which never move or turn), so
+   * r_draw uses them as they are. */
+  uint8_t prelit;
 } mesh_t;
 
 #endif

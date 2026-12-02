@@ -18,7 +18,7 @@
  * It's an estimate. The real number is the calculator's own fly-through
  * (title menu, FLY-THROUGH TEST), which times every frame with its clock.
  * Exits 1 if the worst frame is over BENCH_LIMIT_MS, the queue peaks above
- * R_TRIS_HEADROOM of R_MAX_TRIS, or a triangle was
+ * R_TRIS_HEADROOM of R_MAX_TRIS, or a triangle or decal was
  * dropped.
  *
  * --camcorder flies with the camcorder filter on (camcorder.c): its work
@@ -41,7 +41,9 @@
 /* Estimated Cortex-M7 cycles per unit of work. */
 typedef struct {
   double fixed, verts, tris, meshes, queued, fills, scanned, covered, tests,
-      written, fx_px, fx_rows, fx_shifted, scan_rows;
+      written, fx_px, fx_rows, fx_shifted, scan_rows, g_queued, g_fills,
+      g_rows, g_spans, g_scanned, g_fog, d_queued, d_tris, d_fills, d_rows,
+      d_scanned, d_written, d_darkened, lit, g_written;
 } model_t;
 static const model_t k_cycles = {
     /* fixed: per frame. 8 band clears (2400 colours + 4800 B of z each,
@@ -57,9 +59,9 @@ static const model_t k_cycles = {
     /* meshes: bounding-sphere test, eye and light into model space, the
      * instance matrix */
     150,
-    /* queued: front-facing and on screen: normalise (sqrt + divide),
-     * shade, project 3 vertices (a divide each), snap, queue */
-    300,
+    /* queued: front-facing and on screen: project 3 vertices (a divide
+     * each), snap, queue (lighting it is `lit`, below) */
+    230,
     /* fills: per triangle per band: bounds, edge and depth-plane setup
      * (a divide), stepping the plane down to the band */
     170,
@@ -69,7 +71,10 @@ static const model_t k_cycles = {
     10,
     /* tests: a collider test in the park (park.c), some with a sqrt */
     40,
-    /* written: won the depth test: the fog level (a divide), two stores */
+    /* written: won the depth test: the fog level (a divide), two stores.
+     * Flat triangles only: a Gouraud pixel is charged g_written. (Flat
+     * pixels nearer than the fog skip the divide, but the calibration was
+     * fitted with this cost; see g_written.) */
     25,
     /* fx_px: camcorder grain + vignette + grade, per pixel: 20
      * instructions (arm-none-eabi-gcc 15.2 -Os: an LCG step, a noise
@@ -85,6 +90,66 @@ static const model_t k_cycles = {
     /* scan_rows: per screen row, the scanline in the push's scale-up: 160
      * dimmed pixels (11 instructions each) instead of a 640 B memcpy */
     1700,
+    /* Gouraud triangles (per-corner colours), on top of the flat costs
+     * above (their pixels are counted in scanned and covered too; written
+     * ones in g_written instead of written). Instruction counts from arm-none-eabi-gcc 15.2 -Os of
+     * raster.c's loops, 1 cycle each as for the camcorder: */
+    /* g_queued: two more corners lit, colour channels set up for the
+     * clipper */
+    80,
+    /* g_fills: per triangle per band: three colour planes (unpack, 9
+     * multiplies, 3 conversions) */
+    70,
+    /* g_rows: per row, on top of a flat row's work: the start colour (two
+     * multiply-adds), the row's pointers, a few spilled locals (all rows
+     * of a triangle and band are one call to gouraud_rows; it was a call
+     * per row, 55, before 2026-12-02) */
+    30,
+    /* g_spans: per 4-pixel span: the colour masked out and packed, the
+     * accumulators advanced, the span's pointers */
+    30,
+    /* g_scanned: per pixel: one more pointer stepped and compared */
+    2,
+    /* g_fog: per fogged span: the fog level (a divide) and three channels
+     * blended toward the sky */
+    45,
+    /* Decals (game.c draw_decals, raster.c r_draw_decal and the decal
+     * rows), instruction counts as above: */
+    /* d_queued: per decal drawn: culling in game.c, 4 corners into clip
+     * space with outcodes, 16 palette entries lit (float multiplies) and
+     * fogged */
+    1200,
+    /* d_tris: per screen triangle: 3 corners projected (a divide each),
+     * snapped, bounds */
+    150,
+    /* d_fills: per triangle per band, on top of `fills`: 4 texture-plane
+     * gradients, the depth bias */
+    80,
+    /* d_rows: per row: the start coordinates (two plane evaluations,
+     * rounded), the call and its prologue (texture shifts and masks) */
+    50,
+    /* d_scanned: per pixel: the texel fetched (packed coordinates: two
+     * shifts and masks, a byte load, the nibble), the steps, the loop: 17
+     * instructions (arm-none-eabi-gcc 15.2 -Os) */
+    17,
+    /* d_written: opaque texel: depth (clamp, multiply, convert, compare
+     * with the bias), the palette store: 14 */
+    14,
+    /* d_darkened: a darken decal's pixel: the colour read and multiplied
+     * per channel instead of the store: 10 more */
+    10,
+    /* lit: a front face lit at run time (not prelit): normalise (sqrt +
+     * divide), shade, scale the colour's channels. With `queued` this is
+     * the 300 per triangle the calibration was fitted with (the lab's
+     * meshes are all lit at run time); the city's level meshes come
+     * prelit (baked by tools/gen-level.py) and skip it. */
+    70,
+    /* g_written: a Gouraud pixel that won the depth test: its two stores
+     * and the count (3 instructions; the fog is per span, g_fog). Until
+     * 2026-12-02 these were charged `written` (25, a per-pixel fog divide
+     * gouraud_row doesn't do), which made Gouraud look ~45% dearer per
+     * pixel than it is. */
+    3,
 };
 /* --------------------------------------------------- platform stubs ---- */
 
@@ -106,8 +171,26 @@ bool platform_save_write(const void *buf, uint32_t len) {
 
 typedef struct {
   double verts, tris, meshes, queued, fills, scanned, covered, tests,
-      written, fx_px, fx_rows, fx_shifted, scan_rows;
+      written, fx_px, fx_rows, fx_shifted, scan_rows, g_queued, g_fills,
+      g_rows, g_spans, g_scanned, g_fog, d_queued, d_tris, d_fills, d_rows,
+      d_scanned, d_written, d_darkened, lit, g_written;
 } work_t;
+
+/* The decals' share. */
+static double d_cycles(const model_t *m, const work_t *w) {
+  return m->d_queued * w->d_queued + m->d_tris * w->d_tris +
+         m->d_fills * w->d_fills + m->d_rows * w->d_rows +
+         m->d_scanned * w->d_scanned + m->d_written * w->d_written +
+         m->d_darkened * w->d_darkened;
+}
+
+/* The Gouraud share. */
+static double g_cycles(const model_t *m, const work_t *w) {
+  return m->g_queued * w->g_queued + m->g_fills * w->g_fills +
+         m->g_written * w->g_written +
+         m->g_rows * w->g_rows + m->g_spans * w->g_spans +
+         m->g_scanned * w->g_scanned + m->g_fog * w->g_fog;
+}
 
 /* The camcorder filter's share. */
 static double fx_cycles(const model_t *m, const work_t *w) {
@@ -119,7 +202,9 @@ static double cycles(const model_t *m, const work_t *w) {
   return m->fixed + m->verts * w->verts + m->tris * w->tris +
          m->meshes * w->meshes + m->queued * w->queued + m->fills * w->fills +
          m->scanned * w->scanned + m->covered * w->covered +
-         m->tests * w->tests + m->written * w->written + fx_cycles(m, w);
+         m->tests * w->tests + m->written * (w->written - w->g_written) +
+         fx_cycles(m, w) +
+         g_cycles(m, w) + d_cycles(m, w) + m->lit * w->lit;
 }
 
 /* One frame of whatever the game is doing: two ticks, then the render.
@@ -135,7 +220,11 @@ static work_t frame(buttons_t held) {
   const r_stats_t *st = r_stats();
   work_t w = {st->verts, st->tris_tested, st->meshes, st->tris_queued,
               st->fills, st->px_scanned, st->pixels_covered, tests,
-              st->px_written, 0, 0, 0, 0};
+              st->px_written, 0, 0, 0, 0, st->g_queued, st->g_fills,
+              st->g_rows, st->g_spans, st->g_scanned, st->g_fog,
+              st->d_queued, st->d_tris, st->d_fills, st->d_rows,
+              st->d_scanned, st->d_written, st->d_darkened, st->tris_lit,
+              st->g_written};
   if (s_fx_on) {
     const camfx_stats_t *fx = camfx_stats();
     w.fx_px = fx->px;
@@ -169,9 +258,10 @@ int main(int argc, char **argv) {
   game_debug_fly(level);
   game_set_camcorder(s_camcorder);
   s_fx_on = s_camcorder;
-  double fx_worst = 0, fx_sum = 0;
+  double fx_worst = 0, fx_sum = 0, g_worst = 0, g_sum = 0, d_worst = 0,
+         d_sum = 0, d_max = 0;
   FILE *out = csv ? fopen(csv, "w") : NULL;
-  if (out) fprintf(out, "frame,est_ms,tris,queued,scanned,covered,tests,eye_x,eye_z\n");
+  if (out) fprintf(out, "frame,est_ms,tris,queued,scanned,covered,tests,eye_x,eye_z,decal_ms\n");
   double worst = 0, sum = 0;
   int worst_f = 0, n = 0;
   uint32_t max_queued = 0, dropped = 0;
@@ -182,7 +272,15 @@ int main(int argc, char **argv) {
     double fx_ms = fx_cycles(&k_cycles, &w) * scale / 1e6;
     if (fx_ms > fx_worst) fx_worst = fx_ms;
     fx_sum += fx_ms;
+    double g_ms = g_cycles(&k_cycles, &w) * scale / 1e6;
+    if (g_ms > g_worst) g_worst = g_ms;
+    g_sum += g_ms;
+    double d_ms = d_cycles(&k_cycles, &w) * scale / 1e6;
+    if (d_ms > d_worst) d_worst = d_ms;
+    d_sum += d_ms;
+    if (w.d_queued > d_max) d_max = w.d_queued;
     const r_stats_t *st = r_stats();
+    dropped += st->decals_dropped;
     if (st->tris_queued > max_queued) max_queued = st->tris_queued;
     dropped += st->tris_dropped;
     if (ms > worst) {
@@ -194,9 +292,9 @@ int main(int argc, char **argv) {
     if (out) {
       float eye[3], look[3];
       game_debug_fly_view(eye, look);
-      fprintf(out, "%d,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.1f,%.1f\n", n, ms,
+      fprintf(out, "%d,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.1f,%.1f,%.3f\n", n, ms,
               w.tris, w.queued, w.scanned, w.covered, w.tests, eye[0],
-              eye[2]);
+              eye[2], d_ms);
     }
     n++;
   }
@@ -209,11 +307,18 @@ int main(int argc, char **argv) {
          "scanned, %.0f covered, %.0f written, %.0f park tests\n", worst_w.tris,
          worst_w.queued, worst_w.scanned, worst_w.covered, worst_w.written,
          worst_w.tests);
+  printf("  Gouraud shading: %.2f ms a frame (worst %.2f; %.0f of the worst "
+         "frame's pixels), included above\n", n ? g_sum / n : 0, g_worst,
+         worst_w.g_scanned);
+  printf("  decals: %.2f ms a frame (worst %.2f; at most %.0f at once, "
+         "%.0f of the worst frame's pixels drawn), included above\n",
+         n ? d_sum / n : 0, d_worst, d_max, worst_w.d_written);
   if (s_camcorder)
     printf("  camcorder filter: %.2f ms a frame (worst %.2f; scanlines %.2f of "
            "it), included above\n", n ? fx_sum / n : 0, fx_worst,
            k_cycles.scan_rows * FB_H * scale / 1e6);
-  printf("  triangle queue: peak %u of R_MAX_TRIS %d, %u dropped\n",
+  printf("  triangle queue: peak %u of R_MAX_TRIS %d, %u dropped (triangles "
+         "and decals)\n",
          max_queued, R_MAX_TRIS, dropped);
   printf("  (scale: the lab start view, %.0f tris tested, %.0f px covered, "
          "%.0f k cycles = %.1f ms, i.e. %.0f effective MHz)\n", lab.tris,

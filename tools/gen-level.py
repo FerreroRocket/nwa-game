@@ -14,7 +14,12 @@ What comes out, per level:
                grindable and every quarter pipe's coping (flagged LIP)
   grid         per 8 m cell, the colliders and segments within 1 m of it
   chunks       render chunks (16 m): instances of meshes, each mesh piece
-               at most 64 vertices with its own bounding sphere
+               at most 64 vertices with its own bounding sphere; colours
+               baked (bake(): occlusion, tint, wear), per corner on the
+               thin strips along features (Gouraud), else per polygon
+  decals       textured quads on surfaces (art: tools/gen-decals.py),
+               checked to lie on a solid face, brightness from the
+               occlusion there
   game data    spawns, areas, gaps, challenges, zones, lifts, fly path
 
 Collider numbers are rounded to float32 step by step the way C computes
@@ -27,12 +32,46 @@ import re
 import shlex
 import struct
 import sys
+import zlib
+import functools
+import importlib.util
+
+_spec = importlib.util.spec_from_file_location(
+    'gen_decals', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gen-decals.py'))
+gen_decals = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gen_decals)
 
 MAX_VERTS = 64        # R_MAX_VERTS in game/render/raster.h
 GRID_MARGIN = 1.0     # m: covers every query radius (walls, snap, camera)
 SEG_MARGIN = 1.0      # m: covers GRIND_SNAP_DIST (0.55)
 ARC_SAGITTA = 0.03    # m: max gap between a transition's mesh and its arc
 SAG = [ARC_SAGITTA]   # the current item's (its sag= key: a coarser mesh)
+
+# Baked colour (bake()): every polygon of a level mesh gets its colour from
+# ambient occlusion, a per-surface tint and wear, worked out at its corners.
+# Thin polygons along the features (wall bases, grind edges, a ramp's
+# bottom row) keep the corners' colours, which the rasteriser interpolates
+# (Gouraud); every other polygon takes their average (one flat colour, the
+# cheap path). DETAIL = 0 makes every polygon flat (per-face colour).
+DETAIL = float('inf')  # m: polygons at most this thin keep corner colours (all)
+AO_BAND = 0.5         # m: walls on the ground get a row of vertices here
+AO_STRENGTH = 0.65    # a fully enclosed corner keeps 1 - this of its colour
+AO_DIST = (0.3, 0.8)  # m: sample distances along each AO direction
+TINT = 0.04           # per-surface random tint: brightness +- this ...
+TINT_HUE = 0.01       # ... and each channel +- this
+WEAR = 0.6            # full wear: this far toward the worn colour
+WEAR_EDGE = 0.12      # m: grind edges wear within this
+GRIND_INSET = 0.2     # m: a grindable edge's extra vertex row on the top
+PROP_AO_H = 0.6       # m: shared props (trees, bushes, signs) darken below
+PROP_AO = 0.35        # this much at their base
+SMOOTH_ANGLE = 30     # deg: faces meeting at less than this light smoothly
+CONTACT_STEP = 0.5    # m: contact darkening runs are found in steps this long
+CONTACT_MIN = 0.6     # m: walls shorter than this (poles, trunks) get none
+CONTACT_W = (1.2, 0.6)    # m: their width out from the wall: tall, low walls
+CONTACT_H = (0.8, 0.3)    # m: a wall this tall gets the strong (soft) one
+DECAL_LIFT = 0.01     # m: decals sit this far off their surface
+DECAL_CHECK = 0.03    # m: solid this far behind a decal, open in front
+DECAL_FACE = {'n': 'DIR_N', 'e': 'DIR_E', 's': 'DIR_S', 'w': 'DIR_W', 'up': 'DECAL_UP'}
 
 DIRS = {'n': 0, 'e': 1, 's': 2, 'w': 3}
 # push_out side bits in park.c: 0 -x (w), 1 +x (e), 2 -z (n), 3 +z (s)
@@ -131,28 +170,107 @@ def ident(s):
 
 # ------------------------------------------------------------------ meshes
 
+def poly_normal(pts):
+    """Newell's normal (not unit) of a planar polygon."""
+    n = [0.0, 0.0, 0.0]
+    for k in range(len(pts)):
+        a, b = pts[k], pts[(k + 1) % len(pts)]
+        n[0] += (a[1] - b[1]) * (a[2] + b[2])
+        n[1] += (a[2] - b[2]) * (a[0] + b[0])
+        n[2] += (a[0] - b[0]) * (a[1] + b[1])
+    return n
+
+
+def tri_area2(a, b, c):
+    e1 = [b[i] - a[i] for i in range(3)]
+    e2 = [c[i] - a[i] for i in range(3)]
+    n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
+         e1[0] * e2[1] - e1[1] * e2[0])
+    return n
+
+
 class Mesh:
-    """Triangles with flat colours, outward winding (CCW seen from the
-    normal side), as tools/gen-meshes.py."""
+    """Convex polygons with flat colours, outward winding (CCW seen from
+    the normal side), as tools/gen-meshes.py. `tris` fans them into
+    triangles: ((p0, p1, p2), color), or ((p0, p1, p2), color, (c0, c1,
+    c2)) once bake() has given the corners their own colours."""
 
     def __init__(self):
-        self.tris = []  # ((p0, p1, p2), color)
+        self.polys = []  # [points, color, corner colours or None]
 
-    def tri(self, a, b, c, normal, color):
-        e1 = [b[i] - a[i] for i in range(3)]
-        e2 = [c[i] - a[i] for i in range(3)]
-        n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
-             e1[0] * e2[1] - e1[1] * e2[0])
+    def poly(self, pts, normal, color):
+        pts = [tuple(p) for p in pts]
+        n = poly_normal(pts)
         d = sum(n[i] * normal[i] for i in range(3))
         if abs(d) < 1e-9:
             return  # degenerate: skip
         if d < 0:
-            b, c = c, b
-        self.tris.append(((tuple(a), tuple(b), tuple(c)), color))
+            pts = pts[:1] + pts[1:][::-1]
+        self.polys.append([pts, color, None])
+
+    def tri(self, a, b, c, normal, color):
+        self.poly((a, b, c), normal, color)
 
     def quad(self, a, b, c, d, normal, color):
-        self.tri(a, b, c, normal, color)
-        self.tri(a, c, d, normal, color)
+        self.poly((a, b, c, d), normal, color)
+
+    @property
+    def tris(self):
+        out = []
+        for pts, col, cc in self.polys:
+            for i in range(1, len(pts) - 1):
+                a, b, c = pts[0], pts[i], pts[i + 1]
+                if not any(abs(v) > 1e-12 for v in tri_area2(a, b, c)):
+                    continue
+                if cc is None:
+                    out.append(((a, b, c), col))
+                else:
+                    out.append(((a, b, c), col, (cc[0], cc[i], cc[i + 1])))
+        return out
+
+    def split(self, p0, n, which=None):
+        """Cut every polygon the plane (point p0, normal n) crosses in two,
+        so the mesh gets a row of vertices along it. A crossing point is
+        computed from the edge's ends in a fixed order, so neighbours
+        sharing the edge get the same point (no T-junctions). which(normal)
+        picks the polygons to cut; the others only get the crossing points
+        added to their edges, for their neighbours' sake."""
+        out = []
+        for pts, col, cc in self.polys:
+            d = [sum((q[i] - p0[i]) * n[i] for i in range(3)) for q in pts]
+            if all(x >= -1e-6 for x in d) or all(x <= 1e-6 for x in d):
+                out.append([pts, col, cc])
+                continue
+            if which is not None and not which(unit(poly_normal(pts))):
+                q = []
+                for i in range(len(pts)):
+                    k = (i + 1) % len(pts)
+                    a, b, da, db = pts[i], pts[k], d[i], d[k]
+                    q.append(a)
+                    if (da > 0 > db) or (da < 0 < db):
+                        (a, da), (b, db) = sorted(((a, da), (b, db)))
+                        t = da / (da - db)
+                        q.append(tuple(a[j] + (b[j] - a[j]) * t for j in range(3)))
+                out.append([q, col, cc])
+                continue
+            pos, neg = [], []
+            for i in range(len(pts)):
+                k = (i + 1) % len(pts)
+                a, b, da, db = pts[i], pts[k], d[i], d[k]
+                if da >= 0:
+                    pos.append(a)
+                if da <= 0:
+                    neg.append(a)
+                if (da > 0 > db) or (da < 0 < db):
+                    (a, da), (b, db) = sorted(((a, da), (b, db)))
+                    t = da / (da - db)
+                    x = tuple(a[j] + (b[j] - a[j]) * t for j in range(3))
+                    pos.append(x)
+                    neg.append(x)
+            for q in (pos, neg):
+                if len(q) >= 3:
+                    out.append([q, col, None])
+        self.polys = out
 
 
 def box_mesh(m, x0, x1, y0, y1, z0, z1, top, side, skip=()):
@@ -281,6 +399,16 @@ def parse(text):
     return items
 
 
+@functools.lru_cache(maxsize=None)
+def sun(root):
+    """The sun from game/tuning.h: unit vector toward the light, ambient."""
+    src = read(os.path.join(root, 'game', 'tuning.h'))
+    v = {k: float(re.search(r'#define %s (-?[0-9.]+)f' % k, src).group(1))
+         for k in ('SUN_DIR_X', 'SUN_DIR_Y', 'SUN_DIR_Z', 'SUN_AMBIENT')}
+    d = unit((-v['SUN_DIR_X'], -v['SUN_DIR_Y'], -v['SUN_DIR_Z']))
+    return d, v['SUN_AMBIENT']
+
+
 def trick_names(root):
     src = read(os.path.join(root, 'game', 'tricks.h'))
     body = src[src.index('enum {\n  TRICK_OLLIE'):]
@@ -314,6 +442,7 @@ class Level:
         self.shared = {}      # name -> Mesh in its own frame, drawn as instances
         self.props = []       # (shared name, x, y, z, yaw, drawn far away)
         self.signs = []       # (label, x, y, z): sign labels
+        self.decals = []      # dicts (k_decal), checked and baked in emit
         self.name = None
         self.build(items)
 
@@ -335,7 +464,7 @@ class Level:
     def add_mesh(self, mesh, lod=False, coarse=None):
         """lod: also drawn far away (as `coarse` if given, a simpler
         version, else as is); otherwise dropped beyond the LOD distance."""
-        if mesh.tris:
+        if mesh.polys:
             far = coarse if coarse is not None else (mesh if lod else None)
             self.meshes.append((mesh, far))
 
@@ -349,6 +478,26 @@ class Level:
         if yaw is None:
             yaw = int(abs(x * 7.0 + z * 13.0)) % 4
         self.props.append((name, f32(x), f32(y), f32(z), yaw, far))
+
+    def near_index(self):
+        """Colliders and segments by 4 m cell (with a 1 m margin), for the
+        bake's lookups."""
+        self._cn, self._sn = {}, {}
+        for c in self.cols:
+            for j in range(int(math.floor((c['z0'] - 1.5) / 4)), int(math.floor((c['z1'] + 1.5) / 4)) + 1):
+                for i in range(int(math.floor((c['x0'] - 1.5) / 4)), int(math.floor((c['x1'] + 1.5) / 4)) + 1):
+                    self._cn.setdefault((i, j), []).append(c)
+        for sg in self.segs:
+            a, b = sg[0], sg[1]
+            for j in range(int(math.floor((min(a[2], b[2]) - 1) / 4)), int(math.floor((max(a[2], b[2]) + 1) / 4)) + 1):
+                for i in range(int(math.floor((min(a[0], b[0]) - 1) / 4)), int(math.floor((max(a[0], b[0]) + 1) / 4)) + 1):
+                    self._sn.setdefault((i, j), []).append(sg)
+
+    def cols_near(self, p):
+        return self._cn.get((int(math.floor(p[0] / 4)), int(math.floor(p[2] / 4))), ())
+
+    def segs_near(self, p):
+        return self._sn.get((int(math.floor(p[0] / 4)), int(math.floor(p[2] / 4))), ())
 
     def spawn_index(self, name, line):
         for i, s in enumerate(self.spawns):
@@ -377,6 +526,21 @@ class Level:
             else:
                 a, b = (x0, z1), (x1, z1)
             self.add_seg((a[0], yfun(*a), a[1]), (b[0], yfun(*b), b[1]), 0, order)
+
+    def grind_rows(self, it, m, x0, z0, x1, z1):
+        """A row of vertices GRIND_INSET in from each grindable edge on the
+        top, so the edge's wear (bake) stays a strip along it instead of
+        spreading over the whole top."""
+        g = it.kv.get('grind', '')
+        if g == 'all':
+            g = 'nesw'
+        for ch in g:
+            if ch in 'we' and x1 - x0 > 2 * GRIND_INSET:
+                x = x0 + GRIND_INSET if ch == 'w' else x1 - GRIND_INSET
+                m.split((x, 0, 0), (1, 0, 0))
+            elif ch in 'ns' and z1 - z0 > 2 * GRIND_INSET:
+                z = z0 + GRIND_INSET if ch == 'n' else z1 - GRIND_INSET
+                m.split((0, 0, z), (0, 0, 1))
 
     def walls_mask(self, it, default):
         w = it.get('walls', None)
@@ -488,6 +652,7 @@ class Level:
             m = Mesh()
             box_mesh(m, x0, x1, base, top, z0, z1, t, s,
                      skip=('-y',) if base <= 0 else ())
+            self.grind_rows(it, m, x0, z0, x1, z1)
             self.add_mesh(m, lod=it.get('lod', '1') != '0')
 
     def k_building(self, it):
@@ -568,6 +733,7 @@ class Level:
                 m.tri(pa, pb, qa, nn, s)
             else:
                 m.quad(pa, pb, qb, qa, nn, s)
+        self.grind_rows(it, m, x0, z0, x1, z1)
         self.add_mesh(m, lod=it.get('lod', '1') != '0')
 
     def with_sag(self, it, build):
@@ -641,6 +807,7 @@ class Level:
             if rise:
                 meshes = [tilt_qp_mesh(m, face, u0, k, base, foot, back,
                                        (u0, u1), sides, s) for m in meshes]
+            meshes[0].no_band = True  # its arc has rows of its own
             self.add_mesh(meshes[0], lod=True, coarse=meshes[1])
 
     def build_corner(self, it):
@@ -666,8 +833,9 @@ class Level:
         if self.drawn(it):
             t, s = it.mat('ramp')
             dt = MATS[it.get('deckmat', 'concrete')][0]
-            self.add_mesh(corner_mesh(cx, cz, r0, r, h, base, R, mask, t, dt,
-                                      s), lod=True,
+            near = corner_mesh(cx, cz, r0, r, h, base, R, mask, t, dt, s)
+            near.no_band = True  # its arc has rows of its own
+            self.add_mesh(near, lod=True,
                           coarse=corner_mesh(cx, cz, r0, r, h, base, R, mask,
                                              t, dt, s, coarse=True))
 
@@ -906,6 +1074,7 @@ class Level:
             else:
                 lz = z0 + (z1 - z0) * f
                 box_mesh(m, x0 + 0.04, x1 - 0.04, 0, top - 0.08, lz - 0.05, lz + 0.05, legc, legc, skip=('-y', '+y'))
+        self.grind_rows(it, m, x0, z0, x1, z1)
         self.add_mesh(m, lod=False)
 
     def k_spawn(self, it):
@@ -968,6 +1137,7 @@ class Level:
             for sgn in (1, -1):
                 m.quad((ax, fl, az), (bx, fl, bz), (bx, 0, bz), (ax, 0, az),
                        (sgn * nx, 0, sgn * nz), side)
+        m.no_ao = True  # one quad whose corners are under the bowl's walls
         self.add_mesh(m, lod=True)
 
     def k_lift(self, it):
@@ -979,6 +1149,46 @@ class Level:
         e = it.nums('eye', 3, required=True)
         t = it.nums('look', 3, required=True)
         self.fly.append(tuple(e) + tuple(t))
+
+    DECAL_NORMALS = {'n': (0.0, 0.0, -1.0), 'e': (1.0, 0.0, 0.0),
+                     's': (0.0, 0.0, 1.0), 'w': (-1.0, 0.0, 0.0),
+                     'up': (0.0, 1.0, 0.0)}
+
+    def k_decal(self, it):
+        names = {t[0]: (t[2], t[3]) for t in gen_decals.TEXTURES}
+        tex = it.get('tex', required=True)
+        if tex not in names:
+            raise LevelError(f"line {it.line}: unknown decal texture {tex!r}")
+        mode, pal = names[tex]
+        if it.has('pal'):
+            pal = it.get('pal')
+            if mode == 'darken' or pal not in gen_decals.PALETTES or pal in gen_decals.DARK_PALETTES:
+                raise LevelError(f"line {it.line}: decal {tex}: bad pal= {pal!r}")
+        face = it.get('face', 'up')
+        if face not in self.DECAL_NORMALS:
+            raise LevelError(f"line {it.line}: face= must be n, e, s, w or up")
+        c = it.nums('at', 3, required=True)
+        w, h = it.nums('size', 2, required=True)
+        if w <= 0 or h <= 0:
+            raise LevelError(f"line {it.line}: empty decal")
+        rot = math.radians(it.num('rot', 0.0))
+        # as game.c draw_decals: rotation in Q14, sizes in mm
+        rc, rs = round(math.cos(rot) * 16384), round(math.sin(rot) * 16384)
+        hw, hh = round(w * 500), round(h * 500)
+        if max(hw, hh) > 32767:
+            raise LevelError(f"line {it.line}: decal too big")
+        n = self.DECAL_NORMALS[face]
+        if face == 'up':  # texture right = east, down = south
+            u, v = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
+        else:  # right as seen from in front, down = -y
+            u, v = (n[2], 0.0, -n[0]), (0.0, -1.0, 0.0)
+        cr, sr = rc / 16384, rs / 16384  # turned counter-clockwise
+        u, v = ([(u[i] * cr - v[i] * sr) * hw / 1000 for i in range(3)],
+                [(u[i] * sr + v[i] * cr) * hh / 1000 for i in range(3)])
+        self.decals.append(dict(
+            line=it.line, tex=tex, pal=pal, n=n, w=w, h=h, face=face,
+            hw=hw, hh=hh, rc=rc, rs=rs,
+            c=[c[i] + n[i] * DECAL_LIFT for i in range(3)], u=u, v=v))
 
     def resolve_game(self):
         self.area_rows = []
@@ -1105,12 +1315,12 @@ def tilt_qp_mesh(m, face, u0, k, base, foot, back, span, sides, side):
     ground (the back, and the ends if drawn), so nothing shows under it."""
     along_x = face in 'ns'
     out = Mesh()
-    for (a, b, c), col in m.tris:
+    for pts0, col, _ in m.polys:
         pts = []
-        for x, y, z in (a, b, c):
+        for x, y, z in pts0:
             u = x if along_x else z
             pts.append((x, y + k * (u - u0), z))
-        out.tris.append((tuple(pts), col))
+        out.polys.append([pts, col, None])
 
     def P(u, w, y):
         return (u, y, w) if along_x else (w, y, u)
@@ -1360,6 +1570,352 @@ def rgb565(c):
     return f"RGB565({c[0]}, {c[1]}, {c[2]})"
 
 
+# ------------------------------------------------------------ vertex colour
+
+class Solids:
+    """Point-in-solid over the level's colliders (as park.c col_solid, no
+    margin) and the ground (solid below y = 0 outside the holes)."""
+    CELL = 4.0
+
+    def __init__(self, lv):
+        self.cols, self.holes = lv.cols, lv.holes
+        self.grid = {}
+        for k, c in enumerate(lv.cols):
+            for j in range(int(math.floor(c['z0'] / self.CELL)), int(math.floor(c['z1'] / self.CELL)) + 1):
+                for i in range(int(math.floor(c['x0'] / self.CELL)), int(math.floor(c['x1'] / self.CELL)) + 1):
+                    self.grid.setdefault((i, j), []).append(c)
+
+    def solid(self, x, y, z):
+        if y < 0 and not any(h[0] < x < h[2] and h[1] < z < h[3] for h in self.holes):
+            return True
+        for c in self.grid.get((int(math.floor(x / self.CELL)), int(math.floor(z / self.CELL))), ()):
+            if col_solid(c, x, y, z):
+                return True
+        return False
+
+
+def qp_frame(c, x, z):
+    """A quarter pipe's local frame at (x, z): depth in front of the foot
+    (negative: into the ramp), position along it from its x0/z0 end, and
+    the base raised for that position (a ramp on a slope)."""
+    d = c['dir']
+    if d == DIRS['s']:
+        lz, u = z - c['a'], x - c['x0']
+    elif d == DIRS['n']:
+        lz, u = c['a'] - z, x - c['x0']
+    elif d == DIRS['e']:
+        lz, u = x - c['a'], z - c['z0']
+    else:
+        lz, u = c['a'] - x, z - c['z0']
+    return lz, u, c['y0'] + c['k'] * u
+
+
+def col_solid(c, x, y, z):
+    kind = c['kind']
+    if not (c['x0'] < x < c['x1'] and c['z0'] < z < c['z1']):
+        return False
+    if kind == COL_BOX:
+        return y < c['y1'] and (c['y0'] <= 0 or y > c['y0'])
+    if kind == COL_SLOPE:
+        t = {0: (c['z1'] - z) / (c['z1'] - c['z0']), 2: (z - c['z0']) / (c['z1'] - c['z0']),
+             1: (x - c['x0']) / (c['x1'] - c['x0']), 3: (c['x1'] - x) / (c['x1'] - c['x0'])}[c['dir']]
+        return y < c['y0'] + (c['y1'] - c['y0']) * t
+    if kind == COL_QP:
+        lz, _, base = qp_frame(c, x, z)
+        if y >= base + c['h']:
+            return False
+        dy = y - (base + c['r'])
+        if c['h'] > c['r'] and dy > 0:
+            return lz < -c['r']
+        return math.hypot(dy, lz) > c['r']
+    if kind == COL_CORNER:
+        dx, dz = x - c['a'], z - c['b']
+        quad = (1 if dz <= 0 else 2) if dx >= 0 else (4 if dz >= 0 else 8)
+        if not c['dir'] & quad or y >= c['y0'] + c['h']:
+            return False
+        lz = c['c'] - math.hypot(dx, dz)
+        if lz > 0:
+            return False
+        dy = y - (c['y0'] + c['r'])
+        if c['h'] > c['r'] and dy > 0:
+            return lz < -c['r']
+        return math.hypot(dy, lz) > c['r']
+    return False
+
+
+def basis(n):
+    a = (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0)
+    t = (n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0])
+    lt = math.sqrt(sum(v * v for v in t))
+    t = tuple(v / lt for v in t)
+    b = (n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0])
+    return t, b
+
+
+# AO directions in a normal's frame (tangent, bitangent, normal) and their
+# weights (cosine: grazing directions count less).
+AO_DIRS = []
+for _elev, _n in ((25, 8), (60, 4)):
+    for _k in range(_n):
+        _az = 2 * math.pi * (_k + 0.5 * (_elev == 60)) / _n
+        _ce, _se = math.cos(math.radians(_elev)), math.sin(math.radians(_elev))
+        AO_DIRS.append(((_ce * math.cos(_az), _ce * math.sin(_az), _se), _se))
+AO_DIRS.append(((0.0, 0.0, 1.0), 1.0))
+
+
+def occlusion(solids, p, n):
+    """0 (open) .. 1 (enclosed): the weighted share of AO_DIRS blocked
+    within AO_DIST of p (the near sample counts fully, the far one half)."""
+    t, b = basis(n)
+    tot = hit = 0.0
+    for (u, v, w), wt in AO_DIRS:
+        d = [t[i] * u + b[i] * v + n[i] * w for i in range(3)]
+        tot += wt
+        for k, dist in enumerate(AO_DIST):
+            q = [p[i] + n[i] * 0.02 + d[i] * dist for i in range(3)]
+            if solids.solid(*q):
+                hit += wt * (1.0 if k == 0 else 0.5)
+                break
+    return hit / tot
+
+
+def seg_dist(p, a, b):
+    ab = [b[i] - a[i] for i in range(3)]
+    L = sum(v * v for v in ab)
+    t = 0.0 if L == 0 else max(0.0, min(1.0, sum((p[i] - a[i]) * ab[i] for i in range(3)) / L))
+    return math.dist(p, [a[i] + ab[i] * t for i in range(3)])
+
+
+def wear_at(lv, p, n):
+    """0 .. 1: grind edges (within WEAR_EDGE) and a ramp's transition
+    near its foot."""
+    w = 0.0
+    for a, b, flags, _, _ in lv.segs_near(p):
+        if flags & 1:
+            continue  # a coping: its wear would spread over the deck
+        d = seg_dist(p, a, b)
+        if d < WEAR_EDGE:
+            w = max(w, 1.0 - d / WEAR_EDGE)
+    for c in lv.cols_near(p):
+        if c['kind'] == COL_QP:
+            lz, u, base = qp_frame(c, p[0], p[2])
+            along = c['x1'] - c['x0'] if c['dir'] in (0, 2) else c['z1'] - c['z0']
+            if not -1e-3 <= u <= along + 1e-3:
+                continue
+            ext = c['r'] if c['h'] > c['r'] else math.sqrt(c['r'] ** 2 - (c['r'] - c['h']) ** 2)
+            # the riding surface (not its ends or back), near the foot
+            ax = (1, 0, 0) if c['dir'] in (0, 2) else (0, 0, 1)
+            if abs(sum(n[i] * ax[i] for i in range(3))) > 0.5 or n[1] < -0.1:
+                continue
+            depth = -lz
+            if -1e-3 <= depth < ext * 0.5 and p[1] < base + c['h'] * 0.5:
+                w = max(w, 1.0 - depth / (ext * 0.5))
+        elif c['kind'] == COL_CORNER:
+            rho = math.hypot(p[0] - c['a'], p[2] - c['b'])
+            ext = c['r'] if c['h'] > c['r'] else math.sqrt(c['r'] ** 2 - (c['r'] - c['h']) ** 2)
+            depth = rho - c['c']
+            if -1e-3 <= depth < ext * 0.5 and p[1] < c['y0'] + c['h'] * 0.5 and n[1] > -0.1:
+                w = max(w, 1.0 - depth / (ext * 0.5))
+    return w
+
+
+PAINTED = {MATS[k][i] for k in ('yellow', 'red', 'blue') for i in (0, 1)}
+BARE_METAL = (150, 156, 166)
+
+
+def worn(col):
+    """What wear turns a colour into: painted metal scrapes to bare metal,
+    everything else darkens a little warmer (wheels, wax)."""
+    if col in PAINTED:
+        return BARE_METAL
+    return (col[0] * 0.66 + 8, col[1] * 0.64 + 5, col[2] * 0.6 + 2)
+
+
+def hash01(*key):
+    """Deterministic pseudo-random numbers in [-1, 1] from a key."""
+    h = zlib.crc32(repr(key).encode())
+    return [((h >> (8 * i)) & 255) / 127.5 - 1.0 for i in range(4)]
+
+
+def q565(c):
+    """An RGB888 colour, rounded and clamped, as the RGB888 value of its
+    RGB565 level (what the RGB565() macro keeps)."""
+    r, g, b = (max(0, min(255, int(v + 0.5))) for v in c)
+    return (r & 0xF8, g & 0xFC, b & 0xF8)
+
+
+def unit(v):
+    ln = math.sqrt(sum(x * x for x in v)) or 1.0
+    return tuple(x / ln for x in v)
+
+
+def thickness(pts, n):
+    """A planar polygon's smaller extent within its plane."""
+    t, b = basis(n)
+    us = [sum(p[i] * t[i] for i in range(3)) for p in pts]
+    vs = [sum(p[i] * b[i] for i in range(3)) for p in pts]
+    return min(max(us) - min(us), max(vs) - min(vs))
+
+
+def bake(lv, mesh, key, solids, prop=False, detail=DETAIL, band=True):
+    """Colour every polygon of a mesh from its corners: ambient occlusion
+    (bases, corners, under ledges), a slight random tint per surface (per
+    material in this mesh) and wear (grind edges, ramp bottoms). Polygons
+    no thicker than `detail` keep the corners' colours (Gouraud), others
+    take their average. Props are shared between places, so they only
+    darken toward their base. A wall standing on the ground is first cut
+    at AO_BAND, so its darkening has a band to sit in."""
+    if getattr(mesh, 'baked', False):
+        return
+    mesh.baked = True
+    if band and not prop and not getattr(mesh, 'no_band', False):
+        pts = [q for poly in mesh.polys for q in poly[0]]
+        lo = [min(q[i] for q in pts) for i in range(3)]
+        hi = [max(q[i] for q in pts) for i in range(3)]
+        if lo[1] <= 0.0 < AO_BAND < hi[1] - AO_BAND and max(hi[0] - lo[0], hi[2] - lo[2]) > 1.0:
+            mesh.split((0.0, AO_BAND, 0.0), (0.0, 1.0, 0.0),
+                       which=lambda n: abs(n[1]) < 0.3)  # walls only
+    cache = {}
+    for poly in mesh.polys:
+        pts, col, _ = poly
+        n = unit(poly_normal(pts))
+        if not prop:
+            hb = hash01(key, col)
+            tint = [1.0 + TINT * hb[0] + TINT_HUE * hb[1 + i] for i in range(3)]
+        corners = []
+        for p in pts:
+            ck = (p, n)
+            if ck not in cache:
+                if prop:
+                    f = 1.0 - PROP_AO * max(0.0, 1.0 - p[1] / PROP_AO_H)
+                    c = tuple(v * f for v in col)
+                else:
+                    occ = 0.0 if getattr(mesh, 'no_ao', False) else occlusion(solids, p, n)
+                    f = 1.0 - AO_STRENGTH * occ
+                    w = WEAR * wear_at(lv, p, n)
+                    wc = worn(col)
+                    c = tuple((col[i] * (1 - w) + wc[i] * w) * tint[i] * f for i in range(3))
+                cache[ck] = c
+            corners.append(cache[ck])
+        cq = [q565(c) for c in corners]
+        if len(set(cq)) > 1 and thickness(pts, n) <= detail:
+            poly[2] = cq
+            continue
+        poly[2] = None
+        if prop:
+            poly[1] = q565([sum(c[i] for c in corners) / len(corners) for i in range(3)])
+            continue
+        # One colour: from the middle (the corners' occlusion and wear
+        # would spread over the whole polygon).
+        m = tuple(sum(p[i] for p in pts) / len(pts) for i in range(3))
+        occ = 0.0 if getattr(mesh, 'no_ao', False) else occlusion(solids, m, n)
+        f = 1.0 - AO_STRENGTH * occ
+        w = WEAR * wear_at(lv, m, n)
+        wc = worn(col)
+        poly[1] = q565([(col[i] * (1 - w) + wc[i] * w) * tint[i] * f for i in range(3)])
+
+
+def contact_runs(lv, solids):
+    """Contact darkening along wall bases: (x, z, y, length, dir, soft)
+    runs on the surface in front of every wall of a box or a quarter pipe's
+    back or sides, from (x, z) along +x (walls facing n/s) or +z (e/w).
+    A step of a run needs the wall there (at least CONTACT_H[1] tall) and
+    the strip on a solid surface, open above it; soft where the wall is
+    under CONTACT_H[0]. Runs are at most 25.5 m (stored in dm)."""
+    if lv.ground == 'none':
+        return []
+    normals = {0: (0, -1), 1: (1, 0), 2: (0, 1), 3: (-1, 0)}
+    bits = {0: SIDE_BIT['n'], 1: SIDE_BIT['e'], 2: SIDE_BIT['s'], 3: SIDE_BIT['w']}
+    runs = []
+    for c in lv.cols:
+        if c['kind'] not in (COL_BOX, COL_QP):
+            continue
+        for d, (nx, nz) in normals.items():
+            if not c['walls'] & bits[d] or (c['kind'] == COL_QP and c['dir'] == d):
+                continue
+            if nx:
+                a0, a1, w = c['z0'], c['z1'], c['x1'] if nx > 0 else c['x0']
+            else:
+                a0, a1, w = c['x0'], c['x1'], c['z1'] if nz > 0 else c['z0']
+            if a1 - a0 < CONTACT_MIN:
+                continue
+            y = c['y0']
+            n = max(1, int(round((a1 - a0) / CONTACT_STEP)))
+            step = (a1 - a0) / n
+            kinds = []
+            for k in range(n):
+                t = a0 + (k + 0.5) * step
+                px, pz = (w, t) if nx else (t, w)
+                inside = (px - nx * 0.05, pz - nz * 0.05)
+                if not solids.solid(inside[0], y + CONTACT_H[1], inside[1]):
+                    kinds.append(None)
+                    continue
+                soft = 0 if solids.solid(inside[0], y + CONTACT_H[0], inside[1]) else 1
+                wd = CONTACT_W[soft]
+                ok = True
+                for f in (0.02, wd / 2, wd - 0.02):
+                    for e in (-step / 2 + 0.02, step / 2 - 0.02):
+                        qx, qz = px + nx * f + (0 if nx else e), pz + nz * f + (e if nx else 0)
+                        if not solids.solid(qx, y - 0.03, qz) or solids.solid(qx, y + 0.03, qz):
+                            ok = False
+                kinds.append(soft if ok else None)
+            k = 0
+            while k < n:
+                if kinds[k] is None:
+                    k += 1
+                    continue
+                j = k
+                while j + 1 < n and kinds[j + 1] == kinds[k] and (j + 1 - k + 1) * step <= 25.5:
+                    j += 1
+                start = a0 + k * step
+                x, z = (w, start) if nx else (start, w)
+                runs.append((x, z, y, (j - k + 1) * step, d, kinds[k]))
+                k = j + 1
+    return runs
+
+
+def light_mesh(mesh):
+    """Bakes the sun into a level mesh's colours (as raster.c lights a face:
+    ambient + the rest * max(0, n.L), per corner), so it's drawn prelit.
+    Each corner is lit with its vertex normal: the polygons meeting there
+    within SMOOTH_ANGLE of its own polygon averaged, so curved surfaces
+    (transitions, bowls) shade smoothly across their facets while walls
+    keep their edges. Corners that come out at most one RGB565 level apart
+    make one colour (Gouraud wouldn't show)."""
+    if getattr(mesh, 'lit', False):
+        return
+    mesh.lit = True
+    to_sun, amb = sun(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    normals = [unit(poly_normal(poly[0])) for poly in mesh.polys]
+    at = {}
+    for i, poly in enumerate(mesh.polys):
+        for q in poly[0]:
+            at.setdefault(q, []).append(i)
+    cos_s = math.cos(math.radians(SMOOTH_ANGLE))
+    for i, poly in enumerate(mesh.polys):
+        n = normals[i]
+        cols = poly[2] if poly[2] is not None else [poly[1]] * len(poly[0])
+        out = []
+        for q, c in zip(poly[0], cols):
+            vn = [0.0, 0.0, 0.0]
+            for j in at[q]:
+                m = normals[j]
+                if sum(n[k] * m[k] for k in range(3)) >= cos_s:
+                    vn = [vn[k] + m[k] for k in range(3)]
+            vn = unit(vn)
+            l = sum(vn[k] * to_sun[k] for k in range(3))
+            f = amb + (1.0 - amb) * max(0.0, l)
+            out.append(q565([v * f for v in c]))
+        # Gouraud only where it shows: corners at most one RGB565 level
+        # apart in every channel take their average.
+        steps = (8, 4, 8)
+        if any(max(c[k] for c in out) - min(c[k] for c in out) > steps[k] for k in range(3)):
+            poly[2] = out
+        else:
+            poly[1] = q565([sum(c[k] for c in out) / len(out) for k in range(3)])
+            poly[2] = None
+
+
 def emit_level(lv, out, mesh_names):
     p = 'k_' + ident(lv.name)
     x0, z0, x1, z1 = lv.bounds
@@ -1467,8 +2023,48 @@ def emit_level(lv, out, mesh_names):
                 for i in range(len(ring)):
                     a, b = ring[i], ring[(i + 1) % len(ring)]
                     m.tri(c, (a[0], 0, a[1]), (b[0], 0, b[1]), (0, 1, 0), col)
+            m.floor = True
             by_chunk.setdefault(chunk_of((fx0 + fx1) / 2, (fz0 + fz1) / 2),
                                 []).insert(0, (m, m))
+    # Bake vertex colours into every level mesh (near and far versions).
+    solids = Solids(lv)
+    lv.near_index()
+    for key in sorted(by_chunk):
+        for k, (m, far) in enumerate(by_chunk[key]):
+            if getattr(m, 'floor', False):
+                continue  # ground tiles stay as they are
+            if far is not None and far is not m:
+                bake(lv, far, (key, k), solids, detail=0.0, band=False)  # far: flat
+            bake(lv, m, (key, k), solids)
+    for name, m in sorted(lv.shared.items()):
+        bake(lv, m, name, solids, prop=True)
+    # Chunk meshes (and their far versions, and the ground) are drawn
+    # prelit; shared props are turned per instance, so lit at run time.
+    for key in sorted(by_chunk):
+        for m, far in by_chunk[key]:
+            light_mesh(m)
+            if far is not None:
+                light_mesh(far)
+    decal_rows = []
+    for d in lv.decals:
+        c, u, v, n = d['c'], d['u'], d['v'], d['n']
+        # On a face: solid just behind it and open just in front, at the
+        # middle and at each corner (2 cm in from the corner).
+        pts = [c]
+        for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            ku, kv = su * (1 - 0.02 / d['w'] * 2), sv * (1 - 0.02 / d['h'] * 2)
+            pts.append([c[i] + u[i] * ku + v[i] * kv for i in range(3)])
+        for q in pts:
+            back = [q[i] - n[i] * (DECAL_LIFT + DECAL_CHECK) for i in range(3)]
+            front = [q[i] + n[i] * (DECAL_CHECK - DECAL_LIFT) for i in range(3)]
+            if not solids.solid(*back) or solids.solid(*front):
+                raise LevelError(f"line {d['line']}: decal {d['tex']} isn't on a "
+                                 f"surface facing that way at ({q[0]:.2f}, {q[1]:.2f}, {q[2]:.2f})")
+        bright = 1.0 - AO_STRENGTH * occlusion(solids, c, n)
+        decal_rows.append((d, max(1, min(255, int(round(bright * 255))))))
+    lv.stats['decals'] = len(decal_rows)
+    contacts = contact_runs(lv, solids)
+    lv.stats['contact_runs'] = len(contacts)
     insts = []    # (mesh symbol, x, y, z, yaw)
     chunks = []   # (center, radius, first, n, lod_first, lod_n)
     mesh_defs = []
@@ -1477,7 +2073,7 @@ def emit_level(lv, out, mesh_names):
     for name, m in sorted(lv.shared.items()):
         sym = f"{p}_s_{name}"
         shared_sym[name] = sym
-        mesh_defs.append((sym, m.tris))
+        mesh_defs.append((sym, m.tris, 0))
         pts = [q for t in m.tris for q in t[0]]
         shared_bounds[name] = bounds_sphere(pts)
     props_by_chunk = {}
@@ -1514,7 +2110,7 @@ def emit_level(lv, out, mesh_names):
         allpts = []
         for piece in split_pieces(tris):
             sym = f"{p}_m{len(mesh_defs)}"
-            mesh_defs.append((sym, piece))
+            mesh_defs.append((sym, piece, 1))
             insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0))
             allpts += [q for t in piece for q in t[0]]
             n_tris += len(piece)
@@ -1532,7 +2128,7 @@ def emit_level(lv, out, mesh_names):
             lod_first = len(insts)
             for piece in split_pieces(lod_tris):
                 sym = f"{p}_m{len(mesh_defs)}"
-                mesh_defs.append((sym, piece))
+                mesh_defs.append((sym, piece, 1))
                 insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0))
             for name, x, y, z, yaw, _ in far_props:
                 insts.append((f"&{shared_sym[name]}", x, y, z, yaw))
@@ -1541,7 +2137,7 @@ def emit_level(lv, out, mesh_names):
         chunks.append((c, r, first, n, lod_first, lod_n))
     lv.stats.update(chunks=len(chunks), pieces=len(mesh_defs), tris=n_tris)
 
-    for sym, piece in mesh_defs:
+    for sym, piece, prelit in mesh_defs:
         verts = {}
         for t in piece:
             for q in t[0]:
@@ -1552,12 +2148,26 @@ def emit_level(lv, out, mesh_names):
             out.append(f"    {{{cfloat(q[0])}, {cfloat(q[1])}, {cfloat(q[2])}}},")
         out.append("};")
         out.append(f"static const mesh_tri_t {sym}_t[] = {{")
-        for (a, b, c), col in piece:
+        vsym = "NULL"
+        for t in piece:
+            (a, b, c), col = t[0], t[1]
+            if len(t) > 2:
+                vc = t[2]
+                col = tuple(sum(v[i] for v in vc) // 3 for i in range(3))
             out.append(f"    {{{{{verts[a]}, {verts[b]}, {verts[c]}}}, {rgb565(col)}}},")
         out.append("};")
+        if any(len(t) > 2 and len(set(t[2])) > 1 for t in piece):
+            vsym = f"{sym}_c"
+            out.append(f"static const color_t {vsym}[] = {{")
+            for t in piece:
+                vc = t[2] if len(t) > 2 else (t[1],) * 3
+                out.append("    " + ", ".join(rgb565(v) for v in vc) + ",")
+            out.append("};")
+            lv.stats['gouraud_tris'] = lv.stats.get('gouraud_tris', 0) + sum(
+                1 for t in piece if len(t) > 2 and len(set(t[2])) > 1)
         c, r = bounds_sphere(vl)
         out.append(f"static const mesh_t {sym} = {{{sym}_v, {sym}_t, {len(vl)}, "
-                   f"{len(piece)}, {{{cfloat(c[0])}, {cfloat(c[1])}, {cfloat(c[2])}}}, {cfloat(r)}}};")
+                   f"{len(piece)}, {{{cfloat(c[0])}, {cfloat(c[1])}, {cfloat(c[2])}}}, {cfloat(r)}, {vsym}, {prelit}}};")
 
     out.append(f"static const lvl_inst_t {p}_insts[] = {{")
     for sym, x, y, z, yaw in insts:
@@ -1603,6 +2213,16 @@ def emit_level(lv, out, mesh_names):
     table(f"{p}_signs", 'lvl_sign_t',
           ["{%s, %s, %s, %s}" % (cstr(t), cfloat(x), cfloat(y), cfloat(z))
            for t, x, y, z in lv.signs])
+    table(f"{p}_decals", 'lvl_decal_t',
+          ["{%s, %s, %d, %d, %d, %d, %s, DTEX_%s, DPAL_%s, %d}" % (
+              ", ".join(cfloat(x) for x in d['c']),
+              cfloat(math.hypot(d['hw'], d['hh']) / 1000), d['hw'], d['hh'],
+              d['rc'], d['rs'], DECAL_FACE[d['face']], d['tex'].upper(),
+              d['pal'].upper(), b) for d, b in decal_rows])
+    table(f"{p}_contacts", 'lvl_contact_t',
+          ["{%d, %d, %d, %d, %d}" % (round(x * 100), round(z * 100), round(y * 100),
+                                     round(ln * 10), d | (soft << 2))
+           for x, z, y, ln, d, soft in contacts])
     table(f"{p}_holes", 'lvl_hole_t',
           ["{%s}" % ", ".join(cfloat(v) for v in h) for h in lv.holes])
     out.append(f"const level_t {p.replace('k_', 'k_level_', 1)} = {{")
@@ -1616,7 +2236,9 @@ def emit_level(lv, out, mesh_names):
     out.append(f"    {p}_zones, {len(lv.zones)}, {p}_lifts, {len(lv.lift_rows)},")
     out.append(f"    {p}_holes, {len(lv.holes)},")
     out.append(f"    {p}_fly, {len(lv.fly)},")
-    out.append(f"    {p}_signs, {len(lv.signs)}}};")
+    out.append(f"    {p}_signs, {len(lv.signs)},")
+    out.append(f"    {p}_decals, {len(decal_rows)},")
+    out.append(f"    {p}_contacts, {len(contacts)}}};")
 
 
 def mesh_names_from_header(root):
@@ -1630,7 +2252,7 @@ def convert(paths, root):
     out = ["/* Generated by tools/gen-level.py from " +
            " ".join(os.path.relpath(p, root) for p in paths) +
            ". Do not edit by hand. */",
-           '#include "level.h"', '#include "meshes.h"', '#include "tricks.h"', ""]
+           '#include "decals.h"', '#include "level.h"', '#include "meshes.h"', '#include "tricks.h"', ""]
     levels = []
     for path in paths:
         try:
