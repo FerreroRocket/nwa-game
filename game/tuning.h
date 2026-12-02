@@ -364,6 +364,12 @@
 #define SUN_AMBIENT 0.4f
 #define CAM_FOVY_DEG 60.0f
 #define CAM_NEAR 0.3f
+/* Textured surfaces (level meshes, game/textures.c) are drawn textured
+ * nearer than TEX_FAR m (view depth, scaled with the adaptive draw
+ * distance, and never past the fog's start), in their flat average colour
+ * beyond. */
+#define TEX_FAR 16.0f
+
 /* Decals (posters, graffiti, stains) are drawn within DECAL_DIST m of the
  * eye (and inside the fog), and a decal of bounding radius r only within
  * r * DECAL_DIST_PER_M m: beyond that it'd be a pixel or two. */

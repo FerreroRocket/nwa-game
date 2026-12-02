@@ -37,6 +37,11 @@ void game_debug_frame_time(int64_t us);
 float game_debug_reach(void);
 /* Scales every LOD distance (bench experiments; 1 = as the level says). */
 void game_debug_lod_scale(float k);
+/* Textured surfaces (tuning.h TEX_FAR) on (the default) or off: every
+ * surface flat, as before milestone 10. */
+void game_debug_textures(bool on);
+/* Scales TEX_FAR (bench experiments; 1 = as tuned). */
+void game_debug_tex_far(float k);
 /* Chunk visibility (level.h pvs) on (the default) or off. */
 void game_debug_pvs(bool on);
 /* During a fly-through: the camera's eye and look-at point, until the next

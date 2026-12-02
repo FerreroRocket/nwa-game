@@ -872,6 +872,44 @@
   4342, 4361 (XF 7-8, RA 11), 4919-4922 (XF 5, RA 14-16); FX 3-5, PU
   4-7. The adaptive distance holds the slow stretches at its 28 ms
   threshold; the 1 ms clock means 29 is 29.0-29.99.
+- 2026-12-02: **Milestone 10, textured surfaces** (plan and what changed:
+  `docs/m10-plan.md`). 29 original tiling textures (`tools/gen-textures.py`
+  -> `game/textures.[ch]`, `--preview` sheet): asphalt (+ worn), lane
+  paint, slabs, pavers, granite, slate, concrete (+ grime), park concrete
+  (+ grime), brick (+ grime), wall brick, ramp panels, planks, tread
+  plate, painted metal x3, grass, earth, gravel roof, plaster, panels,
+  stucco, leaves, bark, glass; 16x16 or 32x32, 4 bits, 25 palettes built
+  so each texture averages its material's colour. `game/texcache.c`
+  copies them to RAM and pre-darkens every palette to 16 shade levels
+  (0.2 .. 1.1). Converter: each material maps to a top and a side texture
+  (`MAT_TEX`), `tex=` / `sidetex=` override per item; planar UVs per
+  polygon (dominant axis, world-anchored) at each texture's texels per
+  metre, 1/8 texel in flash; shade level per triangle from its baked lit
+  colour; grime variants where occluded or worn and on 25% of surfaces;
+  LOD meshes untextured; lab untouched. Rasteriser: textured within
+  `tex_far` = TEX_FAR (16 m) x adaptive reach, held to the fog start, so
+  a textured pixel is a depth test, texel and palette load: no fog, no
+  per-pixel maths. Triangles are cut into slabs by the planes
+  w = tex_far / 3^k (crack-free: same planes everywhere, crossings from a
+  fixed end); u, v perspective-correct at each row's ends, affine along
+  the row (floors exact: test error <= 1 texel). Beyond tex_far: the flat
+  baked colour. Edge subdivision (the plan's first idea) cost 41.9 ms
+  worst: dropped. Tests: band heights, no cracks, warp bound, tex_far 0 =
+  flat, converter mapping/UV/shade, texture averages. City goldens
+  re-recorded and looked at (lab ones unchanged).
+  **Before -> after** (bench, device fit, camcorder on, adaptive on;
+  ms UP / XF / RA / DE / FX / PU = total): average 0.20 / 4.46 / 6.90 /
+  0.19 / 3.20 / 5.70 = 20.7 -> 0.20 / 5.02 / 8.34 / 0.19 / 3.20 / 5.70 =
+  22.6; worst 28.7 (frame 4920) -> 30.2 (4918, RA 16.1); distance pulled
+  in for 842 frames (was 393), down to 50% (was 60%). Camcorder off:
+  worst 27.1 -> 29.9, average 18.3 -> 20.5. Without the adaptive distance
+  the mega-area burst (4920) is 34.1 (was 29.5): the adaptive distance
+  (which also pulls tex_far in) is what keeps it under 33. Textured costs
+  in the bench are estimates (`k_tex_device`), not measured. **RAM**
+  98,156 -> 126,302 B static (texels 9.5 KB, palettes 12.8 KB, side array
+  5.4 KB): over the old 100 KiB budget, so `RAM_BUDGET_KB` is now 128
+  (window measured 149 KiB). **Flash** binary 545,364 -> 702,480 B (UVs
+  and texture indices of 9,801 triangles; 11 of 16 sectors).
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -902,6 +940,13 @@ headroom. Milestone 8 (air control, auto-pump, flips, spins), the
 mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 
 To do:
+- **Milestone 10 on the calculator:** run FLY-THROUGH TEST (all pages)
+  and the readout's RAM line (static 123 KiB of the 149 window). Check
+  worst < 33 ms, how far DRAW DISTANCE drops (bench: 50%), RA/XF against
+  the bench (textured costs are guesses: refit `k_tex_device` from the
+  stage times). Judge the textures at the real screen: shimmer at
+  10-16 m, the line where texturing stops, grime amount. Levers if slow:
+  TEX_FAR, R_TEX_SLAB (3; 4 is cheaper), 16x16 textures.
 - **Performance pass on the calculator:** worst 29 ms reached
   (2026-12-02). The draw distance went down to 50% in the fly-through;
   checked on the calculator: not very noticeable, accepted. If more
@@ -913,7 +958,7 @@ To do:
   worst under 30 ms; the PU stage (24 pushes of 5 rows: is it under the
   old 6.5 ms less the scale-up?); RA against the model's 6.9; whether
   DRAW DISTANCE goes below 100% and if the pulled-in fog is noticeable;
-  readout RAM (static 97 KB, budget 100 KiB). If the device's stage
+  readout RAM (static 97 KB then; 123 KiB since milestone 10, budget 128 KiB). If the device's stage
   times differ from the model, recalibrate tests/bench.c from them.
 - Play-test M7 on the calculator (menus, lift, bowls). FLY-THROUGH TEST
   and key ghosting: done (see the 2026-12-01 flip-axis entry).
@@ -961,6 +1006,16 @@ To do:
   only the already-tracked .pyc still shows).
 
 ## Known issues / open questions
+
+- Textures (10): nearest-texel, no mipmaps, so busy textures shimmer at
+  10-16 m (the art is kept low-contrast for that); the change to flat at
+  tex_far is a visible line on large surfaces. Planar mapping by dominant
+  axis: on curved ramps the texture jumps where facets pass 45 degrees;
+  slopes stretch up to 1.4x. Walls still warp a little along rows (slab
+  ratio 3). Shade is per triangle: the 0.5 m AO strips at wall bases are
+  one step darker, not a gradient, when textured. Untextured materials
+  (light, marker, water) beside textured ones get T-junctions where the
+  cut planes split shared edges (small, near only).
 
 - Decals (9c): affine texturing, so big ground decals near the camera
   bend a little along their diagonal; one fog level per decal; only on

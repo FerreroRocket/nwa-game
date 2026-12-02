@@ -14,15 +14,31 @@ static uint16_t s_band_z[R_BAND_H_MAX * FB_W];
 /* A queued screen triangle: snapped 28.4 fixed-point corners (they lie in
  * the guard band, x in [-80, 240] px, y in [-60, 180] px, so int16 holds
  * them), inverse depth per corner, lit colour per corner, whether it may
- * need fog and whether its corners differ (Gouraud; else color[0] is the
- * flat colour). 32 bytes. */
+ * need fog and its kind: flat (color[0] is the colour), Gouraud (corners
+ * differ) or textured (color[0] indexes s_ttris). 32 bytes. */
+enum { TK_FLAT, TK_GOURAUD, TK_TEX };
 typedef struct {
   float iw[3];
   int16_t x[3], y[3];
   color_t color[3];
   uint8_t fog;
-  uint8_t gouraud;
+  uint8_t kind;
 } stri_t;
+
+/* A textured screen triangle's texture and shade level, and its corners'
+ * texture coordinates in 1/UVT_ONE texel (from 0 .. a texture's size at
+ * the smallest). 14 bytes. */
+typedef struct {
+  int16_t u[3], v[3];
+  uint8_t tex, shade;
+} ttri_t;
+#define UVT_ONE 16
+static ttri_t s_ttris[R_MAX_TEX_TRIS];
+static uint16_t s_n_ttris;
+static const r_surftex_t *s_surftex;
+static int s_n_surftex;
+static float s_tex_far; /* this frame's: min(tex_far, fog_start), 0 none */
+static float s_tex_slab = R_TEX_SLAB; /* r_debug_tex_slab */
 
 static stri_t s_tris[R_MAX_TRIS];
 static uint8_t s_tri_y0[R_MAX_TRIS], s_tri_y1[R_MAX_TRIS]; /* pixel rows */
@@ -119,6 +135,7 @@ typedef struct {
   const color_t *vc;  /* Gouraud: the 3 corners' lit colours (solid
                          unused; fog blended per span); NULL: flat */
   const dtri_t *dt;   /* a decal triangle (solid, fog and vc unused) */
+  const ttri_t *tt;   /* a textured triangle (solid, fog and vc unused) */
 } shade_t;
 
 static void unpack(color_t c, int *r, int *g, int *b) {
@@ -403,6 +420,36 @@ static __attribute__((noinline)) uint32_t decal_row_darken(
   return decal_row(zp, cp, n, z, dzdx, uv, duv, d, bias, true);
 }
 
+/* One row of a textured surface triangle, n pixels from zp / cp: depth z
+ * (stepping by dzdx, tested and written as a flat pixel's), texture
+ * coordinates u, v in 1/2^UV_FRAC texel (stepping by du, dv; wrapped to
+ * the texture by masking, so any value works). Only a pixel that passes the depth test fetches its texel
+ * and palette colour. No fog: textured pieces are nearer than it.
+ * Returns the pixels written. */
+static __attribute__((noinline)) uint32_t tex_row(
+    uint16_t *zp, color_t *cp, int n, float z, float dzdx, uint32_t u,
+    uint32_t du, uint32_t v, uint32_t dv, const uint8_t *tex,
+    const color_t *pal, unsigned log2) {
+  const float zmax = s_zmax, depth_scale = s_depth_scale;
+  const unsigned rs = UV_FRAC - (log2 - 1u);
+  const uint32_t rmask = ((1u << log2) - 1u) << (log2 - 1u);
+  const uint32_t cmask = (1u << (log2 - 1u)) - 1u;
+  uint32_t written = 0;
+  for (int i = 0; i < n; i++, z += dzdx, u += du, v += dv) {
+    const float zc = z < zmax ? z : zmax;
+    int d = (int)(zc * depth_scale);
+    if (d < 1) d = 1;
+    if (d > zp[i]) {
+      zp[i] = (uint16_t)d;
+      const unsigned b =
+          tex[((v >> rs) & rmask) | ((u >> (UV_FRAC + 1)) & cmask)];
+      cp[i] = pal[(b >> ((u >> (UV_FRAC - 2)) & 4u)) & 15u];
+      written++;
+    }
+  }
+  return written;
+}
+
 /* A Gouraud triangle's rows in one band, set up by fill_triangle: edge
  * functions at the first row (bias added) and their steps, the pixel range,
  * depth and colour planes at the first row's px0 and their steps. */
@@ -591,17 +638,45 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
    * it's the same whatever the band), then stepped in 16.16 across. The
    * depth test gives the decal half a pixel's depth change (and 2 units)
    * of slack over the surface it lies on. */
+  /* A textured surface triangle: the same planes from its coordinates;
+   * its texture and the palette at its shade level. */
   float gux = 0, guy = 0, gvx = 0, gvy = 0, u0 = 0, v0 = 0;
   uint32_t duv = 0;
   int32_t dbias = 0;
   const decal_t *dec = NULL;
+  const r_surftex_t *stx = NULL;
+  const color_t *tpal = NULL;
+  /* Textured: u and v are perspective-correct at each row's ends (u / w
+   * and v / w are planes over the screen, as 1/w is: gsx .. gtz, from
+   * corner 0) and stepped linearly between them. On level ground a row
+   * has one depth, so that's exact; along a wall the slabs
+   * (draw_textured) bound the error. Worked out from the pixel's position
+   * alone: the same whatever the band. */
+  float gsx = 0, gsy = 0, gtx = 0, gty = 0, s0 = 0, t0 = 0;
+  if (sh->tt) {
+    const int ord[3] = {i0, i1, i2};
+    const float iwk[3] = {z0, z1, z2};
+    float sk[3], tk[3];
+    for (int k = 0; k < 3; k++) {
+      sk[k] = (float)sh->tt->u[ord[k]] * (1.0f / UVT_ONE) * iwk[k];
+      tk[k] = (float)sh->tt->v[ord[k]] * (1.0f / UVT_ONE) * iwk[k];
+    }
+    gsx = ((float)A0 * sk[0] + (float)A1 * sk[1] + (float)A2 * sk[2]) * inv_area;
+    gsy = ((float)B0 * sk[0] + (float)B1 * sk[1] + (float)B2 * sk[2]) * inv_area;
+    gtx = ((float)A0 * tk[0] + (float)A1 * tk[1] + (float)A2 * tk[2]) * inv_area;
+    gty = ((float)B0 * tk[0] + (float)B1 * tk[1] + (float)B2 * tk[2]) * inv_area;
+    s0 = sk[0];
+    t0 = tk[0];
+    stx = &s_surftex[sh->tt->tex];
+    tpal = stx->pals + sh->tt->shade * 16;
+    s_stats.t_fills++;
+  }
   if (sh->dt) {
-    const dtri_t *dt = sh->dt;
     float u[3], v[3];
     const int ord[3] = {i0, i1, i2};
     for (int k = 0; k < 3; k++) {
-      u[k] = (float)dt->u[ord[k]] * (1.0f / UV_ONE);
-      v[k] = (float)dt->v[ord[k]] * (1.0f / UV_ONE);
+      u[k] = (float)sh->dt->u[ord[k]] * (1.0f / UV_ONE);
+      v[k] = (float)sh->dt->v[ord[k]] * (1.0f / UV_ONE);
     }
     gux = ((float)A0 * u[0] + (float)A1 * u[1] + (float)A2 * u[2]) * inv_area;
     guy = ((float)B0 * u[0] + (float)B1 * u[1] + (float)B2 * u[2]) * inv_area;
@@ -614,7 +689,7 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
     const int32_t dv = (int32_t)floorf(gvx * (float)SUBPIX * one + 0.5f);
     duv = ((uint32_t)du << 16) + (uint32_t)dv;
     dbias = (int32_t)((fabsf(dzdx) + fabsf(dzdy)) * 0.5f * s_depth_scale) + 2;
-    dec = &s_decals[dt->decal];
+    dec = &s_decals[sh->dt->decal];
     s_stats.d_fills++;
   }
 
@@ -648,7 +723,7 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
   const float *const fog_t = s_fog_t;
   const float depth_scale = s_depth_scale;
   int lvl = 0; /* fog level of the last pixel written (fog_walk) */
-  uint32_t fogged = 0, flat_rows = 0;
+  uint32_t fogged = 0, flat_rows = 0, t_written = 0;
   for (int py = ry0; py <= ry1; py++) {
     int32_t w0 = row0 + bias0, w1 = row1 + bias1, w2 = row2 + bias2;
     /* The row's covered pixels are px0 + k0 .. px0 + k1: where all three
@@ -658,8 +733,33 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
     edge_span_in(w0, sA0, &k0, &k1);
     edge_span_in(w1, sA1, &k0, &k1);
     edge_span_in(w2, sA2, &k0, &k1);
-    if (k0 <= k1 && dec) {
-      const uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
+    if (k0 <= k1 && stx) {
+      const int off = (py - band_y0) * FB_W, px = px0 + k0, n = k1 - k0 + 1;
+      /* u, v at the row's first and last pixel centres. */
+      const float oxa = (float)(px * SUBPIX + SUBPIX / 2 - x0);
+      const float oxb = oxa + (float)((n - 1) * SUBPIX);
+      const float oy = (float)(py * SUBPIX + SUBPIX / 2 - y0);
+      const float za = zrow + dzdx * (float)k0, zb = zrow + dzdx * (float)k1;
+      const float ia = 1.0f / (za > 1e-6f ? za : 1e-6f);
+      const float ib = 1.0f / (zb > 1e-6f ? zb : 1e-6f);
+      const float one = (float)(1 << UV_FRAC);
+      const float ua = (s0 + gsx * oxa + gsy * oy) * ia * one;
+      const float va = (t0 + gtx * oxa + gty * oy) * ia * one;
+      const float ub = (s0 + gsx * oxb + gsy * oy) * ib * one;
+      const float vb = (t0 + gtx * oxb + gty * oy) * ib * one;
+      const float kn = n > 1 ? 1.0f / (float)(n - 1) : 0.0f;
+      const int32_t iu = (int32_t)floorf(ua + 0.5f), iv = (int32_t)floorf(va + 0.5f);
+      const int32_t du = (int32_t)floorf((ub - ua) * kn + 0.5f);
+      const int32_t dv = (int32_t)floorf((vb - va) * kn + 0.5f);
+      t_written += tex_row(&s_band_z[off + px], &s_band_px[off + px], n, za,
+                           dzdx, (uint32_t)iu, (uint32_t)du, (uint32_t)iv,
+                           (uint32_t)dv, stx->texels, tpal, stx->log2);
+      s_stats.t_rows++;
+      s_stats.t_scanned += (uint32_t)n;
+      covered += (uint32_t)n;
+      scanned += (uint32_t)n;
+    } else if (k0 <= k1 && dec) {
+      uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
       color_t *line = &s_band_px[(py - band_y0) * FB_W];
       const int px = px0 + k0;
       const float ox = (float)(px * SUBPIX + SUBPIX / 2 - x0);
@@ -667,7 +767,10 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
       const float one = (float)(1 << UV_FRAC);
       const int32_t u = (int32_t)floorf((u0 + gux * ox + guy * oy) * one + 0.5f);
       const int32_t v = (int32_t)floorf((v0 + gvx * ox + gvy * oy) * one + 0.5f);
-      const uint32_t uv = ((uint32_t)u << 16) + (uint32_t)v;
+      /* v masked to its 16 bits (a surface's coordinates can pass them:
+       * the field wraps at 2^(16 - UV_FRAC) texels, a whole number of
+       * textures). */
+      const uint32_t uv = ((uint32_t)u << 16) + ((uint32_t)v & 0xFFFFu);
       const int n = k1 - k0 + 1;
       const float z = zrow + dzdx * (float)k0;
       if (dec->darken) {
@@ -680,7 +783,7 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
                                              dzdx, uv, duv, dec, dbias);
       }
       s_stats.d_rows++;
-      s_stats.d_scanned += (uint32_t)(k1 - k0 + 1);
+      s_stats.d_scanned += (uint32_t)n;
     } else if (k0 <= k1) {
       uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
       color_t *line = &s_band_px[(py - band_y0) * FB_W];
@@ -731,7 +834,8 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
     zrow += dzdy;
   }
   s_stats.pixels_covered += covered;
-  s_stats.px_written += written;
+  s_stats.px_written += written + t_written;
+  s_stats.t_written += t_written;
   s_stats.px_scanned += scanned;
   s_stats.px_fog += fogged;
   s_stats.rows += flat_rows;
@@ -740,16 +844,19 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
 static int32_t snap(float v) { return (int32_t)floorf(v * SUBPIX + 0.5f); }
 
 /* Queue a screen triangle for r_render. Triangles that would fill nothing
- * (zero area, off screen) are not queued. */
-static void queue_triangle(const int32_t X[3], const int32_t Y[3],
-                           const float iw[3], const color_t col[3], bool fog) {
+ * (zero area, off screen) are not queued. tex: a textured one, col[0] its
+ * index in s_ttris (else its kind is from its colours). Returns whether
+ * it was queued. */
+static bool queue_triangle_k(const int32_t X[3], const int32_t Y[3],
+                             const float iw[3], const color_t col[3],
+                             bool fog, bool tex) {
   int64_t area = (int64_t)(X[1] - X[0]) * (Y[2] - Y[0]) -
                  (int64_t)(Y[1] - Y[0]) * (X[2] - X[0]);
   int px0, px1, py0, py1;
-  if (area == 0 || !pixel_bounds(X, Y, &px0, &px1, &py0, &py1)) return;
+  if (area == 0 || !pixel_bounds(X, Y, &px0, &px1, &py0, &py1)) return false;
   if (s_n_tris >= R_MAX_TRIS) {
     s_stats.tris_dropped++;
-    return;
+    return false;
   }
   stri_t *t = &s_tris[s_n_tris];
   for (int i = 0; i < 3; i++) {
@@ -761,17 +868,27 @@ static void queue_triangle(const int32_t X[3], const int32_t Y[3],
   t->color[1] = col[1];
   t->color[2] = col[2];
   t->fog = fog;
-  t->gouraud = col[0] != col[1] || col[0] != col[2];
-  if (t->gouraud) s_stats.g_queued++;
+  if (tex) {
+    t->kind = TK_TEX;
+  } else {
+    t->kind = col[0] != col[1] || col[0] != col[2] ? TK_GOURAUD : TK_FLAT;
+    if (t->kind == TK_GOURAUD) s_stats.g_queued++;
+  }
   s_tri_y0[s_n_tris] = (uint8_t)py0;
   s_tri_y1[s_n_tris] = (uint8_t)py1;
   s_n_tris++;
   s_stats.tris_queued++;
+  return true;
+}
+
+static void queue_triangle(const int32_t X[3], const int32_t Y[3],
+                           const float iw[3], const color_t col[3], bool fog) {
+  queue_triangle_k(X, Y, iw, col, fog, false);
 }
 
 /* -------------------------------------------------------------- clipping */
 
-#define MAX_POLY 10 /* 4 (a decal) + one extra vertex per clip plane */
+#define MAX_POLY 12 /* 5 (a slab of a triangle) + one per clip plane */
 
 /* Clip a convex polygon against one plane. The crossing point is always
  * interpolated from the inside vertex to the outside one, so two triangles
@@ -832,19 +949,20 @@ static color_t pack_rgb(const float c[3]) {
   return (color_t)((r << 11) | (g << 5) | b);
 }
 
-/* Clip, project and fill one triangle with lit corner colours lit[3] (all
- * equal: flat). Returns true if anything reached the fill stage. */
-static bool draw_clipped(const uint16_t idx[3], const color_t lit[3]) {
-  uint8_t c0 = s_outcode[idx[0]], c1 = s_outcode[idx[1]],
-          c2 = s_outcode[idx[2]];
+/* Clip, project and fill one triangle (clip-space corners v0..v2 with
+ * their outcodes) with lit corner colours lit[3] (all equal: flat).
+ * Returns true if anything reached the fill stage. */
+static bool draw_clipped_v(const vec4_t *v0, const vec4_t *v1,
+                           const vec4_t *v2, uint8_t c0, uint8_t c1,
+                           uint8_t c2, const color_t lit[3]) {
   if (c0 & c1 & c2) return false; /* all outside one plane */
 
   vec4_t buf_a[MAX_POLY], buf_b[MAX_POLY];
   vec4_t *poly = buf_a, *tmp = buf_b;
   int n = 3;
-  poly[0] = s_clip[idx[0]];
-  poly[1] = s_clip[idx[1]];
-  poly[2] = s_clip[idx[2]];
+  poly[0] = *v0;
+  poly[1] = *v1;
+  poly[2] = *v2;
   uint8_t any = c0 | c1 | c2;
   bool gouraud = lit[0] != lit[1] || lit[0] != lit[2];
   color_t avg[3];
@@ -927,6 +1045,202 @@ static bool draw_clipped(const uint16_t idx[3], const color_t lit[3]) {
   return true;
 }
 
+static bool draw_clipped(const uint16_t idx[3], const color_t lit[3]) {
+  return draw_clipped_v(&s_clip[idx[0]], &s_clip[idx[1]], &s_clip[idx[2]],
+                        s_outcode[idx[0]], s_outcode[idx[1]],
+                        s_outcode[idx[2]], lit);
+}
+
+/* ------------------------------------------------------ textured surfaces */
+
+/* A clip-space corner with its texture coordinates (texels). */
+typedef struct {
+  vec4_t p;
+  float u, v;
+} tvert_t;
+
+/* The cut planes: view depths tex_far / R_TEX_SLAB^k down to the near
+ * plane, nearest first (r_begin). */
+#define TEX_PLANES_MAX 24
+static float s_tex_planes[TEX_PLANES_MAX];
+static int s_n_tex_planes;
+
+/* A fixed order of clip-space points, so both triangles sharing an edge
+ * work its cut out from the same end (bit-identical points). */
+static bool v4_less(const vec4_t *a, const vec4_t *b) {
+  if (a->w != b->w) return a->w < b->w;
+  if (a->x != b->x) return a->x < b->x;
+  if (a->y != b->y) return a->y < b->y;
+  return a->z < b->z;
+}
+
+/* Where edge a-b crosses the plane w = wk (its ends on either side). */
+static tvert_t slab_cross(const tvert_t *a, const tvert_t *b, float wk) {
+  const tvert_t *p = a, *q = b;
+  if (v4_less(&b->p, &a->p)) {
+    p = b;
+    q = a;
+  }
+  const float t = (wk - p->p.w) / (q->p.w - p->p.w);
+  tvert_t m;
+  m.p.x = p->p.x + (q->p.x - p->p.x) * t;
+  m.p.y = p->p.y + (q->p.y - p->p.y) * t;
+  m.p.z = p->p.z + (q->p.z - p->p.z) * t;
+  m.p.w = p->p.w + (q->p.w - p->p.w) * t;
+  m.u = p->u + (q->u - p->u) * t;
+  m.v = p->v + (q->v - p->v) * t;
+  return m;
+}
+
+/* A convex piece (n corners) of a textured triangle: clip, project and
+ * queue its screen triangles, textured (coordinates moved by whole
+ * textures to start near 0, in 1/UVT_ONE texel; flat in `flat` once the
+ * side array is full) if `tex`, else flat. */
+static void draw_piece(const tvert_t *v, int n, bool textured, uint8_t tex,
+                       uint8_t shade, color_t flat) {
+  uint8_t all = 0xFF, any = 0;
+  vec4_t buf_a[MAX_POLY], buf_b[MAX_POLY];
+  float uv_a[MAX_POLY][3], uv_b[MAX_POLY][3];
+  vec4_t *poly = buf_a, *tmp = buf_b;
+  float(*uv)[3] = uv_a, (*uvt)[3] = uv_b;
+  for (int i = 0; i < n; i++) {
+    const uint8_t oc = outcode(&v[i].p);
+    all &= oc;
+    any |= oc;
+    poly[i] = v[i].p;
+    uv[i][0] = v[i].u;
+    uv[i][1] = v[i].v;
+    uv[i][2] = 0.0f;
+  }
+  if (all) return;
+  for (int bit = CLIP_NEAR; bit <= CLIP_TOP && n >= 3; bit <<= 1) {
+    if (!(any & bit)) continue;
+    n = clip_poly_rgb(poly, (const float(*)[3])uv, n, tmp, uvt, bit);
+    vec4_t *t = poly;
+    poly = tmp;
+    tmp = t;
+    float(*ut)[3] = uv;
+    uv = uvt;
+    uvt = ut;
+  }
+  if (n < 3) return;
+  int32_t X[MAX_POLY], Y[MAX_POLY];
+  float IW[MAX_POLY];
+  for (int i = 0; i < n; i++) {
+    float w = poly[i].w;
+    if (w < s_cam.near) w = s_cam.near;
+    const float iw = 1.0f / w;
+    X[i] = snap((poly[i].x * iw + 1.0f) * (0.5f * FB_W));
+    Y[i] = snap((1.0f - poly[i].y * iw) * (0.5f * FB_H));
+    IW[i] = iw;
+  }
+  const float size = (float)(1 << s_surftex[tex].log2);
+  const color_t flat3[3] = {flat, flat, flat};
+  bool fog = false;
+  if (!textured)
+    for (int i = 0; i < n; i++) fog = fog || poly[i].w > s_cam.fog_start;
+  for (int i = 1; i + 1 < n; i++) {
+    const int k[3] = {0, i, i + 1};
+    int32_t tx[3] = {X[0], X[i], X[i + 1]}, ty[3] = {Y[0], Y[i], Y[i + 1]};
+    float tz[3] = {IW[0], IW[i], IW[i + 1]};
+    if (!textured) {
+      queue_triangle(tx, ty, tz, flat3, fog);
+      continue;
+    }
+    if (s_n_ttris >= R_MAX_TEX_TRIS) {
+      s_stats.t_flat++;
+      queue_triangle(tx, ty, tz, flat3, false);
+      continue;
+    }
+    float umin = uv[0][0], vmin = uv[0][1];
+    for (int j = 1; j < 3; j++) {
+      if (uv[k[j]][0] < umin) umin = uv[k[j]][0];
+      if (uv[k[j]][1] < vmin) vmin = uv[k[j]][1];
+    }
+    const float su = floorf(umin / size) * size, sv = floorf(vmin / size) * size;
+    ttri_t *tt = &s_ttris[s_n_ttris];
+    bool fits = true;
+    for (int j = 0; j < 3; j++) {
+      const float fu = (uv[k[j]][0] - su) * UVT_ONE + 0.5f;
+      const float fv = (uv[k[j]][1] - sv) * UVT_ONE + 0.5f;
+      if (!(fu < 32767.0f && fv < 32767.0f)) fits = false;
+      tt->u[j] = (int16_t)(fits ? fu : 0.0f);
+      tt->v[j] = (int16_t)(fits ? fv : 0.0f);
+    }
+    if (!fits) { /* far too many texels across: flat */
+      s_stats.t_flat++;
+      queue_triangle(tx, ty, tz, flat3, false);
+      continue;
+    }
+    tt->tex = tex;
+    tt->shade = shade;
+    const color_t idx[3] = {(color_t)s_n_ttris, flat, flat};
+    if (queue_triangle_k(tx, ty, tz, idx, false, true)) {
+      s_n_ttris++;
+      s_stats.t_queued++;
+    }
+  }
+}
+
+/* A textured triangle (clip-space corners and texture coordinates) with
+ * some part nearer than tex_far, cut by every plane w = s_tex_planes[k]
+ * it crosses into slabs of even depth ratio (on the ground: bands across
+ * the screen, so hardly more rows), each drawn as a convex piece:
+ * textured if it's nearer than tex_far, else flat. Every textured
+ * triangle is cut by the same planes, at points worked out alike
+ * (slab_cross), so neighbours meet without cracks. */
+static void draw_textured(const tvert_t tri[3], uint8_t tex, uint8_t shade,
+                          color_t flat) {
+  tvert_t rest_a[MAX_POLY], rest_b[MAX_POLY], lo[MAX_POLY];
+  tvert_t *rest = rest_a, *next = rest_b;
+  int n = 3;
+  float wmin = tri[0].p.w, wmax = wmin;
+  for (int i = 0; i < 3; i++) {
+    rest[i] = tri[i];
+    if (tri[i].p.w < wmin) wmin = tri[i].p.w;
+    if (tri[i].p.w > wmax) wmax = tri[i].p.w;
+  }
+  s_stats.t_src++;
+  /* Planes run from tex_far (k = 0) nearer; take the far side off at
+   * each, nearest first, so `rest` is what's beyond. */
+  int k = s_n_tex_planes - 1;
+  while (k >= 0 && s_tex_planes[k] <= wmin) k--;
+  bool cut_room = s_n_tris + 64 < R_MAX_TRIS;
+  for (; k >= 0 && n >= 3; k--) {
+    const float wk = s_tex_planes[k];
+    if (wk >= wmax) break;
+    if (!cut_room && k > 0) continue; /* queue nearly full: tex_far only */
+    int nl = 0, nn = 0;
+    for (int i = 0; i < n; i++) {
+      const tvert_t *a = &rest[(i + n - 1) % n], *b = &rest[i];
+      const float da = a->p.w - wk, db = b->p.w - wk;
+      if ((da < 0.0f && db > 0.0f) || (da > 0.0f && db < 0.0f)) {
+        const tvert_t m = slab_cross(a, b, wk);
+        lo[nl++] = m;
+        next[nn++] = m;
+      }
+      if (db <= 0.0f) lo[nl++] = *b;
+      if (db >= 0.0f) next[nn++] = *b;
+    }
+    if (nl >= 3) {
+      s_stats.t_pieces++;
+      draw_piece(lo, nl, true, tex, shade, flat);
+    }
+    tvert_t *t = rest;
+    rest = next;
+    next = t;
+    n = nn;
+  }
+  if (n >= 3) {
+    s_stats.t_pieces++;
+    /* What's left: nearer than tex_far if no plane was left to cut. */
+    float wm = rest[0].p.w;
+    for (int i = 1; i < n; i++)
+      if (rest[i].p.w > wm) wm = rest[i].p.w;
+    draw_piece(rest, n, wm <= s_tex_far * 1.0001f, tex, shade, flat);
+  }
+}
+
 /* ------------------------------------------------------------ public API */
 
 void r_begin(const r_camera_t *cam) {
@@ -935,7 +1249,16 @@ void r_begin(const r_camera_t *cam) {
   s_n_tris = 0;
   s_n_decals = 0;
   s_n_dtris = 0;
+  s_n_ttris = 0;
   memset(&s_stats, 0, sizeof s_stats);
+  s_tex_far = s_n_surftex > 0 && cam->tex_far > 0.0f
+                  ? (cam->tex_far < cam->fog_start ? cam->tex_far
+                                                   : cam->fog_start)
+                  : 0.0f;
+  s_n_tex_planes = 0;
+  for (float w = s_tex_far; w > cam->near && s_n_tex_planes < TEX_PLANES_MAX;
+       w /= s_tex_slab)
+    s_tex_planes[s_n_tex_planes++] = w;
 
   const float aspect = (float)FB_W / (float)FB_H;
   float fovy = DEG2RAD(cam->fovy_deg);
@@ -969,6 +1292,13 @@ static bool sphere_outside(vec3_t center, float r) {
   return false;
 }
 
+void r_debug_tex_slab(float ratio) { s_tex_slab = ratio; }
+
+void r_set_surface_textures(const r_surftex_t *tex, int n) {
+  s_surftex = tex;
+  s_n_surftex = tex ? n : 0;
+}
+
 bool r_sphere_visible(vec3_t center, float radius) {
   return s_begun && !sphere_outside(center, radius);
 }
@@ -995,12 +1325,49 @@ void r_draw(const mesh_t *mesh, const mat4_t *model) {
   vec3_t light = m4_mul_dir_transposed(model, s_to_light);
   float diffuse = 1.0f - s_cam.ambient;
 
+  /* Textured triangles are looked at only if some corner is nearer than
+   * tex_far. */
+  const uint8_t *tmat = s_tex_far > 0.0f && mesh->uv ? mesh->tmat : NULL;
+
   for (int t = 0; t < mesh->n_tris; t++) {
     const mesh_tri_t *tri = &mesh->tris[t];
     vec3_t a = mesh->verts[tri->v[0]], b = mesh->verts[tri->v[1]],
            c = mesh->verts[tri->v[2]];
     vec3_t n = v3_cross(v3_sub(b, a), v3_sub(c, a));
     if (v3_dot(n, v3_sub(eye, a)) <= 0.0f) continue; /* back face */
+    if (tmat && tmat[2 * t] < s_n_surftex) {
+      const uint16_t *vi = tri->v;
+      const float w0 = s_clip[vi[0]].w, w1 = s_clip[vi[1]].w,
+                  w2 = s_clip[vi[2]].w;
+      const float wmin = w0 < w1 ? (w0 < w2 ? w0 : w2) : (w1 < w2 ? w1 : w2);
+      if (wmin < s_tex_far && !(s_outcode[vi[0]] & s_outcode[vi[1]] &
+                                s_outcode[vi[2]])) {
+        int shade = tmat[2 * t + 1];
+        color_t flat = tri->color;
+        if (!mesh->prelit) {
+          /* Lit here: the baked level (occlusion) times the light. */
+          n = v3_normalize(n);
+          const float l = v3_dot(n, light);
+          const float f = s_cam.ambient + diffuse * (l > 0.0f ? l : 0.0f);
+          const float k = (R_TEX_SHADE0 + R_TEX_SHADE_STEP * (float)shade) * f;
+          shade = (int)((k - R_TEX_SHADE0) * (1.0f / R_TEX_SHADE_STEP) + 0.5f);
+          if (shade < 0) shade = 0;
+          if (shade > R_TEX_SHADES - 1) shade = R_TEX_SHADES - 1;
+          flat = lit_color(tri->color, f);
+          s_stats.tris_lit++;
+        }
+        const int16_t *uv = &mesh->uv[6 * t];
+        tvert_t tv[3];
+        for (int k = 0; k < 3; k++) {
+          tv[k].p = s_clip[vi[k]];
+          tv[k].u = (float)uv[2 * k] * (1.0f / R_MESH_UV_ONE);
+          tv[k].v = (float)uv[2 * k + 1] * (1.0f / R_MESH_UV_ONE);
+        }
+        draw_textured(tv, tmat[2 * t], (uint8_t)shade, flat);
+        s_stats.tris_drawn++;
+        continue;
+      }
+    }
     color_t lit[3];
     if (mesh->prelit) {
       if (mesh->vcol) {
@@ -1198,11 +1565,8 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
       const int32_t Y[3] = {t->y[0], t->y[1], t->y[2]};
       shade_t sh;
       sh.solid = t->color[0];
-      if (t->gouraud) {
-        sh.vc = t->color;
-      } else {
-        sh.vc = NULL;
-      }
+      sh.vc = t->kind == TK_GOURAUD ? t->color : NULL;
+      sh.tt = t->kind == TK_TEX ? &s_ttris[t->color[0]] : NULL;
       sh.fog = t->fog;
       sh.dt = NULL;
       fill_triangle(X, Y, t->iw, &sh, y0, y1);
@@ -1215,7 +1579,7 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
       if (t->y1 < y0 || t->y0 > y1) continue;
       const int32_t X[3] = {t->x[0], t->x[1], t->x[2]};
       const int32_t Y[3] = {t->y[0], t->y[1], t->y[2]};
-      const shade_t sh = {0, false, NULL, t};
+      const shade_t sh = {0, false, NULL, t, NULL};
       fill_triangle(X, Y, t->iw, &sh, y0, y1);
     }
 

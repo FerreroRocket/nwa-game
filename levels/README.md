@@ -39,6 +39,19 @@ errors.
 
 Materials: see `MATS` in `tools/gen-level.py`.
 
+**Textures.** Every material has a texture for its tops and one for its
+sides (`MAT_TEX` in `tools/gen-level.py`; art in `tools/gen-textures.py`),
+so each kind gets one through its default material (box concrete, stairs
+granite, qp ramp panels, corner park concrete, rail painted metal, bench
+planks, building walls by `mat`, ...). Any item that takes `mat` also
+takes `tex=NAME` (tops) and `sidetex=NAME` (sides), `none` for flat.
+Surfaces get planar texture coordinates (the plane of the normal's largest
+axis, anchored at the world origin, so neighbours line up) and a shade
+level from their baked colour. Grimy variants (`concrete_grime`, ...)
+replace the clean texture where a surface is occluded or worn, and on a
+quarter of the rest. Textured within `TEX_FAR` (tuning.h, 16 m), flat
+beyond; far (LOD) pieces are always flat.
+
 Colours are baked by the converter (no keys): ambient occlusion from the
 colliders and the ground (darker at wall bases, in corners, under ledges),
 a slight random tint per surface, and wear on grind edges and ramp bottoms.

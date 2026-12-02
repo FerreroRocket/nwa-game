@@ -58,6 +58,7 @@
 #include "camera.h"
 #include "challenge.h"
 #include "decals.h"
+#include "texcache.h"
 #include "game_debug.h"
 #include "level.h"
 #include "meshes.h"
@@ -228,6 +229,7 @@ void game_init(uint32_t seed) {
   s.camcorder = (s.save.options & SAVE_OPT_CAMCORDER) != 0;
   s.rec_ticks = 0;
   camfx_init();
+  texcache_init();
   /* The title screen shows the city behind it. */
   start_session(&k_level_city, 0);
   s.state = ST_TITLE;
@@ -846,6 +848,10 @@ void game_debug_challenge(int i) {
  * `lod` m (if > 0) a chunk draws its simplified pieces instead. */
 static float s_lod_k = 1.0f; /* game_debug_lod_scale */
 void game_debug_lod_scale(float k) { s_lod_k = k; }
+static bool s_textures = true; /* game_debug_textures */
+void game_debug_textures(bool on) { s_textures = on; }
+static float s_tex_far_k = 1.0f; /* game_debug_tex_far */
+void game_debug_tex_far(float k) { s_tex_far_k = k; }
 
 /* The visibility row for an eye (level.h pvs), or NULL: draw every chunk. */
 static const uint8_t *pvs_row(const level_t *lv, vec3_t eye) {
@@ -1173,6 +1179,7 @@ static void render_scene(void) {
   cam.light_dir = v3(SUN_DIR_X, SUN_DIR_Y, SUN_DIR_Z); /* high, front-left */
   cam.ambient = SUN_AMBIENT;
   cam.sky = SKY;
+  cam.tex_far = s_textures ? TEX_FAR * s_tex_far_k * s.reach : 0.0f;
   r_begin(&cam);
   draw_level(s.lv, cam.eye, lod);
   draw_contacts(s.lv, cam.eye, cam.fog_end);

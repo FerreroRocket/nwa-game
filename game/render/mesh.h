@@ -6,7 +6,12 @@
  * a mesh may also give each triangle's corners their own base colours
  * (vcol), which the rasteriser interpolates across the triangle (Gouraud).
  * tris[].color is then their average. A prelit mesh's colours already
- * include the lighting. */
+ * include the lighting.
+ *
+ * A mesh may also texture its triangles (tmat, uv): near the camera a
+ * textured triangle is drawn with its texture (r_set_surface_textures) at
+ * a shade level, beyond r_camera_t.tex_far in its flat colour (which is
+ * then the texture's average at that shade). */
 #ifndef RENDER_MESH_H
 #define RENDER_MESH_H
 
@@ -36,6 +41,12 @@ typedef struct {
    * the camera's light: level meshes, which never move or turn), so
    * r_draw uses them as they are. */
   uint8_t prelit;
+  /* Textures: 2 bytes per triangle, the texture's index
+   * (R_TEX_NONE: flat) and its shade level (0 .. R_TEX_SHADES - 1); and 6
+   * texture coordinates per triangle (u, v at each corner, in 1/8
+   * texel, R_MESH_UV_ONE). NULL: none. */
+  const uint8_t *tmat;
+  const int16_t *uv;
 } mesh_t;
 
 #endif

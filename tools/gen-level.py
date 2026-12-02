@@ -41,6 +41,11 @@ _spec = importlib.util.spec_from_file_location(
     'gen_decals', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gen-decals.py'))
 gen_decals = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gen_decals)
+_spec = importlib.util.spec_from_file_location(
+    'gen_textures', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gen-textures.py'))
+gen_textures = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gen_textures)
+TEXINFO = gen_textures.tex_info()  # name -> (index, size, texels/m, base, grime)
 
 MAX_VERTS = 64        # R_MAX_VERTS in game/render/raster.h
 GRID_MARGIN = 1.0     # m: covers every query radius (walls, snap, camera)
@@ -120,6 +125,69 @@ MATS = {
     'hedge': ((58, 110, 56), (50, 96, 50)),
     'earth': ((96, 150, 80), (132, 112, 84)),
 }
+
+
+class TexCol(tuple):
+    """A material colour that knows its texture (tools/gen-textures.py
+    name, or None): polygons made with it are textured (Mesh.poly).
+    Compares, hashes and prints as the plain colour."""
+    def __new__(cls, col, tex):
+        o = super().__new__(cls, col)
+        o.tex = tex
+        return o
+
+
+# Textures by material: (top, sides). A collider type gets its texture
+# through its default material (box concrete, stairs granite, qp ramp,
+# corner parkconcrete, rail yellow, bench wood, building bldg1, ...); an
+# item's tex= / sidetex= override them. None: flat.
+MAT_TEX = {
+    'asphalt': ('asphalt', 'asphalt'),
+    'road': ('asphalt', 'asphalt'),
+    'lane': ('lane', 'lane'),
+    'sidewalk': ('sidewalk', 'concrete'),
+    'paving': ('pavers', 'pavers'),
+    'paving2': ('pavers', 'pavers'),
+    'granite': ('granite', 'granite'),
+    'slate': ('slate', 'slate'),
+    'darkgranite': ('granite', 'granite'),
+    'concrete': ('concrete', 'concrete'),
+    'parkconcrete': ('parkconcrete', 'parkconcrete'),
+    'brick': ('brick', 'brick'),
+    'wood': ('wood', 'wood'),
+    'metal': ('metal', 'metal'),
+    'yellow': ('paint_yellow', 'paint_yellow'),
+    'red': ('paint_red', 'paint_red'),
+    'blue': ('paint_blue', 'paint_blue'),
+    'ramp': ('ramp', 'parkconcrete'),
+    'grass': ('grass', 'earth'),
+    'planter': ('grass', 'granite'),
+    'water': (None, None),
+    'bldg1': ('roof', 'plaster'),
+    'bldg2': ('roof', 'panels'),
+    'bldg3': ('roof', 'bldgbrick'),
+    'bldg4': ('roof', 'stucco'),
+    'glass': ('glass', 'glass'),
+    'trunk': ('bark', 'bark'),
+    'leaves': ('leaves', 'leaves'),
+    'lamp': ('metal', 'metal'),
+    'light': (None, None),
+    'scaffold': ('wood', 'wood'),
+    'marker': (None, None),
+    'bush': ('leaves', 'leaves'),
+    'hedge': ('leaves', 'leaves'),
+    'earth': ('grass', 'earth'),
+}
+assert set(MAT_TEX) == set(MATS)
+assert all(t is None or t in TEXINFO for ts in MAT_TEX.values() for t in ts)
+MATS = {k: (TexCol(v[0], MAT_TEX[k][0]), TexCol(v[1], MAT_TEX[k][1]))
+        for k, v in MATS.items()}
+# Grime variants (tools/gen-textures.py NAME_grime) replace a texture on
+# surfaces this occluded (corners, under ledges, wall bases) or worn, and
+# on GRIME_SHARE of the rest (by a hash of the surface), for variety.
+GRIME_OCC = 0.3
+GRIME_SHARE = 0.25
+
 # Signpost boards, by destination.
 SIGN_COLS = {'PLAZA': (196, 150, 96), 'PARK': (70, 130, 200), 'MEGA': (230, 180, 40)}
 
@@ -193,11 +261,12 @@ def tri_area2(a, b, c):
 class Mesh:
     """Convex polygons with flat colours, outward winding (CCW seen from
     the normal side), as tools/gen-meshes.py. `tris` fans them into
-    triangles: ((p0, p1, p2), color), or ((p0, p1, p2), color, (c0, c1,
-    c2)) once bake() has given the corners their own colours."""
+    triangles: ((p0, p1, p2), color, corner colours (c0, c1, c2) once
+    bake() has given the corners their own colours else None, texture
+    name or None)."""
 
     def __init__(self):
-        self.polys = []  # [points, color, corner colours or None]
+        self.polys = []  # [points, color, corner colours or None, texture]
 
     def poly(self, pts, normal, color):
         pts = [tuple(p) for p in pts]
@@ -207,7 +276,7 @@ class Mesh:
             return  # degenerate: skip
         if d < 0:
             pts = pts[:1] + pts[1:][::-1]
-        self.polys.append([pts, color, None])
+        self.polys.append([pts, color, None, getattr(color, 'tex', None)])
 
     def tri(self, a, b, c, normal, color):
         self.poly((a, b, c), normal, color)
@@ -218,15 +287,13 @@ class Mesh:
     @property
     def tris(self):
         out = []
-        for pts, col, cc in self.polys:
+        for pts, col, cc, tex in self.polys:
             for i in range(1, len(pts) - 1):
                 a, b, c = pts[0], pts[i], pts[i + 1]
                 if not any(abs(v) > 1e-12 for v in tri_area2(a, b, c)):
                     continue
-                if cc is None:
-                    out.append(((a, b, c), col))
-                else:
-                    out.append(((a, b, c), col, (cc[0], cc[i], cc[i + 1])))
+                out.append(((a, b, c), col,
+                            None if cc is None else (cc[0], cc[i], cc[i + 1]), tex))
         return out
 
     def split(self, p0, n, which=None):
@@ -237,10 +304,10 @@ class Mesh:
         picks the polygons to cut; the others only get the crossing points
         added to their edges, for their neighbours' sake."""
         out = []
-        for pts, col, cc in self.polys:
+        for pts, col, cc, tex in self.polys:
             d = [sum((q[i] - p0[i]) * n[i] for i in range(3)) for q in pts]
             if all(x >= -1e-6 for x in d) or all(x <= 1e-6 for x in d):
-                out.append([pts, col, cc])
+                out.append([pts, col, cc, tex])
                 continue
             if which is not None and not which(unit(poly_normal(pts))):
                 q = []
@@ -252,7 +319,7 @@ class Mesh:
                         (a, da), (b, db) = sorted(((a, da), (b, db)))
                         t = da / (da - db)
                         q.append(tuple(a[j] + (b[j] - a[j]) * t for j in range(3)))
-                out.append([q, col, cc])
+                out.append([q, col, cc, tex])
                 continue
             pos, neg = [], []
             for i in range(len(pts)):
@@ -270,7 +337,7 @@ class Mesh:
                     neg.append(x)
             for q in (pos, neg):
                 if len(q) >= 3:
-                    out.append([q, col, None])
+                    out.append([q, col, None, tex])
         self.polys = out
 
 
@@ -356,10 +423,24 @@ class Item:
         return f32(x0), f32(z0), f32(x1), f32(z1)
 
     def mat(self, default='concrete'):
+        """(top, sides) colours of the item's material, textured as the
+        material says unless tex= (top) / sidetex= (sides) name another
+        texture (`none`: flat)."""
         name = self.get('mat', default)
         if name not in MATS:
             raise LevelError(f"line {self.line}: unknown material {name!r}")
-        return MATS[name]
+        out = list(MATS[name])
+        for i, key in enumerate(('tex', 'sidetex')):
+            t = self.get(key, None)
+            if t is None:
+                continue
+            if t == 'none':
+                out[i] = TexCol(out[i], None)
+            elif t in TEXINFO:
+                out[i] = TexCol(out[i], t)
+            else:
+                raise LevelError(f"line {self.line}: unknown texture {t!r}")
+        return tuple(out)
 
     def check_unused(self):
         extra = set(self.kv) - self.used
@@ -1317,12 +1398,12 @@ def tilt_qp_mesh(m, face, u0, k, base, foot, back, span, sides, side):
     ground (the back, and the ends if drawn), so nothing shows under it."""
     along_x = face in 'ns'
     out = Mesh()
-    for pts0, col, _ in m.polys:
+    for pts0, col, _, tex in m.polys:
         pts = []
         for x, y, z in pts0:
             u = x if along_x else z
             pts.append((x, y + k * (u - u0), z))
-        out.polys.append([pts, col, None])
+        out.polys.append([pts, col, None, tex])
 
     def P(u, w, y):
         return (u, y, w) if along_x else (w, y, u)
@@ -1779,8 +1860,17 @@ def bake(lv, mesh, key, solids, prop=False, detail=DETAIL, band=True):
                        which=lambda n: abs(n[1]) < 0.3)  # walls only
     cache = {}
     for poly in mesh.polys:
-        pts, col, _ = poly
+        pts, col = poly[0], poly[1]
         n = unit(poly_normal(pts))
+        tex = poly[3]
+        if not prop and tex is not None and TEXINFO[tex][4] is not None:
+            # A grime variant where it's dirty (occluded or worn), and on a
+            # share of the rest.
+            m = tuple(sum(p[i] for p in pts) / len(pts) for i in range(3))
+            occ = 0.0 if getattr(mesh, 'no_ao', False) else occlusion(solids, m, n)
+            if (occ > GRIME_OCC or wear_at(lv, m, n) > 0.0 or
+                    (hash01('grime', key, col)[0] + 1) / 2 < GRIME_SHARE):
+                poly[3] = TEXINFO[tex][4]
         if not prop:
             hb = hash01(key, col)
             tint = [1.0 + TINT * hb[0] + TINT_HUE * hb[1 + i] for i in range(3)]
@@ -2235,7 +2325,7 @@ def emit_level(lv, out, mesh_names):
     for name, m in sorted(lv.shared.items()):
         sym = f"{p}_s_{name}"
         shared_sym[name] = sym
-        mesh_defs.append((sym, m.tris, 0))
+        mesh_defs.append((sym, m.tris, 0, True))
         pts = [q for t in m.tris for q in t[0]]
         shared_bounds[name] = bounds_sphere(pts)
     props_by_chunk = {}
@@ -2272,7 +2362,7 @@ def emit_level(lv, out, mesh_names):
         allpts = []
         for piece in split_pieces(tris):
             sym = f"{p}_m{len(mesh_defs)}"
-            mesh_defs.append((sym, piece, 1))
+            mesh_defs.append((sym, piece, 1, True))
             insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0))
             allpts += [q for t in piece for q in t[0]]
             n_tris += len(piece)
@@ -2290,7 +2380,7 @@ def emit_level(lv, out, mesh_names):
             lod_first = len(insts)
             for piece in split_pieces(lod_tris):
                 sym = f"{p}_m{len(mesh_defs)}"
-                mesh_defs.append((sym, piece, 1))
+                mesh_defs.append((sym, piece, 1, False))  # far: never textured
                 insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0))
             for name, x, y, z, yaw, _ in far_props:
                 insts.append((f"&{shared_sym[name]}", x, y, z, yaw))
@@ -2316,7 +2406,7 @@ def emit_level(lv, out, mesh_names):
     if chunk_keys and len(chunk_keys) == len(chunks):
         pvs_rows, pvs_hi, pvs_ceil, pw, ph = chunk_pvs(lv, chunk_keys)
 
-    for sym, piece, prelit in mesh_defs:
+    for sym, piece, prelit, textured in mesh_defs:
         verts = {}
         for t in piece:
             for q in t[0]:
@@ -2330,23 +2420,42 @@ def emit_level(lv, out, mesh_names):
         vsym = "NULL"
         for t in piece:
             (a, b, c), col = t[0], t[1]
-            if len(t) > 2:
+            if t[2] is not None:
                 vc = t[2]
                 col = tuple(sum(v[i] for v in vc) // 3 for i in range(3))
             out.append(f"    {{{{{verts[a]}, {verts[b]}, {verts[c]}}}, {rgb565(col)}}},")
         out.append("};")
-        if any(len(t) > 2 and len(set(t[2])) > 1 for t in piece):
+        if any(t[2] is not None and len(set(t[2])) > 1 for t in piece):
             vsym = f"{sym}_c"
             out.append(f"static const color_t {vsym}[] = {{")
             for t in piece:
-                vc = t[2] if len(t) > 2 else (t[1],) * 3
+                vc = t[2] if t[2] is not None else (t[1],) * 3
                 out.append("    " + ", ".join(rgb565(v) for v in vc) + ",")
             out.append("};")
             lv.stats['gouraud_tris'] = lv.stats.get('gouraud_tris', 0) + sum(
-                1 for t in piece if len(t) > 2 and len(set(t[2])) > 1)
+                1 for t in piece if t[2] is not None and len(set(t[2])) > 1)
+        tsym, usym = "NULL", "NULL"
+        if textured and any(t[3] is not None for t in piece):
+            tsym, usym = f"{sym}_tm", f"{sym}_uv"
+            tm, uv = [], []
+            for t in piece:
+                tm_t, uv_t = tri_texture(t)
+                tm.append(tm_t)
+                uv.append(uv_t)
+            out.append(f"static const uint8_t {tsym}[] = {{")
+            for i in range(0, len(tm), 8):
+                out.append("    " + ", ".join(f"{a}, {b}" for a, b in tm[i:i + 8]) + ",")
+            out.append("};")
+            out.append(f"static const int16_t {usym}[] = {{")
+            for q in uv:
+                out.append("    " + ", ".join(str(v) for v in q) + ",")
+            out.append("};")
+            lv.stats['tex_tris'] = lv.stats.get('tex_tris', 0) + sum(
+                1 for t in piece if t[3] is not None)
         c, r = bounds_sphere(vl)
         out.append(f"static const mesh_t {sym} = {{{sym}_v, {sym}_t, {len(vl)}, "
-                   f"{len(piece)}, {{{cfloat(c[0])}, {cfloat(c[1])}, {cfloat(c[2])}}}, {cfloat(r)}, {vsym}, {prelit}}};")
+                   f"{len(piece)}, {{{cfloat(c[0])}, {cfloat(c[1])}, {cfloat(c[2])}}}, {cfloat(r)}, {vsym}, {prelit}, "
+                   f"{tsym}, {usym}}};")
 
     out.append(f"static const lvl_inst_t {p}_insts[] = {{")
     for sym, x, y, z, yaw in insts:
@@ -2430,6 +2539,55 @@ def emit_level(lv, out, mesh_names):
     out.append(f"    {p}_signs, {len(lv.signs)},")
     out.append(f"    {p}_decals, {len(decal_rows)},")
     out.append(f"    {p}_contacts, {len(contacts)}}};")
+
+
+def lum(c):
+    return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+
+
+UV_ONE = 8  # raster.h R_MESH_UV_ONE: stored texture coordinates per texel
+
+
+def tri_uv(pts, n, tex):
+    """Planar texture coordinates (texels) of a triangle's corners: the
+    plane of its normal's largest axis (tops: x, z; walls: along the wall
+    and down, so courses run level), anchored at the world's origin so
+    coplanar neighbours line up, at the texture's texels per metre; then
+    moved by whole textures so the smallest are in 0 .. size."""
+    _, size, k, _, _ = TEXINFO[tex]
+    ax = max(range(3), key=lambda i: abs(n[i]))
+    if ax == 1:
+        uv = [(p[0] * k, p[2] * k) for p in pts]
+    elif ax == 0:
+        uv = [(p[2] * k, -p[1] * k) for p in pts]
+    else:
+        uv = [(p[0] * k, -p[1] * k) for p in pts]
+    su = math.floor(min(u for u, _ in uv) / size) * size
+    sv = math.floor(min(v for _, v in uv) / size) * size
+    return [(u - su, v - sv) for u, v in uv]
+
+
+def tri_texture(t):
+    """A triangle's (texture index, shade level) and its 6 stored texture
+    coordinates (raster.h mesh_t.tmat, uv). The shade level is its colour
+    (lit, for prelit meshes) against the palette's base (the texture's
+    average when the shade is 1)."""
+    pts, col, cc, tex = t
+    if tex is None:
+        return (255, 0), (0,) * 6
+    idx, _, _, base, _ = TEXINFO[tex]
+    if cc is not None:
+        col = tuple(sum(c[i] for c in cc) / 3 for i in range(3))
+    shade = gen_textures.shade_level(lum(col) / lum(base))
+    n = poly_normal(pts)
+    out = []
+    for u, v in tri_uv(pts, n, tex):
+        qu, qv = int(round(u * UV_ONE)), int(round(v * UV_ONE))
+        if qu > 32767 or qv > 32767:
+            raise LevelError(f"a {tex} triangle is too big to texture "
+                             f"({u:.0f} x {v:.0f} texels)")
+        out += [qu, qv]
+    return (idx, shade), tuple(out)
 
 
 def mesh_names_from_header(root):

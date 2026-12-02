@@ -34,6 +34,20 @@
  * a depth test against what's there (a slope-scaled bias lets the surface
  * they lie on pass) and no depth write. One fog level per decal.
  *
+ * Textured surfaces (mesh_t.tmat, uv): a triangle with a texture whose
+ * nearest corner is nearer than r_camera_t.tex_far is drawn textured:
+ * affine texture coordinates (as the decals) and the texture's palette at
+ * the triangle's shade level (pre-darkened, r_set_surface_textures): a
+ * texel fetch and a palette load a pixel. Textured pieces are never
+ * fogged (tex_far is held to fog_start). Before clipping, such a triangle
+ * is cut up in clip space to limit the affine warp: by the planes of view
+ * depth tex_far / R_TEX_SLAB^k it crosses, into slabs whose far side is
+ * at most R_TEX_SLAB times their near side (the warp grows with that
+ * ratio). On the ground the slabs are bands across the screen, so they
+ * add few rows. Every triangle is cut by the same planes, so neighbours
+ * meet without cracks. Pieces beyond tex_far take the triangle's flat
+ * colour.
+ *
  * Model matrices must be rigid (rotation + translation, no scale): culling
  * and lighting use the transpose of the rotation as its inverse. */
 #ifndef RENDER_RASTER_H
@@ -82,6 +96,32 @@
 #endif
 #define R_MAX_DECAL_TRIS 160
 
+/* Surface textures (mesh_t.tmat): shade levels per texture, the side
+ * array of textured screen triangles (their texture coordinates; when it's
+ * full the rest are drawn flat), subdivision. */
+#define R_TEX_NONE 0xFF
+#define R_TEX_SHADES 16
+#define R_MESH_UV_ONE 8 /* mesh_t.uv units per texel */
+/* Shade level k is R_TEX_SHADE0 + k R_TEX_SHADE_STEP times the texture's
+ * colours (tools/gen-textures.py SHADE0, SHADE_STEP). */
+#define R_TEX_SHADE0 0.2f
+#define R_TEX_SHADE_STEP 0.06f
+#ifndef R_MAX_TEX_TRIS
+#define R_MAX_TEX_TRIS 384
+#endif
+#ifndef R_TEX_SLAB
+#define R_TEX_SLAB 3.0f
+#endif
+
+/* A surface texture, in RAM: 2^log2 texels a side (4 .. 5), 4 bits a
+ * texel as r_texture_t; pals: R_TEX_SHADES palettes of 16 RGB565 colours,
+ * darkest first. */
+typedef struct {
+  const uint8_t *texels;
+  const color_t *pals;
+  uint8_t log2;
+} r_surftex_t;
+
 /* A decal texture: 2^wlog2 x 2^hlog2 texels (each side 8 .. 32), 4 bits a
  * texel, two to a byte (the left one in the low nibble), rows of w/2
  * bytes, top row first. Texel index 0 is transparent. */
@@ -104,6 +144,8 @@ typedef struct {
   vec3_t light_dir; /* direction the light travels (need not be unit) */
   float ambient;    /* 0..1 */
   color_t sky;
+  float tex_far; /* textured surfaces nearer than this view depth (held
+                    to fog_start); 0: none */
 } r_camera_t;
 
 typedef struct {
@@ -145,6 +187,15 @@ typedef struct {
   uint32_t d_written; /* ... not transparent, past the depth test: drawn */
   uint32_t d_darkened; /* ... of them by a darken decal (a multiply) */
   uint32_t decals_dropped; /* decals or decal triangles lost: queue full */
+  /* Textured surfaces: */
+  uint32_t t_src;     /* source triangles drawn textured (some part) */
+  uint32_t t_pieces;  /* their pieces after the cuts (>= t_src) */
+  uint32_t t_queued;  /* textured screen triangles queued */
+  uint32_t t_flat;    /* ... drawn flat instead: side array full */
+  uint32_t t_fills;   /* triangle x band setups (texture planes) */
+  uint32_t t_rows;    /* rows (texture coordinates at the row's start) */
+  uint32_t t_scanned; /* pixels stepped */
+  uint32_t t_written; /* ... past the depth test (texel + palette) */
   /* Time in r_render (platform_perf_micros; 0 in headless runs), not
    * counting emit(): sorting, band clears and triangles; decals. */
   uint32_t us_raster, us_decals;
@@ -153,6 +204,12 @@ typedef struct {
 /* Receives each finished band. It may draw over band->px (overlays) and must
  * be done with it on return: the next band reuses the buffer. */
 typedef void (*r_emit_fn)(const surface_t *band, void *ctx);
+
+/* The surface textures mesh_t.tmat indices refer to (kept, not copied). */
+void r_set_surface_textures(const r_surftex_t *tex, int n);
+
+/* Experiments: the cut planes' depth ratio (R_TEX_SLAB). */
+void r_debug_tex_slab(float ratio);
 
 void r_begin(const r_camera_t *cam);
 void r_draw(const mesh_t *mesh, const mat4_t *model);

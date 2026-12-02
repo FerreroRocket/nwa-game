@@ -4,9 +4,13 @@
  *
  *   build/test/bench [LEVEL] [--csv FILE] [--camcorder] [--around FRAME]...
  *                    [--no-adapt] [--oracle FRAME]... [--no-pvs] [--lod K]
+ *                    [--no-tex] [--tex-far K] [--slab R]
  *
  * --no-pvs draws every chunk the frustum lets through; --lod K scales
- * every LOD distance (experiments).
+ * every LOD distance; --no-tex draws every surface flat, --tex-far K
+ * scales TEX_FAR, --slab R sets the textured cut planes' depth ratio
+ * (experiments). Textured surfaces' costs (k_tex_cycles, k_tex_device)
+ * are estimates, not yet fitted to the calculator.
  *
  * The renderer and the park count their work (raster.h r_stats_t,
  * park_stat_tests). k_cycles turns the counts into Cortex-M7 cycles: per
@@ -202,6 +206,40 @@ static const model_t k_cycles = {
      * ~250 rebuilds (~700 cycles each) a frame in the busiest views. */
     30,
 };
+/* Textured surfaces (milestone 10, raster.c draw_textured, tex_row):
+ * instruction-count estimates for the cycle model, and their guessed
+ * device costs (not yet measured on the calculator: refit from its
+ * FLY-THROUGH TEST like k_device). */
+typedef struct {
+  double src, pieces, fills, rows, written;
+} tex_model_t;
+static const tex_model_t k_tex_cycles = {
+    /* src: a textured source triangle: three edge decisions (two
+     * reciprocals each, a square root when one splits), the stack */
+    150,
+    /* pieces: each piece past the first: outcodes, clip, 3 corners
+     * projected (a divide each), snapped, coordinates moved by whole
+     * textures (2 floors, 2 divides), queued */
+    310,
+    /* fills: per triangle per band, on top of `fills`: 4 texture-plane
+     * gradients, the palette at the shade level */
+    80,
+    /* rows: u and v at both ends (4 plane evaluations, 3 reciprocals),
+     * the steps, rounded; the call to tex_row and its masks */
+    70,
+    /* written: on top of a flat unfogged pixel: the texel (shifts, masks,
+     * a byte load, the nibble), the palette load: ~10 instructions */
+    10,
+};
+/* On the calculator (us), by the device fit's ratios: a piece costs about
+ * what a tested triangle does in XF; a textured row a flat one's plus its
+ * ends' coordinates (3 divides); a texel + palette pixel ~10 cycles at the
+ * pixel loops' rate. */
+typedef struct {
+  double src_us, piece_us, fill_us, row_us, px_us;
+} tex_device_t;
+static const tex_device_t k_tex_device = {1.5, 3.2, 0.8, 0.5, 0.035};
+
 /* --------------------------------------------------- platform stubs ---- */
 
 uint32_t platform_perf_micros(void) { return 0; }
@@ -228,7 +266,19 @@ typedef struct {
       g_rows, g_spans, g_scanned, g_fog, d_queued, d_tris, d_fills, d_rows,
       d_scanned, d_written, d_darkened, lit, g_written, fog_px, nofog_px,
       rows, fog_changes;
+  /* textured surfaces */
+  double t_src, t_pieces, t_fills, t_rows, t_written;
 } work_t;
+
+/* The textured surfaces' share (cycle model), split XF / RA. */
+static double t_xf_cycles(const work_t *w) {
+  return k_tex_cycles.src * w->t_src +
+         k_tex_cycles.pieces * (w->t_pieces - w->t_src);
+}
+static double t_ra_cycles(const work_t *w) {
+  return k_tex_cycles.fills * w->t_fills + k_tex_cycles.rows * w->t_rows +
+         k_tex_cycles.written * w->t_written;
+}
 
 /* The decals' share. */
 static double d_cycles(const model_t *m, const work_t *w) {
@@ -263,8 +313,9 @@ static void stages(const model_t *m, const work_t *w, double scale,
   out[PS_SCENE] = (m->verts * w->verts + m->tris * w->tris +
                    m->meshes * w->meshes + m->queued * w->queued +
                    m->lit * w->lit + m->g_queued * w->g_queued +
-                   m->d_queued * w->d_queued + m->d_tris * w->d_tris) * k;
-  out[PS_RASTER] = (m->fills * w->fills + m->scanned * w->scanned +
+                   m->d_queued * w->d_queued + m->d_tris * w->d_tris +
+                   t_xf_cycles(w)) * k;
+  out[PS_RASTER] = (t_ra_cycles(w) + m->fills * w->fills + m->scanned * w->scanned +
                     m->covered * w->covered +
                     m->written * (w->written - w->g_written) +
                     m->fog_px * w->fog_px + m->nofog_px * w->nofog_px +
@@ -286,7 +337,8 @@ static double cycles(const model_t *m, const work_t *w) {
          fx_cycles(m, w) + m->scale_rows * w->scale_rows +
          g_cycles(m, w) + d_cycles(m, w) + m->lit * w->lit +
          m->fog_px * w->fog_px + m->nofog_px * w->nofog_px +
-         m->rows * w->rows + m->fog_changes * w->fog_changes;
+         m->rows * w->rows + m->fog_changes * w->fog_changes +
+         t_xf_cycles(w) + t_ra_cycles(w);
 }
 
 static bool s_camcorder; /* --camcorder */
@@ -325,10 +377,13 @@ static void device_stages(const work_t *w, const double model[PS_N],
                           double out[PS_N]) {
   const device_t *d = &k_device;
   out[PS_UPDATE] = model[PS_UPDATE] * d->up_k;
-  out[PS_SCENE] = d->xf_tri * w->tris / 1000.0;
-  out[PS_RASTER] = (d->ra_fill * w->fills +
-                    d->ra_row * (w->rows + w->g_rows) +
-                    d->ra_px * w->scanned) / 1000.0;
+  const tex_device_t *t = &k_tex_device;
+  out[PS_SCENE] = (d->xf_tri * w->tris + t->src_us * w->t_src +
+                   t->piece_us * (w->t_pieces - w->t_src)) / 1000.0;
+  out[PS_RASTER] = (d->ra_fill * w->fills + t->fill_us * w->t_fills +
+                    d->ra_row * (w->rows + w->g_rows + w->t_rows) +
+                    t->row_us * w->t_rows + d->ra_px * w->scanned +
+                    t->px_us * w->t_written) / 1000.0;
   out[PS_DECALS] = model[PS_DECALS] * d->de_k;
   out[PS_POST] = s_fx_on ? model[PS_POST] * d->fx_k : d->scale_ms;
   out[PS_HUD] = 0.0;
@@ -360,8 +415,13 @@ static work_t work_of(uint32_t tests) {
               st->d_queued, st->d_tris, st->d_fills, st->d_rows,
               st->d_scanned, st->d_written, st->d_darkened, st->tris_lit,
               st->g_written, st->px_fog,
-              (double)st->px_written - st->g_written - st->px_fog,
+              (double)st->px_written - st->g_written - st->px_fog - st->t_written,
               st->rows, st->fog_changes};
+  w.t_src = st->t_src;
+  w.t_pieces = st->t_pieces;
+  w.t_fills = st->t_fills;
+  w.t_rows = st->t_rows;
+  w.t_written = st->t_written;
   if (s_fx_on) {
     const camfx_stats_t *fx = camfx_stats();
     w.fx_px = fx->px;
@@ -462,7 +522,7 @@ static void oracle(const model_t *m, double scale, const level_t *lv) {
 int main(int argc, char **argv) {
   const char *level = "city", *csv = NULL;
   int around[8], n_around = 0, oracles[16], n_oracle = 0;
-  bool adapt = true, pvs = true;
+  bool adapt = true, pvs = true, tex = true;
   float lod_k = 1.0f;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--csv") && i + 1 < argc) csv = argv[++i];
@@ -473,6 +533,11 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--camcorder")) s_camcorder = true;
     else if (!strcmp(argv[i], "--no-adapt")) adapt = false;
     else if (!strcmp(argv[i], "--no-pvs")) pvs = false;
+    else if (!strcmp(argv[i], "--no-tex")) tex = false;
+    else if (!strcmp(argv[i], "--tex-far") && i + 1 < argc)
+      game_debug_tex_far((float)atof(argv[++i]));
+    else if (!strcmp(argv[i], "--slab") && i + 1 < argc)
+      r_debug_tex_slab((float)atof(argv[++i]));
     else if (!strcmp(argv[i], "--lod") && i + 1 < argc)
       lod_k = (float)atof(argv[++i]);
     else level = argv[i];
@@ -495,6 +560,7 @@ int main(int argc, char **argv) {
   game_init(0);
   game_debug_fly(level);
   if (!pvs) game_debug_pvs(false);
+  if (!tex) game_debug_textures(false);
   game_debug_lod_scale(lod_k);
   game_set_camcorder(s_camcorder);
   s_fx_on = s_camcorder;
@@ -507,8 +573,10 @@ int main(int argc, char **argv) {
   enum { MAXF = 100000 };
   static double st_ms[MAXF][PS_N + 1]; /* stages, total */
   static float eye_xz[MAXF][2];
-  uint32_t max_queued = 0, dropped = 0;
-  work_t worst_w = {0};
+  uint32_t max_queued = 0, dropped = 0, t_peak = 0, t_flat = 0;
+  double t_pieces_max = 0;
+  work_t worst_w;
+  memset(&worst_w, 0, sizeof worst_w);
   double prev_ms = 0, min_reach = 1, cyc_worst = 0, cyc_sum = 0;
   int pulled = 0;
   while (!game_debug_fly_done() && n < MAXF) {
@@ -557,6 +625,9 @@ int main(int argc, char **argv) {
     const r_stats_t *st = r_stats();
     dropped += st->decals_dropped;
     if (st->tris_queued > max_queued) max_queued = st->tris_queued;
+    if (st->t_queued > t_peak) t_peak = st->t_queued;
+    if (w.t_pieces > t_pieces_max) t_pieces_max = w.t_pieces;
+    t_flat += st->t_flat;
     dropped += st->tris_dropped;
     if (ms > worst) {
       worst = ms;
@@ -590,6 +661,11 @@ int main(int argc, char **argv) {
   printf("  (cycle model) Gouraud shading: %.2f ms a frame (worst %.2f; %.0f of the worst "
          "frame's pixels), included above\n", n ? g_sum / n : 0, g_worst,
          worst_w.g_scanned);
+  printf("  textured: worst frame %.0f source tris -> %.0f pieces, %.0f "
+         "fills, %.0f rows, %.0f px written; busiest frame %.0f pieces, "
+         "side array peak %u of %d (%u drawn flat)\n", worst_w.t_src,
+         worst_w.t_pieces, worst_w.t_fills, worst_w.t_rows,
+         worst_w.t_written, t_pieces_max, t_peak, R_MAX_TEX_TRIS, t_flat);
   printf("  (cycle model) decals: %.2f ms a frame (worst %.2f; at most %.0f at once, "
          "%.0f of the worst frame's pixels drawn), included above\n",
          n ? d_sum / n : 0, d_worst, d_max, worst_w.d_written);

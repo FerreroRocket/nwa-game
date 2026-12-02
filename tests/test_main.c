@@ -8,6 +8,8 @@
 #include "../game/camcorder.h"
 #include "../game/camera.h"
 #include "../game/decals.h"
+#include "../game/texcache.h"
+#include "../game/textures.h"
 #include "../game/flick.h"
 #include "../game/game.h"
 #include "../game/game_debug.h"
@@ -505,7 +507,7 @@ static const vec3_t k_quad_verts[] = {
 static const mesh_tri_t k_quad_tris[] = {{{0, 1, 2}, 0x07E0},
                                          {{0, 2, 3}, 0x07E0}};
 static const mesh_t k_quad = {k_quad_verts, k_quad_tris, 4, 2, {0, 0, 0},
-                              142.0f, NULL, 0};
+                              142.0f, NULL, 0, NULL, NULL};
 
 static void test_near_clip_ground(void) {
   static color_t fb[FB_H][FB_W];
@@ -537,7 +539,7 @@ static const vec3_t k_wall_verts[] = {
 static const mesh_tri_t k_wall_tris[] = {{{0, 2, 1}, 0x07E0},
                                          {{0, 3, 2}, 0x07E0}};
 static const mesh_t k_wall = {k_wall_verts, k_wall_tris, 4, 2, {0.2f, 0, 0},
-                              7.1f, NULL, 0};
+                              7.1f, NULL, 0, NULL, NULL};
 
 static void test_near_clip_wall(void) {
   static color_t fb[FB_H][FB_W];
@@ -582,6 +584,139 @@ static void test_park_no_cracks(void) {
   }
 }
 
+/* Textured surfaces (mesh_t.tmat, uv; raster.c draw_textured, tex_row).
+ * A ground of 6 m quads (8 x 5) seen from 1.5 m up, textured with a test texture
+ * whose palette index is u / 2 (so a pixel's colour says which texel
+ * column it took) and whose flat colour is magenta. Checks: the same image
+ * for every band height; no cracks where the cut planes split shared
+ * edges (every ground pixel drawn); textured nearer than tex_far, flat
+ * beyond; the texture coordinates within a few texels of the
+ * perspective-correct ones (the slabs bound the affine warp); with
+ * tex_far 0 the image is the flat one; the shade constants agree with
+ * tools/gen-textures.py. */
+static void test_textured_surfaces(void) {
+  static color_t ref[FB_H][FB_W], fb[FB_H][FB_W], flat_fb[FB_H][FB_W];
+  enum { NQ = 8, NZ = 5, NV = (NQ + 1) * (NZ + 1), NT = NQ * NZ * 2 };
+  static vec3_t gv[NV];
+  static mesh_tri_t gt[NT];
+  static uint8_t tm[2 * NT];
+  static int16_t uv[6 * NT];
+  const float K = 8.0f; /* texels per metre */
+  const color_t magenta = RGB565(248, 0, 248);
+  for (int j = 0; j <= NZ; j++)
+    for (int i = 0; i <= NQ; i++)
+      gv[j * (NQ + 1) + i] = v3(-24.0f + 6.0f * i, 0.0f, -30.0f + 6.0f * j);
+  int t = 0;
+  for (int j = 0; j < NZ; j++)
+    for (int i = 0; i < NQ; i++) {
+      const uint16_t a = (uint16_t)(j * (NQ + 1) + i), b = (uint16_t)(a + 1),
+                     c = (uint16_t)(a + NQ + 2), d = (uint16_t)(a + NQ + 1);
+      const uint16_t tri[2][3] = {{a, d, c}, {a, c, b}}; /* facing +y */
+      for (int k = 0; k < 2; k++, t++) {
+        for (int m = 0; m < 3; m++) {
+          gt[t].v[m] = tri[k][m];
+          uv[6 * t + 2 * m] = (int16_t)(gv[tri[k][m]].x * K * R_MESH_UV_ONE);
+          uv[6 * t + 2 * m + 1] = (int16_t)(gv[tri[k][m]].z * K * R_MESH_UV_ONE);
+        }
+        gt[t].color = magenta;
+        tm[2 * t] = 0;
+        tm[2 * t + 1] = R_TEX_SHADES - 1;
+      }
+    }
+  const mesh_t ground = {gv, gt, NV, NT, {0, 0, -15}, 34.0f, NULL, 1, tm, uv};
+  const mesh_t plain = {gv, gt, NV, NT, {0, 0, -15}, 34.0f, NULL, 1, NULL, NULL};
+  static uint8_t texels[32 * 16];
+  for (int y = 0; y < 32; y++)
+    for (int x = 0; x < 32; x += 2)
+      texels[y * 16 + x / 2] = (uint8_t)(((x / 2) & 15) | (((x + 1) / 2 & 15) << 4));
+  static color_t pals[R_TEX_SHADES][16];
+  for (int k = 0; k < R_TEX_SHADES; k++)
+    for (int i = 0; i < 16; i++) pals[k][i] = RGB565(i * 16, k * 16, 200);
+  const r_surftex_t tex = {texels, &pals[0][0], 5};
+  r_set_surface_textures(&tex, 1);
+
+  r_camera_t cam = test_camera();
+  cam.eye = v3(0.3f, 1.5f, 2.0f);
+  cam.target = v3(0.0f, 0.0f, -6.0f);
+  cam.fog_start = 30.0f;
+  cam.fog_end = 40.0f;
+  cam.sky = 0x0000;
+  cam.tex_far = 16.0f;
+  mat4_t id = m4_identity();
+  for (int h = 1; h <= R_BAND_H_MAX; h++) {
+    r_begin(&cam);
+    r_draw(&ground, &id);
+    r_render(h, copy_band, h == 1 ? ref : fb);
+    if (h > 1) CHECK(memcmp(ref, fb, sizeof fb) == 0);
+  }
+  const r_stats_t *st = r_stats();
+  CHECK(st->t_src > 0 && st->t_pieces > st->t_src && st->t_flat == 0);
+
+  /* Each pixel's ray against the ground: depth, texel column. */
+  const vec3_t f = v3_normalize(v3_sub(cam.target, cam.eye));
+  const vec3_t r = v3_normalize(v3_cross(f, v3(0, 1, 0)));
+  const vec3_t u = v3_cross(r, f);
+  const float ty = tanf(DEG2RAD(cam.fovy_deg) * 0.5f), tx = ty * FB_W / FB_H;
+  int cracks = 0, near_flat = 0, far_tex = 0, n_tex = 0;
+  float err_max = 0.0f, err_sum = 0.0f;
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) {
+      const float nx = (x + 0.5f) / (FB_W / 2) - 1.0f,
+                  ny = 1.0f - (y + 0.5f) / (FB_H / 2);
+      const vec3_t d = v3_add(f, v3_add(v3_scale(r, nx * tx), v3_scale(u, ny * ty)));
+      if (d.y >= -1e-4f) continue;
+      const float k = -cam.eye.y / d.y; /* = view depth (d . f = 1) */
+      const vec3_t p = v3_add(cam.eye, v3_scale(d, k));
+      if (k > 28.0f || fabsf(p.x) > 23.0f || p.z < -29.0f || p.z > -0.5f)
+        continue;
+      const color_t c = ref[y][x];
+      cracks += c == cam.sky;
+      if (c == cam.sky && getenv("TEX_DEBUG"))
+        printf("crack at %d,%d depth %.2f (%.2f, %.2f)\n", x, y, k, p.x, p.z);
+      if (k < 15.0f) {
+        near_flat += c == magenta;
+        if (c != magenta && c != cam.sky && k > 1.0f) {
+          /* texel column (mod 32) from the red channel: index = col / 2 */
+          const float col = (float)(((c >> 11) & 31) >> 1) * 2.0f + 1.0f;
+          float want = fmodf(p.x * K, 32.0f);
+          if (want < 0) want += 32.0f;
+          float e = fabsf(col - want);
+          if (e > 16.0f) e = 32.0f - e;
+          if (e > err_max) err_max = e;
+          err_sum += e;
+          n_tex++;
+        }
+      } else if (k > 17.0f) {
+        far_tex += c != magenta && c != cam.sky;
+      }
+    }
+  printf("textured: %lu source tris -> %lu pieces; texel column error mean "
+         "%.2f, max %.1f texels over %d px\n", (unsigned long)st->t_src,
+         (unsigned long)st->t_pieces, n_tex ? err_sum / n_tex : 0.0f, err_max,
+         n_tex);
+  CHECK(cracks == 0);
+  CHECK(near_flat == 0);
+  CHECK(far_tex == 0);
+  CHECK(n_tex > 3000);
+  CHECK(err_sum / n_tex < 1.5f); /* 1 is the 2-texel decode's own */
+  CHECK(err_max <= 6.0f);
+
+  /* tex_far 0: the flat image, as a mesh without textures. */
+  cam.tex_far = 0.0f;
+  r_begin(&cam);
+  r_draw(&ground, &id);
+  r_render(R_BAND_H_MAX, copy_band, fb);
+  r_begin(&cam);
+  r_draw(&plain, &id);
+  r_render(R_BAND_H_MAX, copy_band, flat_fb);
+  CHECK(memcmp(fb, flat_fb, sizeof fb) == 0);
+  CHECK(r_stats()->t_src == 0);
+
+  CHECK(TEX_SHADES == R_TEX_SHADES);
+  CHECK(TEX_SHADE0 == R_TEX_SHADE0 && TEX_SHADE_STEP == R_TEX_SHADE_STEP);
+  texcache_init(); /* the game's textures back */
+}
+
 /* Rendering in bands must give the same image whatever the band height,
  * including heights that don't divide FB_H. Park frames, through the whole
  * pipeline; the same scene is queued again for each height. Also checks the
@@ -621,7 +756,7 @@ static void test_gouraud(void) {
   static color_t wc[6];
   wc[0] = wc[1] = wc[3] = lo; /* corners 0, 1 (bottom), 0 */
   wc[2] = wc[4] = wc[5] = hi; /* corners 2, 3 (top) */
-  const mesh_t wall = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, wc, 0};
+  const mesh_t wall = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, wc, 0, NULL, NULL};
   r_camera_t cam = test_camera();
   cam.ambient = 1.0f; /* lit colour = base colour */
   mat4_t id = m4_identity();
@@ -666,7 +801,7 @@ static void test_gouraud(void) {
   const color_t a = RGB565(0, 0, 0), b = RGB565(248, 0, 0),
                 c = RGB565(0, 252, 248), sky = RGB565(0, 0, 248);
   gc[0] = a, gc[1] = b, gc[2] = c, gc[3] = a, gc[4] = c, gc[5] = a;
-  const mesh_t ground = {gv, gt, 4, 2, {0, 0, -29}, 70.0f, gc, 0};
+  const mesh_t ground = {gv, gt, 4, 2, {0, 0, -29}, 70.0f, gc, 0, NULL, NULL};
   cam.eye = v3(0, 1.0f, 0);
   cam.target = v3(0.3f, 0.5f, -5);
   cam.fog_start = 10;
@@ -702,8 +837,8 @@ static void test_prelit_and_shading_lod(void) {
   static const vec3_t wv[] = {{-2, -1, 0}, {2, -1, 0}, {2, 1, 0}, {-2, 1, 0}};
   static const mesh_tri_t wt[] = {{{0, 1, 2}, RGB565(200, 40, 40)},
                                   {{0, 2, 3}, RGB565(200, 40, 40)}};
-  const mesh_t lit = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, NULL, 0};
-  const mesh_t pre = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, NULL, 1};
+  const mesh_t lit = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, NULL, 0, NULL, NULL};
+  const mesh_t pre = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, NULL, 1, NULL, NULL};
   r_camera_t cam = test_camera();
   cam.light_dir = v3(0, 0, 1); /* from behind the eye: the wall is unlit */
   cam.ambient = 0.25f;
@@ -724,7 +859,7 @@ static void test_prelit_and_shading_lod(void) {
   const color_t lo = RGB565(0, 0, 248), hi = RGB565(248, 0, 0);
   wc[0] = wc[1] = wc[3] = lo;
   wc[2] = wc[4] = wc[5] = hi;
-  const mesh_t g = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, wc, 1};
+  const mesh_t g = {wv, wt, 4, 2, {0, 0, 0}, 2.3f, wc, 1, NULL, NULL};
   cam = test_camera();
   cam.fog_start = 100;
   cam.fog_end = 120;
@@ -763,13 +898,13 @@ static void test_decals(void) {
       {-10, 0, 10}, {10, 0, 10}, {10, 0, -10}, {-10, 0, -10}};
   static const mesh_tri_t gt[] = {{{0, 1, 2}, RGB565(128, 128, 128)},
                                   {{0, 2, 3}, RGB565(128, 128, 128)}};
-  const mesh_t ground = {gv, gt, 4, 2, {0, 0, 0}, 14.2f, NULL, 0};
+  const mesh_t ground = {gv, gt, 4, 2, {0, 0, 0}, 14.2f, NULL, 0, NULL, NULL};
   /* the post: a quad facing the camera, in front of the decals */
   static const vec3_t pv[] = {
       {-0.2f, 0, 1.5f}, {0.2f, 0, 1.5f}, {0.2f, 1.5f, 1.5f}, {-0.2f, 1.5f, 1.5f}};
   static const mesh_tri_t pt[] = {{{0, 1, 2}, RGB565(0, 0, 255)},
                                   {{0, 2, 3}, RGB565(0, 0, 255)}};
-  const mesh_t post = {pv, pt, 4, 2, {0, 0.75f, 1.5f}, 0.8f, NULL, 0};
+  const mesh_t post = {pv, pt, 4, 2, {0, 0.75f, 1.5f}, 0.8f, NULL, 0, NULL, NULL};
   static uint8_t checker[8 * 4], solid[8 * 4];
   for (int y = 0; y < 8; y++)
     for (int x = 0; x < 8; x += 2) {
@@ -2314,7 +2449,7 @@ static void test_fog_thresholds(void) {
                                    {13, 40}, {0.5f, 3}, {20, 20.5f}};
   for (unsigned i = 0; i < sizeof k_fog / sizeof k_fog[0]; i++) {
     r_camera_t cam = {v3(0, 2, 0), v3(0, 1, -10), 60.0f, CAM_NEAR,
-                      k_fog[i][0], k_fog[i][1], v3(0, -1, 0), 0.5f, 0};
+                      k_fog[i][0], k_fog[i][1], v3(0, -1, 0), 0.5f, 0, 0.0f};
     r_begin(&cam);
     CHECK(r_debug_fog_mismatches(i + 1, 200000) == 0);
   }
@@ -4565,6 +4700,7 @@ int main(int argc, char **argv) {
   RUN(test_gouraud);
   RUN(test_prelit_and_shading_lod);
   RUN(test_decals);
+  RUN(test_textured_surfaces);
   RUN(test_level_decals);
   RUN(test_park_matches_meshes);
   RUN(test_skater_push_coast_brake);

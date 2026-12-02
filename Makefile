@@ -14,7 +14,7 @@ BUILD := build
 APP := app
 
 # Budgets in KiB, enforced by `make device`. See CLAUDE.md for the reasoning.
-RAM_BUDGET_KB ?= 100
+RAM_BUDGET_KB ?= 128
 FLASH_BUDGET_KB ?= 1024
 
 # Band height (rows rendered and pushed at a time): sizes the renderer's band
@@ -24,7 +24,7 @@ FLASH_BUDGET_KB ?= 1024
 BAND_H ?=
 BAND_CFLAGS := $(if $(BAND_H),-DR_BAND_H_MAX=$(BAND_H) -DBAND_H_DEFAULT=$(BAND_H))
 
-GAME_SRC := $(sort $(wildcard game/*.c game/*/*.c) game/level_data.c)
+GAME_SRC := $(sort $(wildcard game/*.c game/*/*.c) game/level_data.c game/textures.c)
 LEVELS := $(sort $(wildcard levels/*.lvl))
 EADK_SRC := $(wildcard platform/eadk/*.c) platform/eadk/extapp_storage/storage.c
 SDL_SRC := $(wildcard platform/sdl/*.c)
@@ -43,6 +43,11 @@ all: device desktop test
 game/decals.c game/decals.h &: tools/gen-decals.py
 	@echo "DECALS  game/decals.c"
 	$(Q)python3 tools/gen-decals.py
+
+# game/textures.[ch]: the surface textures, drawn by a script (committed).
+game/textures.c game/textures.h &: tools/gen-textures.py
+	@echo "TEXTURE game/textures.c"
+	$(Q)python3 tools/gen-textures.py
 
 # ---------------------------------------------------------------- device ----
 
@@ -149,7 +154,7 @@ DESKTOP_BIN := $(DESKTOP_DIR)/game$(EXE)
 # game/meshes.c). It's remade whenever a level or the converter changes.
 # The converter runs tools/pvs.c (chunk visibility) as a host tool.
 PVS_BIN := $(BUILD)/tools/pvs$(EXE)
-game/level_data.c: tools/gen-level.py tools/gen-decals.py $(LEVELS) game/tricks.h game/meshes.h $(PVS_BIN)
+game/level_data.c: tools/gen-level.py tools/gen-decals.py tools/gen-textures.py $(LEVELS) game/tricks.h game/meshes.h $(PVS_BIN)
 	@echo "LEVEL   $@"
 	$(Q)PVS_TOOL=$(PVS_BIN) python3 tools/gen-level.py $(LEVELS) > $@.tmp && mv $@.tmp $@
 

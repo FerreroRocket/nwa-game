@@ -187,7 +187,7 @@ class Output(unittest.TestCase):
     def test_winding_faces_the_normal(self):
         m = gl.Mesh()
         m.tri((0, 0, 0), (1, 0, 0), (0, 0, 1), (0, 1, 0), (1, 1, 1))
-        (a, b, c), _ = m.tris[0]
+        (a, b, c) = m.tris[0][0]
         n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
              (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
              (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])]
@@ -324,7 +324,7 @@ class Bake(unittest.TestCase):
     def corner_cols(self, m):
         """{point: [colours]} over every Gouraud polygon of m."""
         out = {}
-        for pts, _, cc in m.polys:
+        for pts, _, cc, _ in m.polys:
             if cc:
                 for p, c in zip(pts, cc):
                     out.setdefault(p, []).append(c)
@@ -350,7 +350,7 @@ class Bake(unittest.TestCase):
         # per wall strip (each wall is lit by its own facing): the corners
         # on the ground are darker than those at the band's top
         strips = 0
-        for pts, _, cc in m.polys:
+        for pts, _, cc, _ in m.polys:
             if not cc or abs(gl.poly_normal(pts)[1]) > 1e-6:
                 continue
             low = [sum(c) for p, c in zip(pts, cc) if p[1] == 0]
@@ -360,7 +360,7 @@ class Bake(unittest.TestCase):
                 self.assertLess(max(low), min(band))
         self.assertEqual(strips, 4)
         # above the band: one colour per polygon
-        for pts, _, c in m.polys:
+        for pts, _, c, _ in m.polys:
             if min(p[1] for p in pts) >= gl.AO_BAND - 1e-6:
                 self.assertIsNone(c)
 
@@ -370,7 +370,7 @@ class Bake(unittest.TestCase):
         top = [p for p in m.polys if all(abs(q[1] - 0.5) < 1e-6 for q in p[0])]
         self.assertEqual(len(top), 3)  # two edge strips and the middle
         cc = {}
-        for pts, _, cs in top:
+        for pts, _, cs, _ in top:
             for p, c in zip(pts, cs or ()):
                 cc.setdefault(p, []).append(c)
         edge = [c for p, cs in cc.items() if abs(p[2]) == 1 for c in cs]
@@ -387,13 +387,13 @@ class Bake(unittest.TestCase):
         foot = [c for p, cs in cc.items() if p[2] == 3 and p[1] == 0 for c in cs]
         self.assertTrue(foot)
         self.assertLess(max(sum(c) for c in foot), sum(gl.MATS['ramp'][0]) * 0.9)
-        self.assertTrue(all(c is None for _, _, c in far.polys))
+        self.assertTrue(all(c is None for _, _, c, _ in far.polys))
 
     def test_emitted_corner_colours(self):
         lv = level("box rect=-1,-1,1,1 top=2\n")
         text = "\n".join(emit(lv))
         self.assertIn("static const color_t k_t_m", text)
-        self.assertIn("_c, 1};", text)  # corner colours, prelit
+        self.assertIn("_c, 1, ", text)  # corner colours, prelit
         # nothing to bake: no corner colours
         lv = level("floor rect=-20,-20,20,20 mat=paving\n")
         text = "\n".join(emit(lv))
@@ -406,7 +406,7 @@ class Bake(unittest.TestCase):
         # colour (smooth); at the box's vertical corners its walls don't
         def colours_at(m, which=lambda n: True):
             at = {}
-            for pts, col, cc in m.polys:
+            for pts, col, cc, _ in m.polys:
                 if not which(gl.unit(gl.poly_normal(pts))):
                     continue
                 for k, p in enumerate(pts):
@@ -488,6 +488,102 @@ class Decals(unittest.TestCase):
         b = [int(r.strip().rstrip('},').split(',')[-1]) for r in rows]
         self.assertLess(b[0], b[1])
         self.assertEqual(b[1], 255)
+
+
+class Textures(unittest.TestCase):
+    """Surface textures (tools/gen-textures.py) on level meshes: which
+    texture each surface gets, its coordinates and shade level."""
+
+    def texs(self, m):
+        return {poly[3] for poly in m.polys}
+
+    def test_material_textures_and_overrides(self):
+        lv = level("box rect=-1,-1,1,1 top=1 mat=brick\n"
+                   "box rect=3,3,4,4 top=1 tex=slate sidetex=none\n"
+                   "qp rect=-6,-6,0,-3 face=s r=2 h=2\n")
+        brick, plain, qp = (lv.meshes[i][0] for i in range(3))
+        self.assertTrue(self.texs(brick) <= {'brick', 'brick_grime'})
+        tops = [p[3] for p in plain.polys if gl.poly_normal(p[0])[1] > 0]
+        sides = [p[3] for p in plain.polys if gl.poly_normal(p[0])[1] == 0]
+        self.assertEqual(set(tops), {'slate'})
+        self.assertEqual(set(sides), {None})
+        self.assertIn('ramp', self.texs(qp))  # a quarter pipe: ramp surface
+        with self.assertRaises(gl.LevelError):
+            level("box rect=0,0,1,1 top=1 tex=velvet\n")
+        # every material's textures exist
+        for top, side in gl.MAT_TEX.values():
+            for t in (top, side):
+                self.assertTrue(t is None or t in gl.TEXINFO)
+
+    def test_planar_coordinates(self):
+        # A top: x, z at the texture's texels per metre, shifted by whole
+        # textures; coplanar neighbours agree modulo the texture.
+        _, size, k, _, _ = gl.TEXINFO['concrete']
+        tri = [(0.5, 1.0, 0.5), (1.5, 1.0, 0.5), (1.5, 1.0, 1.5)]
+        uv = gl.tri_uv(tri, (0, 1, 0), 'concrete')
+        self.assertAlmostEqual(uv[1][0] - uv[0][0], k)
+        self.assertAlmostEqual(uv[2][1] - uv[1][1], k)
+        self.assertTrue(all(0 <= u < 2 * size and 0 <= v < 2 * size for u, v in uv))
+        tile = size / k  # metres
+        far = [(p[0] + 19 * tile, p[1], p[2] - 6 * tile) for p in tri]
+        uf = gl.tri_uv(far, (0, 1, 0), 'concrete')
+        for (a, b), (c, d) in zip(uv, uf):  # the same, whole tiles apart
+            self.assertAlmostEqual(a, c, places=4)
+            self.assertAlmostEqual(b, d, places=4)
+        # A wall facing +z: u along x, v down (courses level).
+        wall = [(0.0, 0.0, 2.0), (1.0, 0.0, 2.0), (1.0, 1.0, 2.0)]
+        uw = gl.tri_uv(wall, (0, 0, 1), 'brick')
+        kb = gl.TEXINFO['brick'][2]
+        self.assertAlmostEqual(uw[1][0] - uw[0][0], kb)
+        self.assertAlmostEqual(uw[2][1] - uw[1][1], -kb)  # up is -v
+
+    def test_emitted_texture_arrays(self):
+        lv = level("box rect=-1,-1,1,1 top=1 mat=granite lod=1\n")
+        text = "\n".join(emit(lv))
+        self.assertIn("_tm[] = {", text)
+        self.assertIn("_uv[] = {", text)
+        # one tmat pair and 6 coordinates per triangle
+        m = re.search(r"static const mesh_t (k_t_m\d+) = \{[^,]+, [^,]+, \d+, (\d+),.*?(k_t_m\d+_tm), (k_t_m\d+_uv)\};", text)
+        self.assertTrue(m)
+        n = int(m.group(2))
+        tm = re.search(re.escape(m.group(3)) + r"\[\] = \{([^}]*)\}", text).group(1)
+        uv = re.search(re.escape(m.group(4)) + r"\[\] = \{([^}]*)\}", text).group(1)
+        self.assertEqual(len([v for v in tm.replace('\n', ' ').split(',') if v.strip()]), 2 * n)
+        self.assertEqual(len([v for v in uv.replace('\n', ' ').split(',') if v.strip()]), 6 * n)
+
+    def test_shade_level_follows_the_lit_colour(self):
+        base = gl.TEXINFO['concrete'][3]
+        bright = gl.tri_texture((((0, 0, 0), (1, 0, 0), (1, 0, 1)), base, None, 'concrete'))
+        dark = gl.tri_texture((((0, 0, 0), (1, 0, 0), (1, 0, 1)),
+                               tuple(v * 0.5 for v in base), None, 'concrete'))
+        self.assertEqual(bright[0][0], gl.TEXINFO['concrete'][0])
+        self.assertGreater(bright[0][1], dark[0][1])
+        self.assertEqual(bright[0][1], gl.gen_textures.shade_level(1.0))
+        self.assertEqual(dark[0][1], gl.gen_textures.shade_level(0.5))
+        flat = gl.tri_texture((((0, 0, 0), (1, 0, 0), (1, 0, 1)), base, None, None))
+        self.assertEqual(flat[0][0], 255)
+
+
+class TextureArt(unittest.TestCase):
+    """tools/gen-textures.py: sizes, palettes, averages."""
+
+    def test_textures(self):
+        gt = gl.gen_textures
+        self.assertGreaterEqual(len(gt.TEXTURES), 20)
+        self.assertLessEqual(len(gt.TEXTURES), 30)
+        for name, size, _, pal, _, _ in gt.TEXTURES:
+            t = gt.draw(name)
+            self.assertIn(size, (16, 32))
+            self.assertTrue(all(0 <= i < 16 for row in t.px for i in row))
+            p = gt.palette(pal)
+            self.assertEqual(len(p), 16)
+            if not name.endswith('_grime') and name == next(
+                    n for n, _, _, q, _, _ in gt.TEXTURES if q == pal):
+                # the clean texture averages its palette's base colour
+                avg = [sum(p[i][k] for row in t.px for i in row) / size ** 2 for k in range(3)]
+                base = gt.PALETTES[pal][0]
+                for k in range(3):
+                    self.assertLess(abs(avg[k] - base[k]), 6, (name, avg, base))
 
 
 if __name__ == '__main__':
