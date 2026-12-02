@@ -844,6 +844,9 @@ void game_debug_challenge(int i) {
 
 /* The level: whole chunks culled first, then each mesh by r_draw. Beyond
  * `lod` m (if > 0) a chunk draws its simplified pieces instead. */
+static float s_lod_k = 1.0f; /* game_debug_lod_scale */
+void game_debug_lod_scale(float k) { s_lod_k = k; }
+
 /* The visibility row for an eye (level.h pvs), or NULL: draw every chunk. */
 static const uint8_t *pvs_row(const level_t *lv, vec3_t eye) {
   if (!lv->pvs || s_no_pvs) return NULL;
@@ -1161,7 +1164,7 @@ static void render_scene(void) {
   zone_fog(s.lv, cam.eye, &cam.fog_start, &cam.fog_end, &lod);
   cam.fog_start *= s.reach;
   cam.fog_end *= s.reach;
-  lod *= s.reach;
+  lod *= s.reach * s_lod_k;
   cam.fovy_deg = CAM_FOVY_DEG;
   cam.near = CAM_NEAR;
   cam.light_dir = v3(SUN_DIR_X, SUN_DIR_Y, SUN_DIR_Z); /* high, front-left */

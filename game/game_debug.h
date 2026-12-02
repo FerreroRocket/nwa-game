@@ -35,6 +35,8 @@ void game_debug_chunk_filter(const uint8_t *bits);
  * the draw distance now (1 = the zone's). */
 void game_debug_frame_time(int64_t us);
 float game_debug_reach(void);
+/* Scales every LOD distance (bench experiments; 1 = as the level says). */
+void game_debug_lod_scale(float k);
 /* Chunk visibility (level.h pvs) on (the default) or off. */
 void game_debug_pvs(bool on);
 /* During a fly-through: the camera's eye and look-at point, until the next

@@ -80,7 +80,7 @@ levels/          level sources (format: levels/README.md): lab.lvl (the
                  test park all physics tests and old replays use),
                  city.lvl (the game's world)
 tests/           host unit tests, replays/*.txt, golden/ screenshots,
-                 bench.c (frame-time cost model)
+                 bench.c (frame-time estimate, fitted to the calculator)
 tools/           build helper scripts, gen-level.py (+ its tests;
                  chunk visibility through the host tool pvs.c),
                  gen-decals.py (decal art; --preview OUT.png for a sheet),
@@ -119,9 +119,12 @@ assets/          icon.png (55×56) and other original assets
   build uses `-ffp-contract=off`.
 - Frame time: `make test` runs `build/test/bench city` (and again with
   `--camcorder`, the filter on), an estimate of the
-  worst N0120 frame from counted work (cost model and its calibration in
-  `tests/bench.c`). On the calculator, the title menu's FLY-THROUGH TEST
-  times the same path with the real clock: the ground truth.
+  worst N0120 frame from counted work (per-stage costs fitted to the
+  calculator's own fly-through timings, `k_device` in `tests/bench.c`;
+  refit them when the calculator's numbers move). On the calculator, the
+  title menu's FLY-THROUGH TEST times the same path with the real clock:
+  the ground truth. What's dear there is per triangle (setup per band,
+  rows, transform), not per pixel.
 - Saves: EADK has no storage API. On the calculator the save goes into
   Epsilon's file storage through the vendored community library
   NumWorks Extapp Storage (`platform/eadk/extapp_storage/`, unmodified;

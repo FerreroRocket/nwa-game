@@ -3,7 +3,10 @@
  * frame's time on the N0120 from the work it does.
  *
  *   build/test/bench [LEVEL] [--csv FILE] [--camcorder] [--around FRAME]...
- *                    [--no-adapt] [--oracle FRAME]...
+ *                    [--no-adapt] [--oracle FRAME]... [--no-pvs] [--lod K]
+ *
+ * --no-pvs draws every chunk the frustum lets through; --lod K scales
+ * every LOD distance (experiments).
  *
  * The renderer and the park count their work (raster.h r_stats_t,
  * park_stat_tests). k_cycles turns the counts into Cortex-M7 cycles: per
@@ -14,7 +17,11 @@
  * NOTES.md), so it's taken as LAB_REN_MS. That absorbs the clock and the
  * memory stalls (code and meshes run from external flash through the
  * cache). Every frame adds the display push, measured at 6.5 ms whatever
- * the scene.
+ * the scene. That cycle model got the calculator's average right but not
+ * which frames are slow, so since 2026-12-02 the reported estimate is
+ * device_stages: per-stage costs fitted to the calculator's own
+ * fly-through timings (see k_device); the cycle model's total is still
+ * printed for comparison, and its Gouraud, decal and filter shares.
  *
  * It's an estimate. The real number is the calculator's own fly-through
  * (title menu, FLY-THROUGH TEST), which times every frame with its clock.
@@ -282,10 +289,54 @@ static double cycles(const model_t *m, const work_t *w) {
          m->rows * w->rows + m->fog_changes * w->fog_changes;
 }
 
-/* One frame of whatever the game is doing: two ticks, then the render.
- * Returns its work. */
 static bool s_camcorder; /* --camcorder */
 static bool s_fx_on;     /* the filter is on (not in the calibration) */
+
+/* Fitted to the calculator (2026-12-02, NOTES.md): the fly-through's
+ * stage times (FLY-THROUGH TEST, band heights 15 and 8: the flight's
+ * averages, a 32-frame window, 20 single frames) against this bench's
+ * counts for the same frames, least squares, no negative terms. The cycle
+ * model above got the average right but not the shape: on the calculator
+ * a triangle's setup, its rows and the transform cost several times what
+ * their instructions suggest, and pixels much less (memory stalls are
+ * the likely reason: code and meshes run from external flash; not
+ * proven). Single frames came from a 1 ms clock, so the fit is rough
+ * (rms 1.7 ms on raster, 1.0 on transform); the flight's average and the
+ * window fit within 0.15 ms. Refit when the calculator's numbers move. */
+typedef struct {
+  double xf_tri;              /* PS_SCENE, us per triangle tested */
+  double ra_fill, ra_row, ra_px; /* PS_RASTER, us per triangle x band set
+                                  * up, per row (flat or Gouraud), per
+                                  * pixel scanned */
+  double up_k, de_k, fx_k;    /* the cycle model's PS_UPDATE, PS_DECALS,
+                               * PS_POST scaled to the calculator's
+                               * averages (0.2, 0.2, 3.2 ms) */
+  double scale_ms;            /* the plain 2x scale-up (filter off), the
+                               * cycle model's 1.13 ms by fx_k */
+  double push_ms;             /* PS_PUSH: 24 pushes of 5 rows, measured */
+} device_t;
+static const device_t k_device = {3.229, 3.734, 1.311, 0.053, 0.2 / 0.70,
+                                  0.2 / 0.13, 3.2 / 4.61, 1.13 * 3.2 / 4.61,
+                                  5.7};
+
+/* A frame's stages on the calculator (ms) from its work and the cycle
+ * model's stages (model). */
+static void device_stages(const work_t *w, const double model[PS_N],
+                          double out[PS_N]) {
+  const device_t *d = &k_device;
+  out[PS_UPDATE] = model[PS_UPDATE] * d->up_k;
+  out[PS_SCENE] = d->xf_tri * w->tris / 1000.0;
+  out[PS_RASTER] = (d->ra_fill * w->fills +
+                    d->ra_row * (w->rows + w->g_rows) +
+                    d->ra_px * w->scanned) / 1000.0;
+  out[PS_DECALS] = model[PS_DECALS] * d->de_k;
+  out[PS_POST] = s_fx_on ? model[PS_POST] * d->fx_k : d->scale_ms;
+  out[PS_HUD] = 0.0;
+  out[PS_PUSH] = d->push_ms;
+}
+
+/* One frame of whatever the game is doing: two ticks, then the render.
+ * Returns its work. */
 
 static work_t work_of(uint32_t tests);
 
@@ -327,6 +378,15 @@ static work_t work_of(uint32_t tests) {
  * nothing on screen (drawn without each one in turn), and what the frame
  * would cost without all of them: the most any chunk culling could save
  * there. */
+/* A frame's total on the calculator, ms (device_stages). */
+static double device_ms(const model_t *m, const work_t *w, double scale) {
+  double model_st[PS_N], st[PS_N], ms = 0;
+  stages(m, w, scale, model_st);
+  device_stages(w, model_st, st);
+  for (int k = 0; k < PS_N; k++) ms += st[k];
+  return ms;
+}
+
 static void oracle(const model_t *m, double scale, const level_t *lv) {
   static uint8_t all[64], keep[64];
   static color_t ref[FB_H][FB_W];
@@ -338,14 +398,37 @@ static void oracle(const model_t *m, double scale, const level_t *lv) {
   memcpy(ref, s_fb, sizeof ref);
   memcpy(keep, all, sizeof keep);
   int hidden = 0, drawn = 0;
+  /* The dearest chunks: what dropping each one alone saves. */
+  enum { TOPC = 8 };
+  int top_c[TOPC];
+  double top_ms[TOPC];
+  bool top_hid[TOPC];
+  int n_top = 0;
+  const double ms0 = device_ms(m, &w0, scale);
   for (int c = 0; c < n; c++) {
     uint8_t one[64];
     memcpy(one, all, sizeof one);
     one[c >> 3] &= (uint8_t)~(1u << (c & 7));
     game_debug_chunk_filter(one);
     game_render();
-    const r_stats_t *st = r_stats();
-    (void)st;
+    {
+      const work_t wc = frame_work();
+      const double save = ms0 - device_ms(m, &wc, scale);
+      int at = n_top;
+      while (at > 0 && top_ms[at - 1] < save) at--;
+      if (at < TOPC) {
+        const int last = n_top < TOPC ? n_top : TOPC - 1;
+        for (int i = last; i > at; i--) {
+          top_c[i] = top_c[i - 1];
+          top_ms[i] = top_ms[i - 1];
+          top_hid[i] = top_hid[i - 1];
+        }
+        top_c[at] = c;
+        top_ms[at] = save;
+        top_hid[at] = !memcmp(ref, s_fb, sizeof ref);
+        if (n_top < TOPC) n_top++;
+      }
+    }
     if (!memcmp(ref, s_fb, sizeof ref)) {
       /* No change: hidden, unless it drew nothing anyway. */
       if (getenv("BENCH_ORACLE_LIST") && r_stats()->tris_queued < w0.queued)
@@ -365,16 +448,22 @@ static void oracle(const model_t *m, double scale, const level_t *lv) {
   printf("    oracle: %d chunks change the image, %d don't; without those: "
          "%.0f -> %.0f queued, %.0f -> %.0f px covered, %.2f -> %.2f ms "
          "(image %s)\n", drawn, hidden, w0.queued, w1.queued, w0.covered,
-         w1.covered, cycles(m, &w0) * scale / 1e6 + PUSH_MS,
-         cycles(m, &w1) * scale / 1e6 + PUSH_MS,
+         w1.covered, ms0, device_ms(m, &w1, scale),
          same ? "unchanged" : "CHANGED");
+  for (int i = 0; i < n_top; i++) {
+    const lvl_chunk_t *ch = &lv->chunks[top_c[i]];
+    printf("      chunk %3d at %4.0f,%4.0f (r %2.0f): %.2f ms%s\n", top_c[i],
+           ch->cx, ch->cz, ch->radius, top_ms[i],
+           top_hid[i] ? " (hidden: changes nothing)" : "");
+  }
   game_debug_chunk_filter(NULL);
 }
 
 int main(int argc, char **argv) {
   const char *level = "city", *csv = NULL;
   int around[8], n_around = 0, oracles[16], n_oracle = 0;
-  bool adapt = true;
+  bool adapt = true, pvs = true;
+  float lod_k = 1.0f;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--csv") && i + 1 < argc) csv = argv[++i];
     else if (!strcmp(argv[i], "--around") && i + 1 < argc && n_around < 8)
@@ -383,6 +472,9 @@ int main(int argc, char **argv) {
       oracles[n_oracle++] = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--camcorder")) s_camcorder = true;
     else if (!strcmp(argv[i], "--no-adapt")) adapt = false;
+    else if (!strcmp(argv[i], "--no-pvs")) pvs = false;
+    else if (!strcmp(argv[i], "--lod") && i + 1 < argc)
+      lod_k = (float)atof(argv[++i]);
     else level = argv[i];
   }
 
@@ -402,6 +494,8 @@ int main(int argc, char **argv) {
 
   game_init(0);
   game_debug_fly(level);
+  if (!pvs) game_debug_pvs(false);
+  game_debug_lod_scale(lod_k);
   game_set_camcorder(s_camcorder);
   s_fx_on = s_camcorder;
   double fx_worst = 0, fx_sum = 0, g_worst = 0, g_sum = 0, d_worst = 0,
@@ -415,7 +509,7 @@ int main(int argc, char **argv) {
   static float eye_xz[MAXF][2];
   uint32_t max_queued = 0, dropped = 0;
   work_t worst_w = {0};
-  double prev_ms = 0, min_reach = 1;
+  double prev_ms = 0, min_reach = 1, cyc_worst = 0, cyc_sum = 0;
   int pulled = 0;
   while (!game_debug_fly_done() && n < MAXF) {
     /* The adaptive draw distance reads the last frame's time: here, its
@@ -432,9 +526,17 @@ int main(int argc, char **argv) {
         game_render();
         w = work_of((uint32_t)w.tests);
       }
-    double ms = cycles(&k_cycles, &w) * scale / 1e6 + PUSH_MS;
+    /* The cycle model's estimate (kept for comparison), then the
+     * calculator's (fitted to it; the one reported). */
+    const double cyc_ms = cycles(&k_cycles, &w) * scale / 1e6 + PUSH_MS;
+    if (cyc_ms > cyc_worst) cyc_worst = cyc_ms;
+    cyc_sum += cyc_ms;
+    double model_st[PS_N];
+    stages(&k_cycles, &w, scale, model_st);
+    device_stages(&w, model_st, st_ms[n]);
+    double ms = 0;
+    for (int k = 0; k < PS_N; k++) ms += st_ms[n][k];
     prev_ms = ms;
-    stages(&k_cycles, &w, scale, st_ms[n]);
     st_ms[n][PS_N] = ms;
     {
       float e[3], l[3];
@@ -476,6 +578,8 @@ int main(int argc, char **argv) {
          s_camcorder ? " (camcorder filter on)" : "", n);
   printf("  estimated N0120 frame: worst %.1f ms (frame %d), average %.1f ms"
          " (limit %.0f)\n", worst, worst_f, n ? sum / n : 0, BENCH_LIMIT_MS);
+  printf("  (cycle model, before the fit to the calculator: worst %.1f, "
+         "average %.1f)\n", cyc_worst, n ? cyc_sum / n : 0);
   if (adapt)
     printf("  adaptive draw distance: down to %.0f%%, pulled in for %d frames "
            "(--no-adapt: off)\n", min_reach * 100.0, pulled);
@@ -483,14 +587,14 @@ int main(int argc, char **argv) {
          "scanned, %.0f covered, %.0f written, %.0f park tests\n", worst_w.tris,
          worst_w.queued, worst_w.scanned, worst_w.covered, worst_w.written,
          worst_w.tests);
-  printf("  Gouraud shading: %.2f ms a frame (worst %.2f; %.0f of the worst "
+  printf("  (cycle model) Gouraud shading: %.2f ms a frame (worst %.2f; %.0f of the worst "
          "frame's pixels), included above\n", n ? g_sum / n : 0, g_worst,
          worst_w.g_scanned);
-  printf("  decals: %.2f ms a frame (worst %.2f; at most %.0f at once, "
+  printf("  (cycle model) decals: %.2f ms a frame (worst %.2f; at most %.0f at once, "
          "%.0f of the worst frame's pixels drawn), included above\n",
          n ? d_sum / n : 0, d_worst, d_max, worst_w.d_written);
   if (s_camcorder)
-    printf("  camcorder filter + 2x scale: %.2f ms a frame (worst %.2f), "
+    printf("  (cycle model) camcorder filter + 2x scale: %.2f ms a frame (worst %.2f), "
            "less %.2f the plain scale-up would take in the push, included "
            "above\n", n ? fx_sum / n : 0, fx_worst,
            k_cycles.scale_rows * FB_H * scale / 1e6);
