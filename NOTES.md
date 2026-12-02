@@ -866,6 +866,12 @@
   plaza (~28 ms) is the floor now: near full-detail geometry; the oracle
   finds 1.7 ms there in chunks that change nothing, not provable from
   the whole 8 m cell.
+- 2026-12-02: **Device run after it: target met.** Worst 29 ms (frame
+  3968), average 21.4, draw distance down to 50% (bench said 60%).
+  Worst 10 all 29 ms: the plaza 3968-3970 (XF 6-7, RA 12-13), 4327,
+  4342, 4361 (XF 7-8, RA 11), 4919-4922 (XF 5, RA 14-16); FX 3-5, PU
+  4-7. The adaptive distance holds the slow stretches at its 28 ms
+  threshold; the 1 ms clock means 29 is 29.0-29.99.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -896,8 +902,11 @@ headroom. Milestone 8 (air control, auto-pump, flips, spins), the
 mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 
 To do:
-- **Performance pass on the calculator (2026-12-02, after the PVS tier /
-  LOD 28 / adaptive 28 ms change):** run FLY-THROUGH TEST and send
+- **Performance pass on the calculator:** worst 29 ms reached
+  (2026-12-02). Watch for: the draw distance went down to 50% in the
+  fly-through; if the fog closing in shows in play, cheaper per-band
+  triangle setup in raster.c is the next lever. Older checklist: run
+  FLY-THROUGH TEST and send
   pages 1-3 of its card (summary with the lowest draw distance; time by
   stage over the flight and round the worst frame; the 10 worst frames).
   Frame numbers now match `build/test/bench city --camcorder`. Check:
