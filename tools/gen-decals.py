@@ -5,9 +5,11 @@ game/decals.c + game/decals.h (static const: flash).
     python3 tools/gen-decals.py            # writes game/decals.[ch]
     python3 tools/gen-decals.py --preview OUT.png   # also a 4x sheet
 
-All art is original and made up here: the graffiti "words" are invented
-letter strings in a home-made stroke font, the posters advertise nothing
-(blocks of fake text, shapes), no brands, artists or logos.
+All art is original and made up here: the posters advertise nothing
+(blocks of fake text, shapes), no brands, artists or logos. Graffiti is
+not a decal any more (it's baked into wall textures by
+tools/gen-textures.py), but its art is drawn here: invented letter
+strings in a home-made stroke font (tag, throwup, stencil_bot).
 
 A texture is at most 32x32 texels, each side a power of two, 4 bits a
 texel (index 0 = transparent). Two kinds (raster.h r_texture_t):
@@ -30,8 +32,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ------------------------------------------------------------- canvas ----
 
 class Canvas:
+    """Any size here (tools/gen-textures.py draws graffiti for walls on
+    big ones); decal textures must be 8, 16 or 32 a side (textures())."""
     def __init__(self, w, h):
-        assert w in (8, 16, 32) and h in (8, 16, 32)
+        assert 0 < w <= 128 and 0 < h <= 128
         self.w, self.h = w, h
         self.px = [[0] * w for _ in range(h)]
 
@@ -491,27 +495,7 @@ def contact():
 
 # ---------------------------------------------------------- palettes ----
 
-def rgb(c):
-    return c
-
-
-def graffiti(fill, light, shade, outline=(20, 18, 24), block=None):
-    block = block or tuple(int(v * 0.45) for v in shade)
-    return [None, outline, fill, light, shade, block, (240, 240, 236), fill]
-
-
 PALETTES = {
-    # graffiti (tags, throw-ups, stencils)
-    'red': graffiti((214, 40, 40), (250, 120, 100), (140, 20, 30)),
-    'blue': graffiti((40, 110, 220), (130, 190, 250), (24, 60, 140)),
-    'green': graffiti((60, 190, 70), (170, 240, 120), (30, 110, 50)),
-    'pink': graffiti((240, 90, 180), (255, 180, 220), (160, 40, 120)),
-    'yellow': graffiti((250, 210, 40), (255, 250, 170), (190, 130, 20), block=(90, 40, 20)),
-    'chrome': graffiti((200, 205, 210), (250, 250, 250), (130, 135, 145), block=(30, 60, 140)),
-    'purple': graffiti((130, 60, 200), (200, 150, 250), (70, 30, 120)),
-    'orange': graffiti((250, 130, 30), (255, 200, 120), (180, 70, 20)),
-    'black': graffiti((24, 22, 28), (90, 90, 100), (10, 10, 14), outline=(150, 150, 150)),
-    'white': graffiti((236, 236, 230), (255, 255, 255), (170, 170, 170), outline=(40, 40, 50)),
     # posters
     'poster_warm': [None, (232, 222, 190), (196, 184, 150), (190, 40, 40), (40, 40, 60),
                     (250, 190, 40), (120, 160, 190), (250, 250, 245), (210, 210, 200),
@@ -533,14 +517,6 @@ DARK_PALETTES = ('dark', 'contact', 'contact_soft')
 
 # name: (draw, mode, default palette)
 TEXTURES = [
-    ('tag_zeko', lambda: tag('ZEKO', 32, 16, 1, slant=0.5, gap=0.6), 'paint', 'black'),
-    ('tag_vrum', lambda: tag('VRUM', 32, 16, 2, slant=0.8, gap=0.4), 'paint', 'red'),
-    ('tag_kai', lambda: tag('KAJ', 16, 16, 3, sy=1.6, gap=0.5, slant=0.3), 'paint', 'blue'),
-    ('tag_osbe', lambda: tag('OSBE', 32, 16, 4, slant=0.3, sy=1.7, gap=0.6), 'paint', 'white'),
-    ('throw_zo', lambda: throwup('ZO', 32, 16, 5, gap=-1.0), 'paint', 'chrome'),
-    ('throw_kru', lambda: throwup('KRU', 32, 16, 6, brush=1.2, gap=-0.5, slant=0.4), 'paint', 'pink'),
-    ('throw_mo', lambda: throwup('MO', 32, 32, 7, brush=2.2, slant=1.0, gap=-1.5, y_pad=3), 'paint', 'green'),
-    ('stencil_bot', lambda: stencil_bot(8), 'paint', 'black'),
     ('poster_gig', lambda: poster_gig(9), 'paint', 'poster_warm'),
     ('poster_pair', lambda: poster_pair(10), 'paint', 'poster_cool'),
     ('flyer', lambda: flyer(11), 'paint', 'poster_lime'),
@@ -557,7 +533,10 @@ PAL_NAMES = list(PALETTES)
 
 def textures():
     """[(name, canvas, mode, default palette)], drawn."""
-    return [(n, f(), mode, pal) for n, f, mode, pal in TEXTURES]
+    out = [(n, f(), mode, pal) for n, f, mode, pal in TEXTURES]
+    for n, cv, _, _ in out:
+        assert cv.w in (8, 16, 32) and cv.h in (8, 16, 32), n
+    return out
 
 
 def pal_entries(name):
@@ -637,7 +616,6 @@ def preview(path, scale=4):
     paint ones in their default palette and two others."""
     tex = textures()
     cell = 34
-    alts = ['yellow', 'blue', 'orange']
     cols = 4
     n = len(tex)
     W, H = cols * cell * scale, ((n + cols - 1) // cols) * cell * scale

@@ -21,6 +21,8 @@ TEXTURES and PALETTES from here (texels per metre, palette base) for the
 UVs and each triangle's shade level.
 
 Deterministic: one seeded RNG per texture."""
+import functools
+import importlib.util
 import math
 import os
 import random
@@ -524,9 +526,11 @@ def mix(a, b, t):
     return tuple(a[i] * (1 - t) + b[i] * t for i in range(3))
 
 
-def ramp_pal(base, lo=0.62, hi=1.32, warm=0.0, accents=()):
+def ramp_pal(base, lo=0.62, hi=1.32, warm=0.0, accents=(), soft=1.0):
     """A 12-step ramp from lo to hi times the base (dark end warmer/cooler
-    by `warm`), then up to 4 accent colours (indices 12..15)."""
+    by `warm`), then up to 4 accent colours (indices 12..15); `soft` < 1
+    pulls every colour toward the base (less contrast: the dense textures,
+    whose fine pattern would otherwise shimmer)."""
     out = []
     for i in range(Tex.RAMP):
         f = lo + (hi - lo) * i / (Tex.RAMP - 1)
@@ -538,6 +542,8 @@ def ramp_pal(base, lo=0.62, hi=1.32, warm=0.0, accents=()):
     out += list(accents)
     while len(out) < 16:
         out.append(base)
+    if soft != 1.0:
+        out = [mix(base, c, soft) for c in out]
     return out
 
 
@@ -546,18 +552,18 @@ def ramp_pal(base, lo=0.62, hi=1.32, warm=0.0, accents=()):
 PALETTES = {
     'asphalt': ((88, 90, 96), dict(lo=0.55, hi=1.6, accents=((40, 40, 44), (20, 20, 24)))),
     'lane': ((220, 214, 160), dict(lo=0.8, hi=1.12, accents=((80, 82, 88),))),
-    'sidewalk': ((150, 148, 142), dict(accents=((92, 90, 86),))),
-    'pavers': ((176, 160, 136), dict(lo=0.7, hi=1.22, warm=0.06, accents=((110, 100, 86),))),
-    'granite': ((172, 170, 166), dict(lo=0.5, hi=1.3, accents=((120, 118, 116),))),
-    'slate': ((138, 142, 150), dict(lo=0.7, hi=1.25, accents=((80, 82, 90),))),
+    'sidewalk': ((150, 148, 142), dict(accents=((92, 90, 86),), soft=0.8)),
+    'pavers': ((176, 160, 136), dict(lo=0.7, hi=1.22, warm=0.06, accents=((110, 100, 86),), soft=0.6)),
+    'granite': ((172, 170, 166), dict(lo=0.5, hi=1.3, accents=((120, 118, 116),), soft=0.7)),
+    'slate': ((138, 142, 150), dict(lo=0.7, hi=1.25, accents=((80, 82, 90),), soft=0.75)),
     'concrete': ((182, 180, 172), dict(lo=0.72, hi=1.18, accents=((120, 118, 112), (70, 70, 70),
                                                                   (96, 100, 80)))),
     'parkconcrete': ((146, 146, 142), dict(lo=0.78, hi=1.18, accents=((90, 90, 88), (70, 68, 66)))),
     'brick': ((176, 96, 72), dict(lo=0.66, hi=1.3, warm=0.05, accents=((110, 100, 92), (190, 186, 176),
-                                                                     (236, 232, 222)))),
+                                                                     (236, 232, 222)), soft=0.65)),
     'ramp': ((96, 136, 176), dict(lo=0.75, hi=1.2, accents=((60, 80, 100), (190, 194, 200)))),
     'wood': ((166, 120, 72), dict(lo=0.65, hi=1.25, warm=0.05, accents=((80, 56, 34), (60, 60, 64)))),
-    'metal': ((150, 156, 166), dict(lo=0.6, hi=1.35)),
+    'metal': ((150, 156, 166), dict(lo=0.6, hi=1.35, soft=0.7)),
     'yellow': ((236, 190, 48), dict(lo=0.75, hi=1.12, accents=((0, 0, 0), (0, 0, 0), (150, 150, 156)))),
     'red': ((200, 70, 60), dict(lo=0.75, hi=1.15, accents=((0, 0, 0), (0, 0, 0), (150, 150, 156)))),
     'blue': ((70, 120, 190), dict(lo=0.75, hi=1.15, accents=((0, 0, 0), (0, 0, 0), (150, 150, 156)))),
@@ -571,7 +577,7 @@ PALETTES = {
     'bark': ((110, 80, 56), dict(lo=0.55, hi=1.3)),
     'glass': ((60, 84, 112), dict(lo=0.8, hi=2.2)),
     'bldgbrick': ((168, 104, 80), dict(lo=0.66, hi=1.3, warm=0.05, accents=((110, 100, 92), (180, 176, 166),
-                                                                          (226, 222, 212)))),
+                                                                          (226, 222, 212)), soft=0.65)),
 }
 
 # name: (size, metres per tile, palette, pattern, seed)
@@ -611,6 +617,8 @@ TEX_NAMES = [t[0] for t in TEXTURES]
 
 
 def draw(name):
+    if name in GRAFFITI_NAMES:
+        return draw_graffiti(name)
     for n, size, _, _, f, seed in TEXTURES:
         if n == name:
             t = f(random.Random(seed * 7919 + 13))
@@ -619,13 +627,89 @@ def draw(name):
     raise KeyError(name)
 
 
+@functools.lru_cache(maxsize=None)
+def draw_cached(name):
+    return draw(name)
+
+
+@functools.lru_cache(maxsize=None)
+def used_indices(pal):
+    """Palette indices the plain textures using `pal` draw with."""
+    used = set()
+    for n, _, _, p, _, _ in TEXTURES:
+        if p == pal:
+            for row in draw_cached(n).px:
+                used.update(row)
+    return frozenset(used)
+
+
+# Graffiti colours per wall palette: (role, colour, fade toward the wall's
+# base colour). Roles: fill, dark (outlines, shadows), light (highlights),
+# buff (grey paint rolled over old tags), old (a faded older tag). They go
+# in palette slots the plain textures leave free (slots()); a role with no
+# slot falls back (FALLBACK). Weathered: faded toward the wall.
+GRAFFITI_COLOURS = {
+    'panels': [('fill', (214, 52, 44), 0.35), ('dark', (24, 22, 30), 0.3),
+               ('light', (250, 170, 120), 0.3), ('buff', (150, 152, 150), 0.15),
+               ('old', (60, 190, 70), 0.6)],
+    'stucco': [('fill', (40, 110, 220), 0.35), ('dark', (26, 28, 56), 0.3),
+               ('light', (150, 205, 250), 0.3), ('buff', (168, 170, 168), 0.15),
+               ('old', (240, 90, 180), 0.6)],
+    'plaster': [('fill', (236, 236, 230), 0.3), ('dark', (20, 18, 24), 0.3),
+                ('buff', (150, 146, 140), 0.15), ('old', (130, 60, 200), 0.6)],
+    'bldgbrick': [('fill', (250, 205, 40), 0.3), ('dark', (22, 20, 26), 0.3),
+                  ('buff', (128, 126, 122), 0.15), ('light', (255, 248, 190), 0.3)],
+    'parkconcrete': [('fill', (60, 190, 70), 0.35), ('dark', (20, 22, 26), 0.3),
+                     ('light', (190, 245, 140), 0.3), ('buff', (176, 172, 160), 0.15),
+                     ('old', (250, 130, 30), 0.6)],
+    'slate': [('fill', (40, 110, 220), 0.35), ('dark', (20, 18, 24), 0.3),
+              ('light', (150, 205, 250), 0.3), ('buff', (120, 122, 126), 0.15),
+              ('old', (214, 40, 40), 0.6)],
+    'granite': [('fill', (250, 130, 30), 0.35), ('dark', (24, 22, 28), 0.3),
+                ('buff', (150, 150, 146), 0.15), ('old', (40, 110, 220), 0.6)],
+    'brick': [('fill', (236, 236, 228), 0.3)],
+}
+# A role without a slot: another role, or 'ramp:K' (the wall's own ramp
+# colour K, dark to light), or None (not drawn).
+FALLBACK = {'light': 'fill', 'old': None, 'buff': None, 'dark': 'ramp:1'}
+# Slots by preference: the accents, then the ramp from its light end (the
+# dark end stays free for grime to darken into).
+SLOT_ORDER = [15, 14, 13, 12, 11, 10, 9, 0]
+
+
+@functools.lru_cache(maxsize=None)
+def slots(pal):
+    """role -> palette index: 'avg' (the exact average colour: the mip
+    chain's last level), then the graffiti roles of GRAFFITI_COLOURS."""
+    free = [i for i in SLOT_ORDER if i not in used_indices(pal)]
+    if not free:
+        raise ValueError(f"palette {pal}: no free slot for its average")
+    out = {'avg': free.pop(0)}
+    for role, _, _ in GRAFFITI_COLOURS.get(pal, ()):
+        if free:
+            out[role] = free.pop(0)
+    return out
+
+
+def role_index(pal, role):
+    """The palette index paint of `role` uses on a `pal` wall, or None."""
+    sl = slots(pal)
+    while role is not None and role not in sl:
+        if role.startswith('ramp:'):
+            return int(role[5:])
+        role = FALLBACK.get(role)
+    return None if role is None else sl[role]
+
+
+@functools.lru_cache(maxsize=None)
 def palette(name):
-    """16 RGB888 colours, scaled per channel so the first texture using it
-    (the clean one) averages the base colour."""
+    """16 RGB888 colours, the ramp scaled per channel so the first texture
+    using it (the clean one) averages the base colour; the base colour
+    itself in its 'avg' slot; graffiti colours (faded) in theirs."""
     base, args = PALETTES[name]
     pal = ramp_pal(base, **args)
     ref = next(n for n, _, _, p, _, _ in TEXTURES if p == name)
-    t = draw(ref)
+    t = draw_cached(ref)
     cnt = [0] * 16
     for row in t.px:
         for i in row:
@@ -633,50 +717,409 @@ def palette(name):
     tot = sum(cnt)
     mean = [sum(pal[i][k] * cnt[i] for i in range(16)) / tot for k in range(3)]
     scale = [base[k] / mean[k] if mean[k] else 1.0 for k in range(3)]
-    return [tuple(max(0, min(255, int(round(c[k] * scale[k])))) for k in range(3)) for c in pal]
+    out = [tuple(max(0, min(255, int(round(c[k] * scale[k])))) for k in range(3)) for c in pal]
+    sl = slots(name)
+    out[sl['avg']] = tuple(base)
+    for role, col, fade in GRAFFITI_COLOURS.get(name, ()):
+        if role in sl:
+            out[sl[role]] = tuple(int(round(v)) for v in mix(col, base, fade))
+    return tuple(out)
+
+
+# ------------------------------------------------------------ graffiti ----
+# Graffiti baked into wall textures: a variant is its wall's texture tiled
+# (tiles x, y) with paint on it, so it lines up with the plain wall round
+# it (tools/gen-level.py `graffiti` puts it on a whole number of tiles).
+# Paint shares the wall's palette (slots()), so it takes the wall's
+# lighting, grime shade and distance like the wall. Weathering: colours
+# faded toward the wall's, eroded by noise (the wall shows through),
+# drips, grey buff patches over old tags, newer pieces over faded ones,
+# dirt and splash at the bottom. The letters are made-up words in the
+# home-made stroke font of tools/gen-decals.py.
+
+_spec = importlib.util.spec_from_file_location(
+    'gen_decals', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gen-decals.py'))
+gen_decals = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gen_decals)
+
+
+class Wall:
+    """A graffiti variant being drawn: palette indices over the tiled
+    wall, which texels are still bare wall, and the wall's own texel
+    under each (for erosion and dirt)."""
+
+    def __init__(self, base, tx, ty, pal):
+        b = draw_cached(base)
+        self.w, self.h, self.pal = b.w * tx, b.h * ty, pal
+        self.bare = [[b.px[y % b.h][x % b.w] for x in range(self.w)] for y in range(self.h)]
+        self.px = [r[:] for r in self.bare]
+        self.wall = [[True] * self.w for _ in range(self.h)]
+        sl = slots(pal)
+        self.reserved = set(sl.values())
+        used = used_indices(pal)
+        ramp = [i for i in range(Tex.RAMP) if i not in self.reserved]
+        self.ramp_lo = min(i for i in ramp if i <= min(u for u in used if u < Tex.RAMP))
+        self.ramp_hi = max(ramp)
+
+    def inside(self, x, y):
+        return 0 <= x < self.w and 0 <= y < self.h
+
+    def paint(self, x, y, idx):
+        if idx is not None and self.inside(x, y):
+            self.px[y][x] = idx
+            self.wall[y][x] = False
+
+    def unpaint(self, x, y):
+        self.px[y][x] = self.bare[y][x]
+        self.wall[y][x] = True
+
+    def shift(self, x, y, d):
+        """A bare-wall ramp texel d steps lighter or darker (staying on
+        ramp entries no graffiti colour took)."""
+        if not self.inside(x, y) or not self.wall[y][x]:
+            return
+        v = self.px[y][x]
+        if v >= Tex.RAMP:
+            return
+        v = max(self.ramp_lo, min(self.ramp_hi, v + d))
+        while v in self.reserved and v > self.ramp_lo:
+            v -= 1
+        if v not in self.reserved:
+            self.px[y][x] = v
+
+
+def erosion(w, h, rng, scale=8):
+    """A field in [0, 1]: clumpy noise plus grain."""
+    f = fbm(w, h, rng, ((max(1, w // scale), 1.0), (max(1, w // 4), 0.6)))
+    g = white(w, h, rng)
+    return [[f[y][x] * 0.75 + g[y][x] * 0.25 for x in range(w)] for y in range(h)]
+
+
+# Paint roles of tools/gen-decals.py's art: 1 outline, 2 fill, 3 highlight,
+# 4 shade, 5 3-D block, 6 shine, 7 drip.
+DECAL_ROLES = {1: 'dark', 2: 'fill', 3: 'light', 4: 'fill', 5: 'dark', 6: 'light', 7: 'fill'}
+
+
+def blit(wl, cv, ox, oy, rng, roles=None, erode=0.2, drips=0):
+    """Paints canvas cv at (ox, oy): its roles through `roles` (role ->
+    graffiti role) to palette slots, eroded: where the noise passes
+    1 - erode the wall shows through. Then `drips` runs down from the
+    piece's lowest fill texels."""
+    roles = {**DECAL_ROLES, **(roles or {})}
+    er = erosion(cv.w, cv.h, rng)
+    for y in range(cv.h):
+        for x in range(cv.w):
+            k = cv.px[y][x]
+            if not k or er[y][x] > 1.0 - erode:
+                continue
+            wl.paint(ox + x, oy + y, role_index(wl.pal, roles[k]))
+    fill = role_index(wl.pal, roles[2])
+    bottoms = {}
+    for y in range(cv.h):
+        for x in range(cv.w):
+            if cv.px[y][x] in (2, 4):
+                bottoms[x] = y
+    xs = sorted(bottoms)
+    for _ in range(drips if xs else 0):
+        x = rng.choice(xs)
+        y = bottoms[x] + 1
+        ln = rng.randint(2, max(3, cv.h // 5))
+        for k in range(ln):
+            if rng.random() < 0.85 or k == 0:
+                wl.paint(ox + x, oy + y + k, fill)
+
+
+def ghost(wl, cv, ox, oy, rng, d=-1, keep=0.6):
+    """The shadow of a scrubbed-off old tag: the wall a step darker (or
+    lighter) under its strokes, patchy."""
+    for y in range(cv.h):
+        for x in range(cv.w):
+            if cv.px[y][x] and rng.random() < keep:
+                wl.shift(ox + x, oy + y, d)
+
+
+def buff(wl, x0, y0, w, h, rng):
+    """A rollered patch of grey over old paint: ragged edges, a few thin
+    spots, and a darker roller line here and there."""
+    idx = role_index(wl.pal, 'buff')
+    if idx is None:
+        return
+    for y in range(y0, y0 + h):
+        jl, jr = rng.randint(0, 1), rng.randint(0, 1)
+        for x in range(x0 + jl, x0 + w - jr):
+            if rng.random() < 0.94:
+                wl.paint(x, y, idx)
+
+
+def dirt(wl, rng, rows):
+    """Grime and splash at the bottom (where the wall meets the ground):
+    the wall darker toward the base, paint worn off it there, and mud
+    spots splashed a little higher."""
+    h, w = wl.h, wl.w
+    n = fbm(w, max(4, rows * 2), rng, ((max(1, w // 8), 1.0), (max(1, w // 4), 0.5)))
+    for y in range(h - rows, h):
+        a = (y - (h - rows) + 1) / rows  # 0 .. 1 toward the base
+        for x in range(w):
+            v = n[(y - (h - rows)) % len(n)][x]
+            if not wl.wall[y][x] and rng.random() < a * 0.9:
+                wl.unpaint(x, y)
+            wl.shift(x, y, -int(round(a * 2.2 * (0.4 + v))))
+    for _ in range(w // 2):  # splash
+        x = rng.randrange(w)
+        y = h - rows - rng.randrange(1, rows + 2)
+        wl.shift(x, y, -2)
+        if rng.random() < 0.4:
+            wl.shift(x + 1, y + rng.choice((0, 1)), -1)
+
+
+def tag_cv(word, w, h, seed, **kw):
+    return gen_decals.tag(word, w, h, seed, **kw)
+
+
+def throw_cv(word, w, h, seed, **kw):
+    return gen_decals.throwup(word, w, h, seed, **kw)
+
+
+def art_panels_tag(wl, rng):
+    ghost(wl, tag_cv('KAJ', 20, 14, 31, slant=0.6), 2, 4, rng)
+    blit(wl, tag_cv('OSBE', 26, 12, 32, slant=0.4), 4, 2, rng, {2: 'old', 1: 'old', 7: 'old'}, erode=0.45)
+    buff(wl, 1, 9, 22, 10, rng)
+    blit(wl, tag_cv('ZEKO', 30, 14, 33, slant=0.6, gap=0.6), 1, 11, rng, erode=0.18, drips=3)
+    dirt(wl, rng, 4)
+
+
+def art_panels_throw(wl, rng):
+    blit(wl, tag_cv('VRUM', 26, 12, 34, slant=0.8), 5, 6, rng, {2: 'old', 1: 'old', 7: 'old'}, erode=0.5)
+    blit(wl, throw_cv('KRU', 32, 16, 35, brush=1.2, gap=-0.5, slant=0.4), 0, 12, rng,
+         erode=0.15, drips=3)
+    dirt(wl, rng, 4)
+
+
+def art_panels_mo(wl, rng):
+    buff(wl, 4, 3, 16, 8, rng)
+    blit(wl, throw_cv('MO', 30, 24, 36, brush=2.0, slant=1.0, gap=-1.5, y_pad=2), 1, 5, rng,
+         erode=0.15, drips=2)
+    dirt(wl, rng, 4)
+
+
+def art_stucco_tag(wl, rng):
+    ghost(wl, tag_cv('ZO', 24, 14, 41, slant=0.8), 34, 3, rng)
+    blit(wl, tag_cv('KRU', 30, 12, 42, slant=0.5), 4, 2, rng, {2: 'old', 1: 'old', 7: 'old'}, erode=0.5)
+    buff(wl, 2, 1, 34, 13, rng)
+    blit(wl, tag_cv('VRUM', 58, 20, 43, slant=0.8, gap=0.4, sy=2.4), 3, 8, rng,
+         erode=0.18, drips=5)
+    dirt(wl, rng, 4)
+
+
+def art_stucco_throw(wl, rng):
+    blit(wl, tag_cv('OSBE', 30, 12, 44, slant=0.3), 30, 1, rng, {2: 'old', 1: 'old', 7: 'old'}, erode=0.5)
+    blit(wl, throw_cv('ZO', 58, 26, 45, brush=2.6, gap=-1.0), 3, 4, rng, erode=0.15, drips=5)
+    dirt(wl, rng, 4)
+
+
+def art_plaster_tag(wl, rng):
+    blit(wl, tag_cv('MO', 16, 10, 51, slant=0.6), 14, 4, rng, {2: 'old', 1: 'old', 7: 'old'}, erode=0.5)
+    buff(wl, 1, 9, 24, 9, rng)
+    blit(wl, tag_cv('OSBE', 30, 14, 52, slant=0.3, sy=1.7, gap=0.6), 1, 9, rng,
+         {2: 'dark', 1: 'fill', 7: 'dark'}, erode=0.18, drips=3)
+    dirt(wl, rng, 3)
+
+
+def art_bldgbrick_throw(wl, rng):
+    ghost(wl, tag_cv('ZEKO', 40, 18, 61, slant=0.6), 18, 6, rng, d=-2)
+    buff(wl, 4, 14, 30, 16, rng)
+    blit(wl, throw_cv('ZO', 60, 30, 62, brush=3.0, gap=-1.5), 2, 22, rng, erode=0.15, drips=6)
+    dirt(wl, rng, 8)
+
+
+def art_bldgbrick_tags(wl, rng):
+    ghost(wl, tag_cv('KRU', 40, 16, 63, slant=0.5), 4, 10, rng, d=-2)
+    buff(wl, 30, 20, 26, 14, rng)
+    blit(wl, tag_cv('KAJ', 28, 22, 64, sy=2.6, slant=0.4, gap=0.6), 30, 16, rng,
+         {2: 'dark', 1: 'fill', 7: 'dark'}, erode=0.15, drips=3)
+    blit(wl, tag_cv('MO', 30, 20, 65, sy=2.4, slant=0.8), 2, 30, rng, erode=0.2, drips=3)
+    dirt(wl, rng, 8)
+
+
+def art_park_throw(wl, rng):
+    blit(wl, tag_cv('ZEKO', 30, 12, 71, slant=0.6), 32, 1, rng, {2: 'old', 1: 'old', 7: 'old'}, erode=0.5)
+    blit(wl, throw_cv('KRU', 60, 26, 72, brush=2.2, gap=-0.5, slant=0.5), 2, 4, rng,
+         erode=0.18, drips=5)
+    dirt(wl, rng, 4)
+
+
+def art_park_tag(wl, rng):
+    ghost(wl, tag_cv('VRUM', 30, 12, 73, slant=0.8), 30, 4, rng)
+    buff(wl, 6, 12, 26, 12, rng)
+    blit(wl, throw_cv('ZO', 30, 16, 74, gap=-1.0), 4, 14, rng, erode=0.18, drips=3)
+    blit(wl, tag_cv('KAJ', 22, 14, 75, sy=1.6, slant=0.3), 38, 14, rng,
+         {2: 'dark', 1: 'old', 7: 'dark'}, erode=0.2, drips=2)
+    dirt(wl, rng, 4)
+
+
+def art_slate_tags(wl, rng):
+    # the plaza ledge is 1 m: the lower half shows
+    blit(wl, tag_cv('KRU', 22, 10, 81, slant=0.5), 36, 16, rng, {2: 'old', 1: 'old', 7: 'old'}, erode=0.5)
+    blit(wl, tag_cv('ZEKO', 30, 13, 82, slant=0.5, gap=0.6), 1, 16, rng,
+         {2: 'dark', 1: 'buff', 7: 'dark'}, erode=0.18, drips=3)
+    blit(wl, tag_cv('VRUM', 30, 13, 83, slant=0.8, gap=0.4), 33, 17, rng, erode=0.18, drips=3)
+    dirt(wl, rng, 3)
+
+
+def art_granite_tag(wl, rng):
+    buff(wl, 4, 13, 22, 10, rng)
+    blit(wl, tag_cv('KAJ', 20, 16, 91, sy=1.6, gap=0.5, slant=0.3), 6, 12, rng,
+         erode=0.18, drips=3)
+    dirt(wl, rng, 3)
+
+
+def art_brick_mo(wl, rng):
+    # the box is 2 m: the top 11 rows of the 2.4 m tile are above it
+    blit(wl, throw_cv('MO', 52, 38, 101, brush=3.4, slant=1.0, gap=-2.0, y_pad=2), 6, 16, rng,
+         erode=0.2, drips=4)
+    blit(wl, gen_decals.stencil_bot(102), 44, 40, rng, {2: 'dark', 7: 'dark'}, erode=0.1)
+    dirt(wl, rng, 7)
+
+
+# name: (wall texture, tiles across, tiles down, art, seed)
+GRAFFITI = [
+    ('panels_tag', 'panels', 1, 1, art_panels_tag, 1),
+    ('panels_throw', 'panels', 1, 1, art_panels_throw, 2),
+    ('panels_mo', 'panels', 1, 1, art_panels_mo, 3),
+    ('stucco_tag', 'stucco', 4, 2, art_stucco_tag, 4),
+    ('stucco_throw', 'stucco', 4, 2, art_stucco_throw, 5),
+    ('plaster_tag', 'plaster', 2, 2, art_plaster_tag, 6),
+    ('bldgbrick_throw', 'bldgbrick', 2, 2, art_bldgbrick_throw, 7),
+    ('bldgbrick_tags', 'bldgbrick', 2, 2, art_bldgbrick_tags, 8),
+    ('park_throw', 'parkconcrete', 2, 1, art_park_throw, 9),
+    ('park_tag', 'parkconcrete', 2, 1, art_park_tag, 10),
+    ('slate_tags', 'slate', 2, 1, art_slate_tags, 11),
+    ('granite_tag', 'granite', 1, 1, art_granite_tag, 12),
+    ('brick_mo', 'brick', 2, 2, art_brick_mo, 13),
+]
+GRAFFITI_NAMES = [g[0] for g in GRAFFITI]
+ALL_NAMES = TEX_NAMES + GRAFFITI_NAMES
+
+
+def tex_pal(name):
+    """A texture's palette name (graffiti: its wall's)."""
+    for n, _, _, pal, _, _ in TEXTURES:
+        if n == name:
+            return pal
+    for n, base, _, _, _, _ in GRAFFITI:
+        if n == name:
+            return tex_pal(base)
+    raise KeyError(name)
+
+
+def draw_graffiti(name):
+    n, base, tx, ty, art, seed = next(g for g in GRAFFITI if g[0] == name)
+    wl = Wall(base, tx, ty, tex_pal(base))
+    art(wl, random.Random(seed * 104729 + 7))
+    t = Tex(wl.w, wl.h)
+    t.px = wl.px
+    return t
+
+
+# ---------------------------------------------------------------- mips ----
+# Every texture carries a mip chain: box-filtered halves down to a smaller
+# side of 4, then a 2x2 level of its average colour (raster.c picks the
+# level per row from the texel density). Filtered in RGB from the level
+# above (unquantised), then each texel the nearest palette colour among
+# those the texture's family draws with (its average included).
+
+def nearest(c, cols):
+    best, bi = None, 0
+    for i, q in cols:
+        d = 2 * (c[0] - q[0]) ** 2 + 4 * (c[1] - q[1]) ** 2 + 3 * (c[2] - q[2]) ** 2
+        if best is None or d < best:
+            best, bi = d, i
+    return bi
+
+
+@functools.lru_cache(maxsize=None)
+def mip_chain(name):
+    """[level 0 (the texture), level 1, ..., 2x2 average]: index grids."""
+    t = draw_cached(name)
+    pal = tex_pal(name)
+    p = palette(pal)
+    if name in GRAFFITI_NAMES:
+        allowed = list(range(16))
+    else:
+        allowed = sorted(used_indices(pal) | {slots(pal)['avg']})
+    cols = [(i, p[i]) for i in allowed]
+    levels = [t.px]
+    cur = [[p[i] for i in row] for row in t.px]
+    w, h = t.w, t.h
+    while min(w, h) > 4:
+        w, h = w // 2, h // 2
+        cur = [[tuple((cur[2 * y][2 * x][k] + cur[2 * y][2 * x + 1][k] + cur[2 * y + 1][2 * x][k]
+                       + cur[2 * y + 1][2 * x + 1][k]) / 4 for k in range(3))
+                for x in range(w)] for y in range(h)]
+        levels.append([[nearest(c, cols) for c in row] for row in cur])
+    avg = tuple(sum(c[k] for row in cur for c in row) / (w * h) for k in range(3))
+    a = nearest(avg, cols)
+    levels.append([[a, a], [a, a]])
+    return levels
 
 
 def tex_info():
-    """name -> (index, size, texels per metre, palette base colour, grime
-    variant name or None): what tools/gen-level.py needs."""
+    """name -> (index, (width, height), texels per metre, palette base
+    colour, grime variant name or None, wall texture (graffiti) or None):
+    what tools/gen-level.py needs."""
     out = {}
     for i, (n, size, metres, pal, _, _) in enumerate(TEXTURES):
         g = n + '_grime'
-        out[n] = (i, size, size / metres, PALETTES[pal][0], g if g in TEX_NAMES else None)
+        out[n] = (i, (size, size), size / metres, PALETTES[pal][0],
+                  g if g in TEX_NAMES else None, None)
+    for j, (n, base, tx, ty, _, _) in enumerate(GRAFFITI):
+        _, (bw, bh), k, col, _, _ = out[base]
+        out[n] = (len(TEXTURES) + j, (bw * tx, bh * ty), k, col, None, base)
     return out
 
 
 # -------------------------------------------------------------- output ----
 
+def pack(px):
+    data = []
+    for row in px:
+        for x in range(0, len(row), 2):
+            data.append(row[x] | (row[x + 1] << 4))
+    return data
+
+
 def emit():
-    pats = []  # unique texel arrays
-    rows = []
-    for n, size, _, pal, _, _ in TEXTURES:
-        t = draw(n)
-        data = []
-        for row in t.px:
-            for x in range(0, t.w, 2):
-                data.append(row[x] | (row[x + 1] << 4))
-        pats.append((n, data))
-        rows.append((n, size, PAL_NAMES.index(pal)))
-    total = sum(len(d) for _, d in pats)
+    recs = []  # (name, data, wlog2, hlog2, nlev, pal index, in RAM)
+    for n in ALL_NAMES:
+        levels = mip_chain(n)
+        data = [b for lv in levels for b in pack(lv)]
+        t = draw_cached(n)
+        recs.append((n, data, t.w.bit_length() - 1, t.h.bit_length() - 1, len(levels),
+                     PAL_NAMES.index(tex_pal(n)), n not in GRAFFITI_NAMES))
+    ram = sum(len(d) for _, d, *_r, inram in recs if inram)
     h = ["/* Generated by tools/gen-textures.py. Do not edit by hand. */",
          "#ifndef GAME_TEXTURES_H", "#define GAME_TEXTURES_H", "",
          "#include <stdint.h>", "",
-         "/* Surface textures (game/texcache.c copies them to RAM): 2^log2",
-         " * texels a side, 4 bits a texel (two to a byte, the left one in the",
-         " * low nibble), rows of w/2 bytes; texels pick from palette `pal`",
-         " * (RGB888, 16 colours). Level meshes name them by index (mesh_t.tmat). */",
+         "/* Surface textures: 2^wlog2 x 2^hlog2 texels, 4 bits a texel (two to",
+         " * a byte, the left one in the low nibble), rows of w/2 bytes; texels",
+         " * pick from palette `pal` (RGB888, 16 colours). Each is followed by",
+         " * its mip levels, halving down to a smaller side of 4, then a 2x2",
+         " * level of its average colour: nlev levels in all, level k at byte",
+         " * ((2 << n) - (2 << (n - 2k))) / 3, n = wlog2 + hlog2. `ram`:",
+         " * game/texcache.c copies it to RAM (graffiti variants, drawn on few",
+         " * pixels, are read from flash). Level meshes name them by index",
+         " * (mesh_t.tmat). */",
          "typedef struct {",
          "  const uint8_t *texels;",
-         "  uint8_t log2, pal;",
+         "  uint8_t wlog2, hlog2, nlev, pal, ram;",
          "} tex_def_t;", "",
          "enum {"]
-    for i, (n, size, _, _, _, _) in enumerate(TEXTURES):
-        h.append(f"  TEX_{n.upper()} = {i}, /* {size}x{size} */")
-    h += [f"  TEX_COUNT = {len(TEXTURES)}", "};",
+    for i, (n, data, wl, hl, nl, _, _) in enumerate(recs):
+        h.append(f"  TEX_{n.upper()} = {i}, /* {1 << wl}x{1 << hl}, {nl} levels */")
+    h += [f"  TEX_COUNT = {len(recs)}", "};",
+          f"#define TEX_PLAIN_COUNT {len(TEXTURES)} /* then the graffiti variants */",
           f"#define TPAL_COUNT {len(PAL_NAMES)}",
-          f"#define TEX_TEXEL_BYTES {total} /* all textures' texels */",
+          f"#define TEX_RAM_BYTES {ram} /* texels (all levels) copied to RAM */",
           f"#define TEX_SHADES {SHADES} /* pre-darkened palettes per texture */",
           f"#define TEX_SHADE0 {SHADE0}f /* level k: TEX_SHADE0 + k TEX_SHADE_STEP */",
           f"#define TEX_SHADE_STEP {SHADE_STEP}f", "",
@@ -684,15 +1127,15 @@ def emit():
           "extern const uint8_t k_tex_pal[TPAL_COUNT][16][3];", "", "#endif", ""]
     c = ["/* Generated by tools/gen-textures.py. Do not edit by hand. */",
          '#include "textures.h"', ""]
-    for n, data in pats:
+    for n, data, *_ in recs:
         c.append(f"static const uint8_t tx_{n}[{len(data)}] = {{")
         for i in range(0, len(data), 16):
             c.append("    " + ", ".join(f"0x{b:02x}" for b in data[i:i + 16]) + ",")
         c.append("};")
     c.append("")
     c.append("const tex_def_t k_tex_def[TEX_COUNT] = {")
-    for n, size, pal in rows:
-        c.append(f"    {{tx_{n}, {size.bit_length() - 1}, {pal}}}, /* {n} */")
+    for n, data, wl, hl, nl, pal, inram in recs:
+        c.append(f"    {{tx_{n}, {wl}, {hl}, {nl}, {pal}, {1 if inram else 0}}}, /* {n} */")
     c.append("};")
     c.append("")
     c.append("const uint8_t k_tex_pal[TPAL_COUNT][16][3] = {")
@@ -713,34 +1156,44 @@ def write_png(path, w, h, rows):
                 + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
 
 
-def preview(path, scale=3):
-    """Each texture tiled 2x2 (seams show if it doesn't tile), on a grid,
-    with its average colour as a bar underneath."""
-    cell = 70
-    cols = 6
-    n = len(TEXTURES)
-    W, H = cols * cell * scale, ((n + cols - 1) // cols) * cell * scale
-    img = [[(30, 30, 34)] * W for _ in range(H)]
-    for i, (name, size, _, pal, _, _) in enumerate(TEXTURES):
-        t = draw(name)
-        p = palette(pal)
-        ox, oy = (i % cols) * cell + 2, (i // cols) * cell + 2
-        acc = [0, 0, 0]
-        for y in range(64):
-            for x in range(64):
-                c = p[t.get(x, y)]
-                for k in range(3):
-                    acc[k] += c[k]
-                for sy in range(scale):
-                    for sx in range(scale):
-                        img[(oy + y) * scale + sy][(ox + x) * scale + sx] = c
-        avg = tuple(int(a / 4096) for a in acc)
-        for y in range(65, 68):
-            for x in range(64):
-                for sy in range(scale):
-                    for sx in range(scale):
-                        img[(oy + y) * scale + sy][(ox + x) * scale + sx] = avg
-    write_png(path, W, H, [bytearray(v for c in r for v in c) for r in img])
+def preview(path, scale=2):
+    """One row per texture: tiled 2x2 (seams show if it doesn't tile),
+    then each mip level blown up to the same size (as it's drawn far
+    away), and the average colour."""
+    names = ALL_NAMES
+    rows_px = []
+    for name in names:
+        levels = mip_chain(name)
+        p = palette(tex_pal(name))
+        t = draw_cached(name)
+        w0, h0 = t.w, t.h
+        tiles = []
+        for li, lv in enumerate(levels):
+            lw, lh = len(lv[0]), len(lv)
+            img = [[p[lv[(y * lh // h0) % lh][(x * lw // w0) % lw]] for x in range(2 * w0)]
+                   for y in range(2 * h0)] if li == 0 else \
+                  [[p[lv[(y * lh // h0) % lh][(x * lw // w0) % lw]] for x in range(w0)]
+                   for y in range(h0)]
+            tiles.append(img)
+        H = 2 * h0 + 4
+        row = [[(30, 30, 34)] * 1 for _ in range(H)]
+        for img in tiles:
+            for y in range(H):
+                row[y] = row[y] + (img[y] if y < len(img) else [(30, 30, 34)] * len(img[0])) \
+                    + [(30, 30, 34)] * 4
+        rows_px.append(row)
+    W = max(len(r[0]) for r in rows_px)
+    img = []
+    for r in rows_px:
+        for line in r:
+            img.append(line + [(30, 30, 34)] * (W - len(line)))
+    big = []
+    for line in img:
+        bl = bytearray(v for c in line for v in c for _ in range(1))
+        bl = bytearray(b for i in range(0, len(bl), 3) for _ in range(scale) for b in bl[i:i + 3])
+        for _ in range(scale):
+            big.append(bl)
+    write_png(path, W * scale, len(img) * scale, big)
 
 
 def main():

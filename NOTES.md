@@ -910,6 +910,50 @@
   5.4 KB): over the old 100 KiB budget, so `RAM_BUDGET_KB` is now 128
   (window measured 149 KiB). **Flash** binary 545,364 -> 702,480 B (UVs
   and texture indices of 9,801 triangles; 11 of 16 sectors).
+- 2026-12-02: **Mipmaps, softer dense textures, VHS softening, graffiti
+  baked into walls.** *Mips:* every texture carries box-filtered levels
+  (filtered in RGB, each texel the nearest colour its family uses) down
+  to a side of 4, then a 2x2 of its exact average (a new palette slot).
+  raster.c picks the level per row from the texel density at the row's
+  middle (larger of across/down), + `TEX_LOD_BIAS` 0.25 (tuning.h),
+  log2 from the float's bits; band-independent. Row dither
+  (`TEX_LOD_DITHER`) blurs the switch line a little when still but adds
+  flicker in motion (dolly 4.46 -> 4.66): off. Pavers, brick, building
+  brick, slate, granite, sidewalk, metal palettes pulled toward their
+  base (`soft=`). **Shimmer** (`bench --shimmer`: mean abs change of
+  textured pixels between frames, plaza; pan 7.5 deg/s, dolly 1.5 m/s):
+  before 12.25 / 26.92, softer palettes only 7.24 / 15.81, with mips
+  1.91 / 4.46. *Graffiti:* 13 variants of wall textures (panels, stucco,
+  plaster, building brick, park concrete, slate, granite, brick; up to
+  64x64) drawn by gen-textures.py with gen-decals.py's made-up letters:
+  colours faded toward the wall and in free slots of the wall's own
+  palette (no palette RAM), noise erosion, drips, grey buff patches over
+  older tags, faded/ghosted older tags under newer ones, dirt and splash
+  at the bottom. Texels stay in flash (texcache copies only the plain
+  ones). Level item `graffiti tex= at= face=`: the converter cuts the
+  wall round the texture-grid cell holding `at` (crossing points only on
+  shared edges) and gives it the variant; wall u now runs screen-right on
+  every face, so lettering never mirrors. 27 placed (were 31 decals);
+  graffiti decals and palettes removed (decals 82 -> 51: posters, stains,
+  cracks, wax). Level triangles 10,993 -> 11,374. Non-square textures
+  supported (r_surftex_t wlog2/hlog2/nlev). *Camcorder:* horizontal
+  softening before the grade, `VHS_SOFTEN` 1 = 1/8 of each neighbour (2
+  = 1/4, 0 off), two pixels a word with packed-RGB565 averages (35
+  instructions per 4 px; a per-channel version was 16/px, fused 40+):
+  **cost ~1.0 ms a frame** (FX 3.20 -> 4.21, bench). Tests: mip levels
+  (decode, monotonic, band heights, dither), graffiti cells/T-junctions/
+  errors, mip chains, variants. City goldens and `camcorder` re-recorded
+  and looked at; lab ones unchanged.
+  **Before -> after** (bench, device fit; ms UP / XF / RA / DE / FX / PU =
+  total): camcorder on, average 0.20 / 5.02 / 8.34 / 0.19 / 3.20 / 5.70 =
+  22.65 -> 0.20 / 5.03 / 8.68 / 0.17 / 4.21 / 5.70 = 23.98; worst 30.2 ->
+  31.7 (frame 4918, RA 14.7; distance pulled in for 1689 frames, was
+  842, still down to 50%); camcorder off, average 20.47 -> 21.13 (XF
+  5.12 -> 5.27, RA 8.47 -> 9.02), worst 29.9 -> 29.5. Mip rows estimated
+  +50 cycles (`k_tex_cycles.rows` 120, `k_tex_device.row_us` 0.86): not
+  measured. **RAM** 126,302 -> 129,934 B (mips 3.1 KB, softening row
+  320 B): 1.1 KB under the 128 KiB budget. **Flash** 702,480 -> 735,844 B
+  binary (12 of 16 sectors).
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -940,6 +984,12 @@ headroom. Milestone 8 (air control, auto-pump, flips, spins), the
 mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 
 To do:
+- **Mips, graffiti, VHS softening on the calculator:** FLY-THROUGH TEST
+  with the camcorder on (bench worst 31.7, the softening ~1.0 ms and the
+  mip level per row are estimates); is the softening worth its 1 ms
+  (`VHS_SOFTEN 0`)? Graffiti texels are read from flash: watch RA near
+  graffiti walls. Judge the mip blur (`TEX_LOD_BIAS`) and the graffiti
+  at the real screen. RAM has 1.1 KB left under the 128 KiB budget.
 - **Milestone 10 on the calculator:** run FLY-THROUGH TEST (all pages)
   and the readout's RAM line (static 123 KiB of the 149 window). Check
   worst < 33 ms, how far DRAW DISTANCE drops (bench: 50%), RA/XF against
@@ -1007,9 +1057,13 @@ To do:
 
 ## Known issues / open questions
 
-- Textures (10): nearest-texel, no mipmaps, so busy textures shimmer at
-  10-16 m (the art is kept low-contrast for that); the change to flat at
-  tex_far is a visible line on large surfaces. Planar mapping by dominant
+- Textures (10): mip level per row, so a wall row running away from the
+  camera takes one level along its length (slabs bound that to ~1.6
+  levels); level switches on floors are horizontal lines (dither off:
+  it flickered more). The change to flat at tex_far is a visible line on
+  large surfaces. Graffiti is only drawn within tex_far (16 m, less
+  when the adaptive distance pulls in; decals went to 24 m): beyond it
+  the wall is flat. Planar mapping by dominant
   axis: on curved ramps the texture jumps where facets pass 45 degrees;
   slopes stretch up to 1.4x. Walls still warp a little along rows (slab
   ratio 3). Shade is per triangle: the 0.5 m AO strips at wall bases are

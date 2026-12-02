@@ -455,12 +455,12 @@ class Decals(unittest.TestCase):
 
     def test_on_walls_and_tops(self):
         rows = self.rows(self.BOX +
-                         "decal tex=tag_zeko at=0,1,2 face=s size=2,1\n"
+                         "decal tex=poster_pair at=0,1,2 face=s size=2,1\n"
                          "decal tex=poster_gig pal=poster_cool at=-2,1,0 face=w size=0.5,1\n"
                          "decal tex=oil_big at=0,2,0 face=up rot=90 size=1,1\n"
                          "decal tex=crack_web at=6,0,6 face=up size=2,2\n")
         self.assertEqual(len(rows), 4)
-        self.assertIn("DIR_S, DTEX_TAG_ZEKO, DPAL_BLACK", rows[0])  # its own palette
+        self.assertIn("DIR_S, DTEX_POSTER_PAIR, DPAL_POSTER_COOL", rows[0])  # its own palette
         self.assertIn("DIR_W, DTEX_POSTER_GIG, DPAL_POSTER_COOL", rows[1])
         self.assertIn("0, 16384, DECAL_UP, DTEX_OIL_BIG, DPAL_DARK", rows[2])  # turned 90
         # lifted 1 cm off the surface, sizes in half mm
@@ -468,23 +468,23 @@ class Decals(unittest.TestCase):
         self.assertIn("1000, 500", rows[0])
 
     def test_corners_off_the_surface(self):
-        self.err(self.BOX + "decal tex=tag_zeko at=0,1,2 face=n size=2,1\n", "isn't on a surface")
-        self.err(self.BOX + "decal tex=tag_zeko at=0,1.6,2 face=s size=2,1\n", "isn't on a surface")  # over the top
-        self.err(self.BOX + "decal tex=tag_zeko at=1.5,1,2 face=s size=2,1\n", "isn't on a surface")  # past the end
+        self.err(self.BOX + "decal tex=poster_pair at=0,1,2 face=n size=2,1\n", "isn't on a surface")
+        self.err(self.BOX + "decal tex=poster_pair at=0,1.6,2 face=s size=2,1\n", "isn't on a surface")  # over the top
+        self.err(self.BOX + "decal tex=poster_pair at=1.5,1,2 face=s size=2,1\n", "isn't on a surface")  # past the end
         self.err(self.BOX + "decal tex=oil_big at=0,0,2.5 face=up size=2,2\n", "isn't on a surface")  # under the box
         self.err("decal tex=oil_big at=0,0.5,0 face=up size=1,1\n", "isn't on a surface")  # floating
 
     def test_bad_keys(self):
         self.err("decal tex=nope at=0,0,0 size=1,1\n", "unknown decal texture")
         self.err("decal tex=oil_big pal=red at=0,0,0 size=1,1\n", "bad pal=")
-        self.err("decal tex=tag_zeko pal=dark at=0,0,0 size=1,1\n", "bad pal=")
-        self.err("decal tex=tag_zeko at=0,0,0 face=up2 size=1,1\n", "face= must be")
+        self.err("decal tex=poster_pair pal=dark at=0,0,0 size=1,1\n", "bad pal=")
+        self.err("decal tex=poster_pair at=0,0,0 face=up2 size=1,1\n", "face= must be")
 
     def test_in_shadow_darker(self):
         # under an overhang vs out in the open: baked brightness
         rows = self.rows("box rect=-2,-2,2,2 top=3 base=0.5\n"
-                         "decal tex=tag_zeko at=0,0,0 face=up size=1,1\n"
-                         "decal tex=tag_zeko at=8,0,8 face=up size=1,1\n")
+                         "decal tex=poster_pair at=0,0,0 face=up size=1,1\n"
+                         "decal tex=poster_pair at=8,0,8 face=up size=1,1\n")
         b = [int(r.strip().rstrip('},').split(',')[-1]) for r in rows]
         self.assertLess(b[0], b[1])
         self.assertEqual(b[1], 255)
@@ -518,7 +518,7 @@ class Textures(unittest.TestCase):
     def test_planar_coordinates(self):
         # A top: x, z at the texture's texels per metre, shifted by whole
         # textures; coplanar neighbours agree modulo the texture.
-        _, size, k, _, _ = gl.TEXINFO['concrete']
+        _, (size, _), k = gl.TEXINFO['concrete'][:3]
         tri = [(0.5, 1.0, 0.5), (1.5, 1.0, 0.5), (1.5, 1.0, 1.5)]
         uv = gl.tri_uv(tri, (0, 1, 0), 'concrete')
         self.assertAlmostEqual(uv[1][0] - uv[0][0], k)
@@ -536,6 +536,15 @@ class Textures(unittest.TestCase):
         kb = gl.TEXINFO['brick'][2]
         self.assertAlmostEqual(uw[1][0] - uw[0][0], kb)
         self.assertAlmostEqual(uw[2][1] - uw[1][1], -kb)  # up is -v
+        # u runs to the right as seen from in front, on every face (so
+        # graffiti reads the right way round): facing -z, east is left.
+        un = gl.tri_uv(wall, (0, 0, -1), 'brick')
+        self.assertAlmostEqual(un[1][0] - un[0][0], -kb)
+        side = [(2.0, 0.0, 0.0), (2.0, 0.0, 1.0), (2.0, 1.0, 1.0)]
+        self.assertAlmostEqual(gl.tri_uv(side, (1, 0, 0), 'brick')[1][0]
+                               - gl.tri_uv(side, (1, 0, 0), 'brick')[0][0], -kb)
+        self.assertAlmostEqual(gl.tri_uv(side, (-1, 0, 0), 'brick')[1][0]
+                               - gl.tri_uv(side, (-1, 0, 0), 'brick')[0][0], kb)
 
     def test_emitted_texture_arrays(self):
         lv = level("box rect=-1,-1,1,1 top=1 mat=granite lod=1\n")
@@ -564,6 +573,67 @@ class Textures(unittest.TestCase):
         self.assertEqual(flat[0][0], 255)
 
 
+class Graffiti(unittest.TestCase):
+    """`graffiti`: a wall texture's painted variant on one cell of the
+    wall's texture grid."""
+
+    def mesh(self, body):
+        lv = level(body)
+        gl.cut_graffiti(lv)
+        return lv, lv.meshes[0][0]
+
+    def test_cell_cut_out_and_textured(self):
+        # brick_mo: 64 x 64 texels of brick (26.7 texels/m): a 2.4 m cell
+        _, (gw, gh), k, _, _, wall = gl.TEXINFO['brick_mo']
+        self.assertEqual(wall, 'brick')
+        cell = gw / k
+        lv, m = self.mesh("box rect=-6,-1,6,1 top=3 mat=brick\n"
+                          "graffiti tex=brick_mo at=0.5,1,1 face=s\n")
+        graf = [p for p in m.polys if p[3] == 'brick_mo']
+        self.assertTrue(graf)
+        xs = [q[0] for p in graf for q in p[0]]
+        ys = [q[1] for p in graf for q in p[0]]
+        # the grid cell holding x = 0.5 (u = x k, anchored at the origin)
+        self.assertAlmostEqual(min(xs), 0.0, places=5)
+        self.assertAlmostEqual(max(xs), cell, places=5)
+        self.assertAlmostEqual(min(ys), 0.0, places=5)
+        self.assertAlmostEqual(max(ys), gh / k, places=5)
+        for p in graf:  # all on the south face
+            self.assertGreater(gl.unit(gl.poly_normal(p[0]))[2], 0.999)
+        # the rest of the wall stays brick
+        south = [p for p in m.polys if gl.unit(gl.poly_normal(p[0]))[2] > 0.999]
+        self.assertTrue(all(p[3] in ('brick', 'brick_mo') for p in south))
+        # its coordinates start at the cell's corner: 0 .. 64 both ways
+        for p in graf:
+            for u, v in gl.tri_uv(p[0][:3], (0, 0, 1), 'brick_mo'):
+                self.assertGreater(u, -1e-3)
+                self.assertLess(u, gw + 1e-3)
+                self.assertGreater(v, -1e-3)
+                self.assertLess(v, gh + 1e-3)
+
+    def test_no_t_junctions_with_the_top(self):
+        # the cut's points on the wall's top edge are on the top face too
+        _, m = self.mesh("box rect=-6,-1,6,1 top=1 mat=brick\n"
+                         "graffiti tex=brick_mo at=0.5,0.5,1 face=s\n")
+        top = next(p for p in m.polys if gl.poly_normal(p[0])[1] > 0)
+        graf = [q for p in m.polys if p[3] == 'brick_mo' for q in p[0]]
+        for q in graf:
+            if abs(q[1] - 1.0) < 1e-6 and abs(q[2] - 1.0) < 1e-6:
+                self.assertIn(q, top[0])
+
+    def test_errors(self):
+        with self.assertRaises(gl.LevelError):  # not a brick wall there
+            self.mesh("box rect=-6,-1,6,1 top=3 mat=granite\n"
+                      "graffiti tex=brick_mo at=0.5,1,1 face=s\n")
+        with self.assertRaises(gl.LevelError):  # wrong face
+            self.mesh("box rect=-6,-1,6,1 top=3 mat=brick\n"
+                      "graffiti tex=brick_mo at=0.5,1,1 face=n\n")
+        with self.assertRaises(gl.LevelError):
+            level("graffiti tex=poster_gig at=0,0,0 face=s\n")
+        with self.assertRaises(gl.LevelError):
+            level("graffiti tex=brick_mo at=0,0,0 face=up\n")
+
+
 class TextureArt(unittest.TestCase):
     """tools/gen-textures.py: sizes, palettes, averages."""
 
@@ -577,6 +647,15 @@ class TextureArt(unittest.TestCase):
             self.assertTrue(all(0 <= i < 16 for row in t.px for i in row))
             p = gt.palette(pal)
             self.assertEqual(len(p), 16)
+            # the mip chain: halves down to 4, then the 2x2 average, which
+            # is the palette's exact base colour
+            ch = gt.mip_chain(name)
+            self.assertEqual([len(lv) for lv in ch][:-1],
+                             [size >> i for i in range(len(ch) - 1)])
+            self.assertEqual(len(ch[-2]), 4)
+            self.assertEqual(ch[-1], [[ch[-1][0][0]] * 2] * 2)
+            if name == next(n for n, _, _, q, _, _ in gt.TEXTURES if q == pal):
+                self.assertEqual(p[ch[-1][0][0]], gt.PALETTES[pal][0])
             if not name.endswith('_grime') and name == next(
                     n for n, _, _, q, _, _ in gt.TEXTURES if q == pal):
                 # the clean texture averages its palette's base colour
@@ -584,6 +663,27 @@ class TextureArt(unittest.TestCase):
                 base = gt.PALETTES[pal][0]
                 for k in range(3):
                     self.assertLess(abs(avg[k] - base[k]), 6, (name, avg, base))
+
+
+    def test_graffiti(self):
+        gt = gl.gen_textures
+        for name, base, tx, ty, _, _ in gt.GRAFFITI:
+            t, b = gt.draw(name), gt.draw(base)
+            self.assertEqual((t.w, t.h), (b.w * tx, b.h * ty))
+            pal = gt.tex_pal(base)
+            # paint uses the wall's palette: its own slots (or ramp)
+            painted = sum(1 for y in range(t.h) for x in range(t.w)
+                          if t.px[y][x] != b.px[y % b.h][x % b.w])
+            self.assertGreater(painted, t.w * t.h // 20, name)
+            # the border keeps the wall (it lines up with its neighbours)
+            edge = [(x, 0) for x in range(t.w)] + [(0, y) for y in range(t.h)]
+            same = sum(1 for x, y in edge if t.px[y][x] == b.px[y % b.h][x % b.w])
+            self.assertGreater(same, len(edge) * 0.8, name)
+            slots = gt.slots(pal)
+            self.assertEqual(len(set(slots.values())), len(slots))
+            self.assertFalse(set(slots.values()) & gt.used_indices(pal))
+        # walls without graffiti keep their palettes' used colours
+        self.assertEqual(len(gt.ALL_NAMES), len(set(gt.ALL_NAMES)))
 
 
 if __name__ == '__main__':

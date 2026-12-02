@@ -42,6 +42,9 @@ void game_debug_lod_scale(float k);
 void game_debug_textures(bool on);
 /* Scales TEX_FAR (bench experiments; 1 = as tuned). */
 void game_debug_tex_far(float k);
+/* Mip level bias and dither (tuning.h TEX_LOD_BIAS, TEX_LOD_DITHER);
+ * bias < -50: no mip levels (always the full texture). */
+void game_debug_tex_lod(float bias, int dither);
 /* Chunk visibility (level.h pvs) on (the default) or off. */
 void game_debug_pvs(bool on);
 /* During a fly-through: the camera's eye and look-at point, until the next

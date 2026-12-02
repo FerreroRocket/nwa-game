@@ -38,7 +38,9 @@
  * nearest corner is nearer than r_camera_t.tex_far is drawn textured:
  * affine texture coordinates (as the decals) and the texture's palette at
  * the triangle's shade level (pre-darkened, r_set_surface_textures): a
- * texel fetch and a palette load a pixel. Textured pieces are never
+ * texel fetch and a palette load a pixel. Each row picks one mip level
+ * of the texture from its texel density (r_camera_t.tex_lod_bias,
+ * tex_dither). Textured pieces are never
  * fogged (tex_far is held to fog_start). Before clipping, such a triangle
  * is cut up in clip space to limit the affine warp: by the planes of view
  * depth tex_far / R_TEX_SLAB^k it crosses, into slabs whose far side is
@@ -113,13 +115,17 @@
 #define R_TEX_SLAB 3.0f
 #endif
 
-/* A surface texture, in RAM: 2^log2 texels a side (4 .. 5), 4 bits a
- * texel as r_texture_t; pals: R_TEX_SHADES palettes of 16 RGB565 colours,
- * darkest first. */
+/* A surface texture: 2^wlog2 x 2^hlog2 texels (each side 4 .. 128), 4
+ * bits a texel as r_texture_t, then its mip levels (nlev levels in all,
+ * R_TEX_LEVELS at most): each halves the one before, down to a smaller
+ * side of 4; when nlev > 1 the last is 2x2, the average colour. Level k
+ * starts at byte ((2 << n) - (2 << (n - 2k))) / 3, n = wlog2 + hlog2.
+ * pals: R_TEX_SHADES palettes of 16 RGB565 colours, darkest first. */
+#define R_TEX_LEVELS 6
 typedef struct {
   const uint8_t *texels;
   const color_t *pals;
-  uint8_t log2;
+  uint8_t wlog2, hlog2, nlev;
 } r_surftex_t;
 
 /* A decal texture: 2^wlog2 x 2^hlog2 texels (each side 8 .. 32), 4 bits a
@@ -146,6 +152,12 @@ typedef struct {
   color_t sky;
   float tex_far; /* textured surfaces nearer than this view depth (held
                     to fog_start); 0: none */
+  /* Mip level of a textured row: log2 of its texel density (texels per
+   * pixel, the larger of across and down, at the row's middle) plus
+   * tex_lod_bias (> 0: blurrier), rounded; with tex_dither, rounded by
+   * a 4-row ordered dither instead, so levels mix where they meet. */
+  float tex_lod_bias;
+  uint8_t tex_dither;
 } r_camera_t;
 
 typedef struct {
@@ -196,6 +208,7 @@ typedef struct {
   uint32_t t_rows;    /* rows (texture coordinates at the row's start) */
   uint32_t t_scanned; /* pixels stepped */
   uint32_t t_written; /* ... past the depth test (texel + palette) */
+  uint32_t t_level_sum; /* mip levels of the rows, summed */
   /* Time in r_render (platform_perf_micros; 0 in headless runs), not
    * counting emit(): sorting, band clears and triangles; decals. */
   uint32_t us_raster, us_decals;
@@ -210,6 +223,9 @@ void r_set_surface_textures(const r_surftex_t *tex, int n);
 
 /* Experiments: the cut planes' depth ratio (R_TEX_SLAB). */
 void r_debug_tex_slab(float ratio);
+/* Measurements: every textured pixel drawn R_TEX_MARK instead. */
+#define R_TEX_MARK 0xF81F /* magenta */
+void r_debug_tex_mark(bool on);
 
 void r_begin(const r_camera_t *cam);
 void r_draw(const mesh_t *mesh, const mat4_t *model);

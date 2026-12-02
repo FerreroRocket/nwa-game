@@ -168,6 +168,59 @@ static void grade_span(const color_t *src, const int8_t *noise, int n,
   }
 }
 
+/* Horizontal softening (VHS_SOFTEN), a pass before the grade: each pixel
+ * blended with its left and right neighbours, 1/4 each (VHS_SOFTEN 2) or
+ * 1/8 each (1). Two pixels at a time in a 32-bit word, blended with the
+ * packed-RGB565 average: (a & b) + (((a ^ b) & ~low bits) >> 1) halves
+ * every channel at once without unpacking; the second average rounds up
+ * where the first rounded down, so there's no drift darker. The row's
+ * ends repeat their edge pixel. Overlays are drawn from the unsoftened
+ * row. */
+#if VHS_SOFTEN < 0 || VHS_SOFTEN > 2
+#error "VHS_SOFTEN must be 0, 1 or 2"
+#endif
+#define HALF_MASK 0xF7DEF7DEu /* each channel's low bit cleared, x2 */
+static uint32_t s_soft[FB_W / 2];
+
+static inline uint32_t avg_dn(uint32_t a, uint32_t b) {
+  return (a & b) + (((a ^ b) & HALF_MASK) >> 1);
+}
+static inline uint32_t avg_up(uint32_t a, uint32_t b) {
+  return (a | b) - (((a ^ b) & HALF_MASK) >> 1);
+}
+
+#if VHS_SOFTEN == 2
+#define SOFT(l, c, r) avg_up(c, avg_dn(l, r))
+#else
+#define SOFT(l, c, r) avg_up(c, avg_dn(c, avg_dn(l, r)))
+#endif
+
+static inline uint32_t ld32(const color_t *p) {
+  uint32_t v;
+  memcpy(&v, p, sizeof v);
+  return v;
+}
+
+static __attribute__((noinline)) const color_t *soften_row(const color_t *src) {
+  uint32_t *out = s_soft;
+  /* Words: pixels 2i (low half) and 2i + 1. A word's left neighbours
+   * are (the last word's high, its own low), its right ones (its own
+   * high, the next word's low). The row's ends repeat their pixel. */
+  uint32_t a = ld32(src), prev = a << 16;
+  const color_t *const end = src + FB_W - 4;
+  for (; src < end; src += 4, out += 2) {
+    const uint32_t b = ld32(src + 2), c = ld32(src + 4);
+    out[0] = SOFT((prev >> 16) | (a << 16), a, (a >> 16) | (b << 16));
+    out[1] = SOFT((a >> 16) | (b << 16), b, (b >> 16) | (c << 16));
+    prev = b;
+    a = c;
+  }
+  const uint32_t b = ld32(src + 2), c = b >> 16;
+  out[0] = SOFT((prev >> 16) | (a << 16), a, (a >> 16) | (b << 16));
+  out[1] = SOFT((a >> 16) | (b << 16), b, (b >> 16) | (c << 16));
+  return (const color_t *)(const void *)s_soft;
+}
+
 void camfx_prepare(const surface_t *band) {
   if (!s_fr.wobble) return;
   for (int r = 0; r < band->h; r++) {
@@ -203,6 +256,7 @@ void camfx_row(const color_t *src, const uint8_t *mask, int y,
                color_t *out) {
   uint32_t *top = (uint32_t *)(void *)out,
            *bot = (uint32_t *)(void *)(out + SCREEN_W);
+
   const int8_t *noise =
       s_noise + hash32(s_fr.t * 0x9E3779B9u ^ (uint32_t)y * 0x85EBCA6Bu) %
                     NOISE_N;
@@ -211,23 +265,26 @@ void camfx_row(const color_t *src, const uint8_t *mask, int y,
    * (level 0, no vignette) is one span. */
   const uint8_t *left = s_left[y];
   int x = 0;
+  const color_t *const in = VHS_SOFTEN ? soften_row(src) : src;
+#define GRADE(n, gr) grade_span(in + x, noise + x, n, gr, top + x, bot + x)
   for (int l = VHS_LEVELS - 1; l > 0; l--) {
     const int n = left[l] - left[l + 1];
     if (!n) continue;
-    grade_span(src + x, noise + x, n, &s_grade[l], top + x, bot + x);
+    GRADE(n, &s_grade[l]);
     x += n;
   }
   {
     const int n = FB_W - 2 * x;
-    grade_span(src + x, noise + x, n, &s_grade[0], top + x, bot + x);
+    GRADE(n, &s_grade[0]);
     x += n;
   }
   for (int l = 1; l < VHS_LEVELS; l++) {
     const int n = left[l] - left[l + 1];
     if (!n) continue;
-    grade_span(src + x, noise + x, n, &s_grade[l], top + x, bot + x);
+    GRADE(n, &s_grade[l]);
     x += n;
   }
+#undef GRADE
   s_stats.px += FB_W;
   /* Overlays (HUD, snow, the glitch's gap) unfiltered, as drawn. */
   if (mask) {

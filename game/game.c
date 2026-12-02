@@ -852,6 +852,12 @@ static bool s_textures = true; /* game_debug_textures */
 void game_debug_textures(bool on) { s_textures = on; }
 static float s_tex_far_k = 1.0f; /* game_debug_tex_far */
 void game_debug_tex_far(float k) { s_tex_far_k = k; }
+static float s_lod_bias = TEX_LOD_BIAS; /* game_debug_tex_lod */
+static uint8_t s_lod_dither = TEX_LOD_DITHER;
+void game_debug_tex_lod(float bias, int dither) {
+  s_lod_bias = bias;
+  s_lod_dither = (uint8_t)dither;
+}
 
 /* The visibility row for an eye (level.h pvs), or NULL: draw every chunk. */
 static const uint8_t *pvs_row(const level_t *lv, vec3_t eye) {
@@ -1180,6 +1186,8 @@ static void render_scene(void) {
   cam.ambient = SUN_AMBIENT;
   cam.sky = SKY;
   cam.tex_far = s_textures ? TEX_FAR * s_tex_far_k * s.reach : 0.0f;
+  cam.tex_lod_bias = s_lod_bias;
+  cam.tex_dither = s_lod_dither;
   r_begin(&cam);
   draw_level(s.lv, cam.eye, lod);
   draw_contacts(s.lv, cam.eye, cam.fog_end);

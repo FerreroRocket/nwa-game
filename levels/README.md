@@ -27,7 +27,8 @@ errors.
 | `lamp`, `tree` | `at=x,z` (`tree`: `base size`) | street lamp / tree; the pole or trunk is solid (a thin box up to the lamp or the crown's top). Trees are one shared mesh per size, placed as instances. |
 | `bush` | `at=x,z base=0 size=1` | low bush (shared mesh), solid to its top (1 m: too tall to ollie). |
 | `sign` | `at=x,z base=0 to=PLAZA/PARK/MEGA dir=n/e/s/w` | signpost: an arrow board pointing `dir`, coloured by destination (shared mesh); the game writes `to` over it within 28 m. Its post is solid. |
-| `decal` | `tex at=x,y,z face=n/e/s/w/up size=w,h rot=0 pal=` | a textured quad on a surface: graffiti, posters, stains, cracks, wax. `tex`: a texture in `tools/gen-decals.py`; `face`: the way the surface faces (`up`: a flat top, texture right = east); `at`: its centre on the surface; `rot`: degrees counter-clockwise as seen from in front; `pal`: another palette (paint textures only; darken ones multiply what's under them). The converter checks it lies on a solid face (centre and corners); its brightness is baked from the occlusion there. Drawn within ~24 m. |
+| `graffiti` | `tex at=x,y,z face=n/e/s/w` | graffiti baked into a wall: `tex` is a painted variant of a wall texture (`tools/gen-textures.py` GRAFFITI, e.g. `panels_tag`, `bldgbrick_throw`); it covers one cell of the wall texture's grid (the variant's size: 2-5 m), the cell holding `at`, on the `face` of a wall with that texture (an error if there's none). The wall is cut round the cell, so the variant lines up with the plain wall; it takes the wall's lighting and shade. Put `at` low: the art's dirt and splash are at the cell's bottom, meant for the ground. Textured within `TEX_FAR` like any surface. |
+| `decal` | `tex at=x,y,z face=n/e/s/w/up size=w,h rot=0 pal=` | a textured quad on a surface: posters, stains, cracks, wax. `tex`: a texture in `tools/gen-decals.py`; `face`: the way the surface faces (`up`: a flat top, texture right = east); `at`: its centre on the surface; `rot`: degrees counter-clockwise as seen from in front; `pal`: another palette (paint textures only; darken ones multiply what's under them). The converter checks it lies on a solid face (centre and corners); its brightness is baked from the occlusion there. Drawn within ~24 m. |
 | `checker`, `prop` | `n size` / `mesh at=x,y,z yaw` | the lab only: instances of `game/meshes.c` meshes. |
 | `spawn` | `name at=x,y,z yaw=deg` | 0 = facing north; first spawn = start. |
 | `area` | `id name spawn` | travel menu entry. |
@@ -50,7 +51,10 @@ axis, anchored at the world origin, so neighbours line up) and a shade
 level from their baked colour. Grimy variants (`concrete_grime`, ...)
 replace the clean texture where a surface is occluded or worn, and on a
 quarter of the rest. Textured within `TEX_FAR` (tuning.h, 16 m), flat
-beyond; far (LOD) pieces are always flat.
+beyond; far (LOD) pieces are always flat. On walls, u runs to the right
+as seen from in front (so graffiti reads the right way round). Each
+texture has mip levels; the renderer picks one per row from the texel
+density (`TEX_LOD_BIAS`).
 
 Colours are baked by the converter (no keys): ambient occlusion from the
 colliders and the ground (darker at wall bases, in corners, under ledges),

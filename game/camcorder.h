@@ -12,7 +12,9 @@
  *                         panel rows; masked pixels (HUD, snow, the
  *                         glitch's gap) are scaled as they are
  *
- * Per pixel: film grain (an offset from a noise table read from a random
+ * Per pixel: a horizontal softening first (VHS_SOFTEN: a weighted blend
+ * with the left and right neighbours, into a row buffer); then film
+ * grain (an offset from a noise table read from a random
  * place each row), vignette and colour grade, all in one lookup per
  * channel: one table per vignette level and channel (VHS_LEVELS x (32 + 64
  * + 32 entries, padded for the grain), ~5 KB), chosen per span of one

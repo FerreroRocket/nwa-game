@@ -7,44 +7,26 @@
 /* Decal textures (k_decal_tex) and palettes (k_decal_pal): see the
  * generator for what each is. Darken textures use DPAL_DARK. */
 enum {
-  DTEX_TAG_ZEKO = 0, /* 32x16 paint */
-  DTEX_TAG_VRUM = 1, /* 32x16 paint */
-  DTEX_TAG_KAI = 2, /* 16x16 paint */
-  DTEX_TAG_OSBE = 3, /* 32x16 paint */
-  DTEX_THROW_ZO = 4, /* 32x16 paint */
-  DTEX_THROW_KRU = 5, /* 32x16 paint */
-  DTEX_THROW_MO = 6, /* 32x32 paint */
-  DTEX_STENCIL_BOT = 7, /* 16x16 paint */
-  DTEX_POSTER_GIG = 8, /* 16x32 paint */
-  DTEX_POSTER_PAIR = 9, /* 32x32 paint */
-  DTEX_FLYER = 10, /* 16x16 paint */
-  DTEX_OIL_BIG = 11, /* 32x32 darken */
-  DTEX_OIL_SMALL = 12, /* 16x16 darken */
-  DTEX_CRACK_LONG = 13, /* 32x16 darken */
-  DTEX_CRACK_WEB = 14, /* 32x32 darken */
-  DTEX_WAX = 15, /* 32x8 darken */
-  DTEX_SKID = 16, /* 32x16 darken */
-  DTEX_CONTACT = 17, /* 8x8 darken */
-  DTEX_COUNT = 18
+  DTEX_POSTER_GIG = 0, /* 16x32 paint */
+  DTEX_POSTER_PAIR = 1, /* 32x32 paint */
+  DTEX_FLYER = 2, /* 16x16 paint */
+  DTEX_OIL_BIG = 3, /* 32x32 darken */
+  DTEX_OIL_SMALL = 4, /* 16x16 darken */
+  DTEX_CRACK_LONG = 5, /* 32x16 darken */
+  DTEX_CRACK_WEB = 6, /* 32x32 darken */
+  DTEX_WAX = 7, /* 32x8 darken */
+  DTEX_SKID = 8, /* 32x16 darken */
+  DTEX_CONTACT = 9, /* 8x8 darken */
+  DTEX_COUNT = 10
 };
 enum {
-  DPAL_RED = 0,
-  DPAL_BLUE = 1,
-  DPAL_GREEN = 2,
-  DPAL_PINK = 3,
-  DPAL_YELLOW = 4,
-  DPAL_CHROME = 5,
-  DPAL_PURPLE = 6,
-  DPAL_ORANGE = 7,
-  DPAL_BLACK = 8,
-  DPAL_WHITE = 9,
-  DPAL_POSTER_WARM = 10,
-  DPAL_POSTER_COOL = 11,
-  DPAL_POSTER_LIME = 12,
-  DPAL_DARK = 13,
-  DPAL_CONTACT = 14,
-  DPAL_CONTACT_SOFT = 15,
-  DPAL_COUNT = 16
+  DPAL_POSTER_WARM = 0,
+  DPAL_POSTER_COOL = 1,
+  DPAL_POSTER_LIME = 2,
+  DPAL_DARK = 3,
+  DPAL_CONTACT = 4,
+  DPAL_CONTACT_SOFT = 5,
+  DPAL_COUNT = 6
 };
 
 extern const r_texture_t k_decal_tex[DTEX_COUNT];

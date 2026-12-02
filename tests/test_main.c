@@ -632,7 +632,7 @@ static void test_textured_surfaces(void) {
   static color_t pals[R_TEX_SHADES][16];
   for (int k = 0; k < R_TEX_SHADES; k++)
     for (int i = 0; i < 16; i++) pals[k][i] = RGB565(i * 16, k * 16, 200);
-  const r_surftex_t tex = {texels, &pals[0][0], 5};
+  const r_surftex_t tex = {texels, &pals[0][0], 5, 5, 1}; /* no mip levels */
   r_set_surface_textures(&tex, 1);
 
   r_camera_t cam = test_camera();
@@ -714,6 +714,132 @@ static void test_textured_surfaces(void) {
 
   CHECK(TEX_SHADES == R_TEX_SHADES);
   CHECK(TEX_SHADE0 == R_TEX_SHADE0 && TEX_SHADE_STEP == R_TEX_SHADE_STEP);
+  texcache_init(); /* the game's textures back */
+}
+
+/* Mip levels and non-square textures: a ground of 6 m quads textured
+ * with a 64 x 32 texture whose level 0 says which quarter across and
+ * which half down a pixel took (palette index (u / 16) | (v / 16) << 2,
+ * 0 .. 7) and whose
+ * other levels are all index 15. Near the camera (under a texel a pixel)
+ * level 0 is drawn and decodes to the right texel; far away level 1+; up
+ * each column the level (almost) never goes back down; the same image for every
+ * band height, dithered or not; a very negative bias: level 0 only. */
+static void test_tex_mips(void) {
+  static color_t ref[FB_H][FB_W], fb[FB_H][FB_W];
+  enum { NQ = 8, NZ = 5, NV = (NQ + 1) * (NZ + 1), NT = NQ * NZ * 2 };
+  static vec3_t gv[NV];
+  static mesh_tri_t gt[NT];
+  static uint8_t tm[2 * NT];
+  static int16_t uv[6 * NT];
+  const float K = 8.0f; /* texels per metre */
+  for (int j = 0; j <= NZ; j++)
+    for (int i = 0; i <= NQ; i++)
+      gv[j * (NQ + 1) + i] = v3(-24.0f + 6.0f * i, 0.0f, -30.0f + 6.0f * j);
+  int t = 0;
+  for (int j = 0; j < NZ; j++)
+    for (int i = 0; i < NQ; i++) {
+      const uint16_t a = (uint16_t)(j * (NQ + 1) + i), b = (uint16_t)(a + 1),
+                     c = (uint16_t)(a + NQ + 2), d = (uint16_t)(a + NQ + 1);
+      const uint16_t tri[2][3] = {{a, d, c}, {a, c, b}};
+      for (int k = 0; k < 2; k++, t++) {
+        for (int m = 0; m < 3; m++) {
+          gt[t].v[m] = tri[k][m];
+          uv[6 * t + 2 * m] = (int16_t)((gv[tri[k][m]].x + 24.0f) * K * R_MESH_UV_ONE);
+          uv[6 * t + 2 * m + 1] = (int16_t)((gv[tri[k][m]].z + 30.0f) * K * R_MESH_UV_ONE);
+        }
+        gt[t].color = RGB565(248, 0, 248);
+        tm[2 * t] = 0;
+        tm[2 * t + 1] = R_TEX_SHADES - 1;
+      }
+    }
+  const mesh_t ground = {gv, gt, NV, NT, {0, 0, -15}, 34.0f, NULL, 1, tm, uv};
+  /* 64x32 (1024 B), 32x16 (256), 16x8 (64), 8x4 (16), 2x2 (2) */
+  static uint8_t texels[1024 + 256 + 64 + 16 + 2];
+  memset(texels, 0xFF, sizeof texels);
+  for (int y = 0; y < 32; y++)
+    for (int x = 0; x < 64; x += 2) {
+      const int i0 = (x >> 4) | ((y >> 4) << 2), i1 = ((x + 1) >> 4) | ((y >> 4) << 2);
+      texels[y * 32 + x / 2] = (uint8_t)(i0 | (i1 << 4));
+    }
+  static color_t pals[R_TEX_SHADES][16];
+  for (int k = 0; k < R_TEX_SHADES; k++)
+    for (int i = 0; i < 16; i++) pals[k][i] = RGB565(i * 16, k * 16, 200);
+  const color_t far_c = pals[R_TEX_SHADES - 1][15];
+  const r_surftex_t tex = {texels, &pals[0][0], 6, 5, 5};
+  r_set_surface_textures(&tex, 1);
+
+  r_camera_t cam = test_camera();
+  cam.eye = v3(0.3f, 1.5f, 2.0f);
+  cam.target = v3(0.0f, 0.0f, -6.0f);
+  cam.fog_start = 30.0f;
+  cam.fog_end = 40.0f;
+  cam.tex_far = 16.0f;
+  mat4_t id = m4_identity();
+  for (int dither = 0; dither <= 1; dither++) {
+    cam.tex_dither = (uint8_t)dither;
+    for (int h = 1; h <= R_BAND_H_MAX; h++) {
+      r_begin(&cam);
+      r_draw(&ground, &id);
+      r_render(h, copy_band, h == 1 ? ref : fb);
+      if (h > 1) CHECK(memcmp(ref, fb, sizeof fb) == 0);
+    }
+  }
+  cam.tex_dither = 0;
+  r_begin(&cam);
+  r_draw(&ground, &id);
+  r_render(R_BAND_H_MAX, copy_band, ref);
+  const vec3_t f = v3_normalize(v3_sub(cam.target, cam.eye));
+  const vec3_t r = v3_normalize(v3_cross(f, v3(0, 1, 0)));
+  const vec3_t u = v3_cross(r, f);
+  const float ty = tanf(DEG2RAD(cam.fovy_deg) * 0.5f), tx = ty * FB_W / FB_H;
+  int n_near = 0, near_ok = 0, n_far = 0, back = 0;
+  for (int x = 0; x < FB_W; x++) {
+    bool seen_far = false;
+    for (int y = FB_H - 1; y >= 0; y--) {
+      const float nx = (x + 0.5f) / (FB_W / 2) - 1.0f,
+                  ny = 1.0f - (y + 0.5f) / (FB_H / 2);
+      const vec3_t d = v3_add(f, v3_add(v3_scale(r, nx * tx), v3_scale(u, ny * ty)));
+      if (d.y >= -1e-4f) continue;
+      const float k = -cam.eye.y / d.y;
+      const vec3_t p = v3_add(cam.eye, v3_scale(d, k));
+      if (k > 15.0f || fabsf(p.x) > 23.0f || p.z < -29.0f || p.z > -0.5f) continue;
+      const color_t c = ref[y][x];
+      if (c == far_c) {
+        seen_far = true;
+        n_far++;
+      } else {
+        back += seen_far;
+        if (k < 3.5f) { /* under a texel a pixel: level 0 */
+          n_near++;
+          const int idx = ((c >> 11) & 31) >> 1; /* i * 16 >> 3 >> 1 */
+          const float uu = fmodf((p.x + 24.0f) * K, 64.0f), vv = fmodf((p.z + 30.0f) * K, 32.0f);
+          const int want = ((int)uu >> 4) | (((int)vv >> 4) << 2);
+          /* a texel's rounding either side of a boundary is allowed */
+          const bool u_edge = fabsf(fmodf(uu, 16.0f) - 8.0f) > 6.5f,
+                     v_edge = fabsf(fmodf(vv, 16.0f) - 8.0f) > 6.5f;
+          near_ok += ((idx & 3) == (want & 3) || u_edge) &&
+                     ((idx >> 2) == (want >> 2) || v_edge);
+        }
+      }
+    }
+  }
+  printf("mips: %d near px (level 0, %d decode right), %d far px (level 1+), "
+         "%d back to level 0 above a far one\n", n_near, near_ok, n_far, back);
+  CHECK(n_near > 1000 && near_ok > n_near * 95 / 100);
+  CHECK(n_far > 1000);
+  /* (a neighbouring triangle's gradients can round across a level's
+   * threshold on the row where it changes) */
+  CHECK(back <= n_far / 200);
+  /* no mip levels: never index 15 */
+  cam.tex_lod_bias = -99.0f;
+  r_begin(&cam);
+  r_draw(&ground, &id);
+  r_render(R_BAND_H_MAX, copy_band, fb);
+  int any_far = 0;
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) any_far += fb[y][x] == far_c;
+  CHECK(any_far == 0);
   texcache_init(); /* the game's textures back */
 }
 
@@ -4701,6 +4827,7 @@ int main(int argc, char **argv) {
   RUN(test_prelit_and_shading_lod);
   RUN(test_decals);
   RUN(test_textured_surfaces);
+  RUN(test_tex_mips);
   RUN(test_level_decals);
   RUN(test_park_matches_meshes);
   RUN(test_skater_push_coast_brake);

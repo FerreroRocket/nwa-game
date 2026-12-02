@@ -45,7 +45,7 @@ _spec = importlib.util.spec_from_file_location(
     'gen_textures', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gen-textures.py'))
 gen_textures = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gen_textures)
-TEXINFO = gen_textures.tex_info()  # name -> (index, size, texels/m, base, grime)
+TEXINFO = gen_textures.tex_info()  # name -> (index, (w, h), texels/m, base, grime, wall)
 
 MAX_VERTS = 64        # R_MAX_VERTS in game/render/raster.h
 GRID_MARGIN = 1.0     # m: covers every query radius (walls, snap, camera)
@@ -296,29 +296,48 @@ class Mesh:
                             None if cc is None else (cc[0], cc[i], cc[i + 1]), tex))
         return out
 
-    def split(self, p0, n, which=None):
+    def split(self, p0, n, which=None, pick=None):
         """Cut every polygon the plane (point p0, normal n) crosses in two,
         so the mesh gets a row of vertices along it. A crossing point is
         computed from the edge's ends in a fixed order, so neighbours
         sharing the edge get the same point (no T-junctions). which(normal)
-        picks the polygons to cut; the others only get the crossing points
-        added to their edges, for their neighbours' sake."""
+        (or pick(points, texture)) picks the polygons to cut; the others
+        only get the crossing points added to their edges, for their
+        neighbours' sake."""
+        def cross(a, b, da, db):
+            (a, da), (b, db) = sorted(((a, da), (b, db)))
+            t = da / (da - db)
+            return tuple(a[j] + (b[j] - a[j]) * t for j in range(3))
+        # With pick: the others only get the points that the picked ones'
+        # edges get (those are the edges they share).
+        shared = None
+        if pick is not None:
+            shared = set()
+            for pts, _, _, tex in self.polys:
+                if not pick(pts, tex):
+                    continue
+                d = [sum((q[i] - p0[i]) * n[i] for i in range(3)) for q in pts]
+                for i in range(len(pts)):
+                    k = (i + 1) % len(pts)
+                    if (d[i] > 0 > d[k]) or (d[i] < 0 < d[k]):
+                        shared.add(cross(pts[i], pts[k], d[i], d[k]))
         out = []
         for pts, col, cc, tex in self.polys:
             d = [sum((q[i] - p0[i]) * n[i] for i in range(3)) for q in pts]
             if all(x >= -1e-6 for x in d) or all(x <= 1e-6 for x in d):
                 out.append([pts, col, cc, tex])
                 continue
-            if which is not None and not which(unit(poly_normal(pts))):
+            if (which is not None and not which(unit(poly_normal(pts)))) or \
+                    (pick is not None and not pick(pts, tex)):
                 q = []
                 for i in range(len(pts)):
                     k = (i + 1) % len(pts)
                     a, b, da, db = pts[i], pts[k], d[i], d[k]
                     q.append(a)
                     if (da > 0 > db) or (da < 0 < db):
-                        (a, da), (b, db) = sorted(((a, da), (b, db)))
-                        t = da / (da - db)
-                        q.append(tuple(a[j] + (b[j] - a[j]) * t for j in range(3)))
+                        x = cross(a, b, da, db)
+                        if shared is None or x in shared:
+                            q.append(x)
                 out.append([q, col, cc, tex])
                 continue
             pos, neg = [], []
@@ -330,9 +349,7 @@ class Mesh:
                 if da <= 0:
                     neg.append(a)
                 if (da > 0 > db) or (da < 0 < db):
-                    (a, da), (b, db) = sorted(((a, da), (b, db)))
-                    t = da / (da - db)
-                    x = tuple(a[j] + (b[j] - a[j]) * t for j in range(3))
+                    x = cross(a, b, da, db)
                     pos.append(x)
                     neg.append(x)
             for q in (pos, neg):
@@ -525,6 +542,7 @@ class Level:
         self.props = []       # (shared name, x, y, z, yaw, drawn far away)
         self.signs = []       # (label, x, y, z): sign labels
         self.decals = []      # dicts (k_decal), checked and baked in emit
+        self.graffiti = []    # (line, texture, at, face): cut in in emit
         self.name = None
         self.build(items)
 
@@ -1272,6 +1290,17 @@ class Level:
             line=it.line, tex=tex, pal=pal, n=n, w=w, h=h, face=face,
             hw=hw, hh=hh, rc=rc, rs=rs,
             c=[c[i] + n[i] * DECAL_LIFT for i in range(3)], u=u, v=v))
+
+    def k_graffiti(self, it):
+        tex = it.get('tex', required=True)
+        if tex not in TEXINFO or TEXINFO[tex][5] is None:
+            raise LevelError(f"line {it.line}: unknown graffiti texture {tex!r} "
+                             f"(tools/gen-textures.py GRAFFITI)")
+        face = it.get('face', required=True)
+        if face not in 'nesw' or len(face) != 1:
+            raise LevelError(f"line {it.line}: face= must be n, e, s or w")
+        at = it.nums('at', 3, required=True)
+        self.graffiti.append((it.line, tex, tuple(at), face))
 
     def resolve_game(self):
         self.area_rows = []
@@ -2277,6 +2306,7 @@ def emit_level(lv, out, mesh_names):
             m.floor = True
             by_chunk.setdefault(chunk_of((fx0 + fx1) / 2, (fz0 + fz1) / 2),
                                 []).insert(0, (m, m))
+    cut_graffiti(lv)
     # Bake vertex colours into every level mesh (near and far versions).
     solids = Solids(lv)
     lv.near_index()
@@ -2548,22 +2578,84 @@ def lum(c):
 UV_ONE = 8  # raster.h R_MESH_UV_ONE: stored texture coordinates per texel
 
 
-def tri_uv(pts, n, tex):
-    """Planar texture coordinates (texels) of a triangle's corners: the
-    plane of its normal's largest axis (tops: x, z; walls: along the wall
-    and down, so courses run level), anchored at the world's origin so
-    coplanar neighbours line up, at the texture's texels per metre; then
-    moved by whole textures so the smallest are in 0 .. size."""
-    _, size, k, _, _ = TEXINFO[tex]
+def wall_uv(p, n, k):
+    """A point's planar texture coordinates (texels, before wrapping) on a
+    surface of normal n: the plane of the normal's largest axis (tops: x,
+    z; walls: u to the right as seen from in front, v down, so courses
+    run level and lettering reads the right way round), anchored at the
+    world's origin so coplanar neighbours line up."""
     ax = max(range(3), key=lambda i: abs(n[i]))
     if ax == 1:
-        uv = [(p[0] * k, p[2] * k) for p in pts]
-    elif ax == 0:
-        uv = [(p[2] * k, -p[1] * k) for p in pts]
-    else:
-        uv = [(p[0] * k, -p[1] * k) for p in pts]
-    su = math.floor(min(u for u, _ in uv) / size) * size
-    sv = math.floor(min(v for _, v in uv) / size) * size
+        return p[0] * k, p[2] * k
+    if ax == 0:
+        return (-p[2] if n[0] > 0 else p[2]) * k, -p[1] * k
+    return (p[0] if n[2] > 0 else -p[0]) * k, -p[1] * k
+
+
+def cut_graffiti(lv):
+    """Graffiti (`graffiti` items): each is a wall texture's variant with
+    paint on it (tools/gen-textures.py GRAFFITI), w x h texels, so it
+    covers one cell of a w x h grid over the wall's own texture
+    coordinates (wall_uv): the cell holding `at`. That cell is cut out of
+    the wall's polygons (on that face's plane, with that texture) and
+    takes the variant, which lines up with the plain wall round it. The
+    far (LOD) versions stay plain. Once per level."""
+    if getattr(lv, 'graffiti_cut', False):
+        return
+    lv.graffiti_cut = True
+    normals = Level.DECAL_NORMALS
+    for line, tex, at, face in lv.graffiti:
+        _, (gw, gh), k, _, _, wall = TEXINFO[tex]
+        n = normals[face]
+        ax = 0 if n[0] else 2
+        u0, v0 = wall_uv(at, n, k)
+        cu, cv = math.floor(u0 / gw), math.floor(v0 / gh)
+        # the cell in world terms: along the wall (coordinate `along`) and up
+        sgn = (-1 if n[0] > 0 else 1) if ax == 0 else (1 if n[2] > 0 else -1)
+        along = 2 if ax == 0 else 0
+        a0, a1 = sorted((cu * gw / (sgn * k), (cu + 1) * gw / (sgn * k)))
+        y0, y1 = -(cv + 1) * gh / k, -cv * gh / k
+
+        def on_face(pts, t):
+            if t != wall:
+                return False
+            m = unit(poly_normal(pts))
+            return (sum(m[i] * n[i] for i in range(3)) > 0.999 and
+                    all(abs(q[ax] - at[ax]) < 0.02 for q in pts))
+        hit = False
+        for mesh, _ in lv.meshes:
+            if not any(on_face(p[0], p[3]) for p in mesh.polys):
+                continue
+            for c, d in ((a0, 1), (a1, 1)):
+                p0 = [0.0, 0.0, 0.0]
+                p0[along] = c
+                nn = [0.0, 0.0, 0.0]
+                nn[along] = d
+                mesh.split(tuple(p0), tuple(nn), pick=on_face)
+            for c in (y0, y1):
+                mesh.split((0.0, c, 0.0), (0.0, 1.0, 0.0), pick=on_face)
+            for poly in mesh.polys:
+                pts = poly[0]
+                if not on_face(pts, poly[3]):
+                    continue
+                cx = sum(q[along] for q in pts) / len(pts)
+                cy = sum(q[1] for q in pts) / len(pts)
+                if a0 < cx < a1 and y0 < cy < y1:
+                    poly[3] = tex
+                    hit = True
+        if not hit:
+            raise LevelError(f"line {line}: graffiti {tex} isn't on a {wall} wall "
+                             f"facing {face} at {at}")
+
+
+def tri_uv(pts, n, tex):
+    """Planar texture coordinates (texels) of a triangle's corners
+    (wall_uv) at the texture's texels per metre, moved by whole textures
+    so the smallest are in 0 .. its width / height."""
+    _, (sw, sh), k = TEXINFO[tex][:3]
+    uv = [wall_uv(p, n, k) for p in pts]
+    su = math.floor(min(u for u, _ in uv) / sw) * sw
+    sv = math.floor(min(v for _, v in uv) / sh) * sh
     return [(u - su, v - sv) for u, v in uv]
 
 
@@ -2575,7 +2667,7 @@ def tri_texture(t):
     pts, col, cc, tex = t
     if tex is None:
         return (255, 0), (0,) * 6
-    idx, _, _, base, _ = TEXINFO[tex]
+    idx, _, _, base = TEXINFO[tex][:4]
     if cc is not None:
         col = tuple(sum(c[i] for c in cc) / 3 for i in range(3))
     shade = gen_textures.shade_level(lum(col) / lum(base))

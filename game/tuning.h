@@ -369,8 +369,14 @@
  * distance, and never past the fog's start), in their flat average colour
  * beyond. */
 #define TEX_FAR 16.0f
+/* Mip levels (raster.h r_camera_t.tex_lod_bias, tex_dither): each
+ * textured row takes the level of its texel density plus TEX_LOD_BIAS
+ * (levels; > 0 blurrier, steadier); TEX_LOD_DITHER 1 mixes neighbouring
+ * levels by rows where they meet. */
+#define TEX_LOD_BIAS 0.25f
+#define TEX_LOD_DITHER 0
 
-/* Decals (posters, graffiti, stains) are drawn within DECAL_DIST m of the
+/* Decals (posters, stickers, stains) are drawn within DECAL_DIST m of the
  * eye (and inside the fog), and a decal of bounding radius r only within
  * r * DECAL_DIST_PER_M m: beyond that it'd be a pixel or two. */
 #define DECAL_DIST 24.0f
@@ -429,6 +435,11 @@
 /* Scanlines in the 2x scale-up: every second panel row is dimmed by
  * VHS_SCANLINE quarters (0 = off, 1 = 25%, 2 = 50%, 3 = 75%). */
 #define VHS_SCANLINE 1
+/* Horizontal softening, as tape smears along a line: each pixel blended
+ * with its left and right neighbours, VHS_SOFTEN 1: 1/8 of each, 2: 1/4
+ * of each (0 = off); softens jagged edges and texel steps. Overlays (HUD,
+ * text) stay crisp. */
+#define VHS_SOFTEN 1
 /* Tracking wobble: in each VHS_WOBBLE_EVERY-second window there is a
  * VHS_WOBBLE_CHANCE (0..1) of one glitch lasting VHS_WOBBLE_TIME s: a
  * band of VHS_WOBBLE_ROWS rows rolls up the screen, its rows shifted

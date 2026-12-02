@@ -39,6 +39,11 @@ static const r_surftex_t *s_surftex;
 static int s_n_surftex;
 static float s_tex_far; /* this frame's: min(tex_far, fog_start), 0 none */
 static float s_tex_slab = R_TEX_SLAB; /* r_debug_tex_slab */
+static bool s_tex_mark; /* r_debug_tex_mark */
+static const color_t k_tex_mark[16] = {
+    R_TEX_MARK, R_TEX_MARK, R_TEX_MARK, R_TEX_MARK, R_TEX_MARK, R_TEX_MARK,
+    R_TEX_MARK, R_TEX_MARK, R_TEX_MARK, R_TEX_MARK, R_TEX_MARK, R_TEX_MARK,
+    R_TEX_MARK, R_TEX_MARK, R_TEX_MARK, R_TEX_MARK};
 
 static stri_t s_tris[R_MAX_TRIS];
 static uint8_t s_tri_y0[R_MAX_TRIS], s_tri_y1[R_MAX_TRIS]; /* pixel rows */
@@ -420,6 +425,38 @@ static __attribute__((noinline)) uint32_t decal_row_darken(
   return decal_row(zp, cp, n, z, dzdx, uv, duv, d, bias, true);
 }
 
+/* Mip levels: texture coordinate units per texel at level k (level k's
+ * texels are 2^k of level 0's). */
+static const float k_uv_one[R_TEX_LEVELS] = {
+    (float)(1 << UV_FRAC), (float)(1 << UV_FRAC) / 2, (float)(1 << UV_FRAC) / 4,
+    (float)(1 << UV_FRAC) / 8, (float)(1 << UV_FRAC) / 16,
+    (float)(1 << UV_FRAC) / 32};
+/* This frame's: twice the level bias, plus 1 (rounding) unless dithered;
+ * and the dither's thresholds by row (a 4-row ordered dither, x2). */
+static float s_lod_bias2;
+static bool s_lod_dither;
+static const float k_lod_dither2[4] = {0.25f, 1.25f, 0.75f, 1.75f};
+
+/* The mip level (0 .. nlev - 1) for a squared texel density r2 (texels
+ * per pixel, squared) on row py: log2(r2) / 2 + bias, rounded, or with
+ * the dither, rounded up past a threshold that varies by row. log2 is
+ * the float's exponent plus its mantissa (a straight line between powers
+ * of two): exact bits, cheap. */
+static inline int mip_level(float r2, int py, int nlev) {
+  union {
+    float f;
+    uint32_t u;
+  } b = {r2};
+  const float lg2 = (float)((int)(b.u >> 23) - 127) +
+                    (float)(b.u & 0x7FFFFFu) * (1.0f / 8388608.0f);
+  float t = lg2 + s_lod_bias2; /* twice the level, biased */
+  if (s_lod_dither) t += k_lod_dither2[py & 3];
+  int l = (int)floorf(t * 0.5f);
+  if (l < 0) l = 0;
+  if (l > nlev - 1) l = nlev - 1;
+  return l;
+}
+
 /* One row of a textured surface triangle, n pixels from zp / cp: depth z
  * (stepping by dzdx, tested and written as a flat pixel's), texture
  * coordinates u, v in 1/2^UV_FRAC texel (stepping by du, dv; wrapped to
@@ -429,11 +466,11 @@ static __attribute__((noinline)) uint32_t decal_row_darken(
 static __attribute__((noinline)) uint32_t tex_row(
     uint16_t *zp, color_t *cp, int n, float z, float dzdx, uint32_t u,
     uint32_t du, uint32_t v, uint32_t dv, const uint8_t *tex,
-    const color_t *pal, unsigned log2) {
+    const color_t *pal, unsigned wlog2, unsigned hlog2) {
   const float zmax = s_zmax, depth_scale = s_depth_scale;
-  const unsigned rs = UV_FRAC - (log2 - 1u);
-  const uint32_t rmask = ((1u << log2) - 1u) << (log2 - 1u);
-  const uint32_t cmask = (1u << (log2 - 1u)) - 1u;
+  const unsigned rs = UV_FRAC - (wlog2 - 1u);
+  const uint32_t rmask = ((1u << hlog2) - 1u) << (wlog2 - 1u);
+  const uint32_t cmask = (1u << (wlog2 - 1u)) - 1u;
   uint32_t written = 0;
   for (int i = 0; i < n; i++, z += dzdx, u += du, v += dv) {
     const float zc = z < zmax ? z : zmax;
@@ -668,7 +705,7 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
     s0 = sk[0];
     t0 = tk[0];
     stx = &s_surftex[sh->tt->tex];
-    tpal = stx->pals + sh->tt->shade * 16;
+    tpal = s_tex_mark ? k_tex_mark : stx->pals + sh->tt->shade * 16;
     s_stats.t_fills++;
   }
   if (sh->dt) {
@@ -742,7 +779,26 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
       const float za = zrow + dzdx * (float)k0, zb = zrow + dzdx * (float)k1;
       const float ia = 1.0f / (za > 1e-6f ? za : 1e-6f);
       const float ib = 1.0f / (zb > 1e-6f ? zb : 1e-6f);
-      const float one = (float)(1 << UV_FRAC);
+      /* Mip level: the texel density at the row's middle (u, v there
+       * and their derivatives across and down: S = u / w is a plane,
+       * so du/dx = (dS/dx - u dz/dx) / z, z = 1/w), the larger way. */
+      const float zm = 0.5f * (za + zb);
+      const float im = 1.0f / (zm > 1e-6f ? zm : 1e-6f);
+      const float oxm = 0.5f * (oxa + oxb);
+      const float um = (s0 + gsx * oxm + gsy * oy) * im;
+      const float vm = (t0 + gtx * oxm + gty * oy) * im;
+      const float dux = (gsx * (float)SUBPIX - um * dzdx) * im;
+      const float dvx = (gtx * (float)SUBPIX - vm * dzdx) * im;
+      const float duy = (gsy * (float)SUBPIX - um * dzdy) * im;
+      const float dvy = (gty * (float)SUBPIX - vm * dzdy) * im;
+      const float rx = dux * dux + dvx * dvx, ry = duy * duy + dvy * dvy;
+      const int lvl = mip_level(rx > ry ? rx : ry, py, stx->nlev);
+      unsigned lw = stx->wlog2 - (unsigned)lvl, lh = stx->hlog2 - (unsigned)lvl;
+      if (lvl > 0 && lvl == stx->nlev - 1) lw = lh = 1; /* 2x2: the average */
+      const unsigned nb = stx->wlog2 + stx->hlog2 + 1u;
+      const uint8_t *texels =
+          stx->texels + ((1u << nb) - (1u << (nb - 2u * (unsigned)lvl))) / 3u;
+      const float one = k_uv_one[lvl];
       const float ua = (s0 + gsx * oxa + gsy * oy) * ia * one;
       const float va = (t0 + gtx * oxa + gty * oy) * ia * one;
       const float ub = (s0 + gsx * oxb + gsy * oy) * ib * one;
@@ -753,7 +809,8 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
       const int32_t dv = (int32_t)floorf((vb - va) * kn + 0.5f);
       t_written += tex_row(&s_band_z[off + px], &s_band_px[off + px], n, za,
                            dzdx, (uint32_t)iu, (uint32_t)du, (uint32_t)iv,
-                           (uint32_t)dv, stx->texels, tpal, stx->log2);
+                           (uint32_t)dv, texels, tpal, lw, lh);
+      s_stats.t_level_sum += (uint32_t)lvl;
       s_stats.t_rows++;
       s_stats.t_scanned += (uint32_t)n;
       covered += (uint32_t)n;
@@ -1134,7 +1191,8 @@ static void draw_piece(const tvert_t *v, int n, bool textured, uint8_t tex,
     Y[i] = snap((1.0f - poly[i].y * iw) * (0.5f * FB_H));
     IW[i] = iw;
   }
-  const float size = (float)(1 << s_surftex[tex].log2);
+  const float size_u = (float)(1 << s_surftex[tex].wlog2),
+              size_v = (float)(1 << s_surftex[tex].hlog2);
   const color_t flat3[3] = {flat, flat, flat};
   bool fog = false;
   if (!textured)
@@ -1157,7 +1215,8 @@ static void draw_piece(const tvert_t *v, int n, bool textured, uint8_t tex,
       if (uv[k[j]][0] < umin) umin = uv[k[j]][0];
       if (uv[k[j]][1] < vmin) vmin = uv[k[j]][1];
     }
-    const float su = floorf(umin / size) * size, sv = floorf(vmin / size) * size;
+    const float su = floorf(umin / size_u) * size_u,
+                sv = floorf(vmin / size_v) * size_v;
     ttri_t *tt = &s_ttris[s_n_ttris];
     bool fits = true;
     for (int j = 0; j < 3; j++) {
@@ -1255,6 +1314,8 @@ void r_begin(const r_camera_t *cam) {
                   ? (cam->tex_far < cam->fog_start ? cam->tex_far
                                                    : cam->fog_start)
                   : 0.0f;
+  s_lod_dither = cam->tex_dither != 0;
+  s_lod_bias2 = 2.0f * cam->tex_lod_bias + (s_lod_dither ? 0.0f : 1.0f);
   s_n_tex_planes = 0;
   for (float w = s_tex_far; w > cam->near && s_n_tex_planes < TEX_PLANES_MAX;
        w /= s_tex_slab)
@@ -1293,6 +1354,7 @@ static bool sphere_outside(vec3_t center, float r) {
 }
 
 void r_debug_tex_slab(float ratio) { s_tex_slab = ratio; }
+void r_debug_tex_mark(bool on) { s_tex_mark = on; }
 
 void r_set_surface_textures(const r_surftex_t *tex, int n) {
   s_surftex = tex;

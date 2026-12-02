@@ -4,49 +4,68 @@
 
 #include <stdint.h>
 
-/* Surface textures (game/texcache.c copies them to RAM): 2^log2
- * texels a side, 4 bits a texel (two to a byte, the left one in the
- * low nibble), rows of w/2 bytes; texels pick from palette `pal`
- * (RGB888, 16 colours). Level meshes name them by index (mesh_t.tmat). */
+/* Surface textures: 2^wlog2 x 2^hlog2 texels, 4 bits a texel (two to
+ * a byte, the left one in the low nibble), rows of w/2 bytes; texels
+ * pick from palette `pal` (RGB888, 16 colours). Each is followed by
+ * its mip levels, halving down to a smaller side of 4, then a 2x2
+ * level of its average colour: nlev levels in all, level k at byte
+ * ((2 << n) - (2 << (n - 2k))) / 3, n = wlog2 + hlog2. `ram`:
+ * game/texcache.c copies it to RAM (graffiti variants, drawn on few
+ * pixels, are read from flash). Level meshes name them by index
+ * (mesh_t.tmat). */
 typedef struct {
   const uint8_t *texels;
-  uint8_t log2, pal;
+  uint8_t wlog2, hlog2, nlev, pal, ram;
 } tex_def_t;
 
 enum {
-  TEX_ASPHALT = 0, /* 32x32 */
-  TEX_ROAD_WORN = 1, /* 32x32 */
-  TEX_LANE = 2, /* 16x16 */
-  TEX_SIDEWALK = 3, /* 32x32 */
-  TEX_PAVERS = 4, /* 32x32 */
-  TEX_GRANITE = 5, /* 32x32 */
-  TEX_SLATE = 6, /* 32x32 */
-  TEX_CONCRETE = 7, /* 32x32 */
-  TEX_CONCRETE_GRIME = 8, /* 32x32 */
-  TEX_PARKCONCRETE = 9, /* 32x32 */
-  TEX_PARKCONCRETE_GRIME = 10, /* 32x32 */
-  TEX_BRICK = 11, /* 32x32 */
-  TEX_BRICK_GRIME = 12, /* 32x32 */
-  TEX_BLDGBRICK = 13, /* 32x32 */
-  TEX_RAMP = 14, /* 32x32 */
-  TEX_WOOD = 15, /* 16x16 */
-  TEX_METAL = 16, /* 16x16 */
-  TEX_PAINT_YELLOW = 17, /* 16x16 */
-  TEX_PAINT_RED = 18, /* 16x16 */
-  TEX_PAINT_BLUE = 19, /* 16x16 */
-  TEX_GRASS = 20, /* 16x16 */
-  TEX_EARTH = 21, /* 16x16 */
-  TEX_ROOF = 22, /* 16x16 */
-  TEX_PLASTER = 23, /* 16x16 */
-  TEX_PANELS = 24, /* 32x32 */
-  TEX_STUCCO = 25, /* 16x16 */
-  TEX_LEAVES = 26, /* 16x16 */
-  TEX_BARK = 27, /* 16x16 */
-  TEX_GLASS = 28, /* 16x16 */
-  TEX_COUNT = 29
+  TEX_ASPHALT = 0, /* 32x32, 5 levels */
+  TEX_ROAD_WORN = 1, /* 32x32, 5 levels */
+  TEX_LANE = 2, /* 16x16, 4 levels */
+  TEX_SIDEWALK = 3, /* 32x32, 5 levels */
+  TEX_PAVERS = 4, /* 32x32, 5 levels */
+  TEX_GRANITE = 5, /* 32x32, 5 levels */
+  TEX_SLATE = 6, /* 32x32, 5 levels */
+  TEX_CONCRETE = 7, /* 32x32, 5 levels */
+  TEX_CONCRETE_GRIME = 8, /* 32x32, 5 levels */
+  TEX_PARKCONCRETE = 9, /* 32x32, 5 levels */
+  TEX_PARKCONCRETE_GRIME = 10, /* 32x32, 5 levels */
+  TEX_BRICK = 11, /* 32x32, 5 levels */
+  TEX_BRICK_GRIME = 12, /* 32x32, 5 levels */
+  TEX_BLDGBRICK = 13, /* 32x32, 5 levels */
+  TEX_RAMP = 14, /* 32x32, 5 levels */
+  TEX_WOOD = 15, /* 16x16, 4 levels */
+  TEX_METAL = 16, /* 16x16, 4 levels */
+  TEX_PAINT_YELLOW = 17, /* 16x16, 4 levels */
+  TEX_PAINT_RED = 18, /* 16x16, 4 levels */
+  TEX_PAINT_BLUE = 19, /* 16x16, 4 levels */
+  TEX_GRASS = 20, /* 16x16, 4 levels */
+  TEX_EARTH = 21, /* 16x16, 4 levels */
+  TEX_ROOF = 22, /* 16x16, 4 levels */
+  TEX_PLASTER = 23, /* 16x16, 4 levels */
+  TEX_PANELS = 24, /* 32x32, 5 levels */
+  TEX_STUCCO = 25, /* 16x16, 4 levels */
+  TEX_LEAVES = 26, /* 16x16, 4 levels */
+  TEX_BARK = 27, /* 16x16, 4 levels */
+  TEX_GLASS = 28, /* 16x16, 4 levels */
+  TEX_PANELS_TAG = 29, /* 32x32, 5 levels */
+  TEX_PANELS_THROW = 30, /* 32x32, 5 levels */
+  TEX_PANELS_MO = 31, /* 32x32, 5 levels */
+  TEX_STUCCO_TAG = 32, /* 64x32, 5 levels */
+  TEX_STUCCO_THROW = 33, /* 64x32, 5 levels */
+  TEX_PLASTER_TAG = 34, /* 32x32, 5 levels */
+  TEX_BLDGBRICK_THROW = 35, /* 64x64, 6 levels */
+  TEX_BLDGBRICK_TAGS = 36, /* 64x64, 6 levels */
+  TEX_PARK_THROW = 37, /* 64x32, 5 levels */
+  TEX_PARK_TAG = 38, /* 64x32, 5 levels */
+  TEX_SLATE_TAGS = 39, /* 64x32, 5 levels */
+  TEX_GRANITE_TAG = 40, /* 32x32, 5 levels */
+  TEX_BRICK_MO = 41, /* 64x64, 6 levels */
+  TEX_COUNT = 42
 };
+#define TEX_PLAIN_COUNT 29 /* then the graffiti variants */
 #define TPAL_COUNT 25
-#define TEX_TEXEL_BYTES 9472 /* all textures' texels */
+#define TEX_RAM_BYTES 12610 /* texels (all levels) copied to RAM */
 #define TEX_SHADES 16 /* pre-darkened palettes per texture */
 #define TEX_SHADE0 0.2f /* level k: TEX_SHADE0 + k TEX_SHADE_STEP */
 #define TEX_SHADE_STEP 0.06f

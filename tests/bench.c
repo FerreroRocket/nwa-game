@@ -4,12 +4,16 @@
  *
  *   build/test/bench [LEVEL] [--csv FILE] [--camcorder] [--around FRAME]...
  *                    [--no-adapt] [--oracle FRAME]... [--no-pvs] [--lod K]
- *                    [--no-tex] [--tex-far K] [--slab R]
+ *                    [--no-tex] [--tex-far K] [--slab R] [--mip BIAS DITHER]
+ *   build/test/bench [LEVEL] --shimmer [--dump DIR] [--mip BIAS DITHER]
+ *   build/test/bench [LEVEL] --shot EX,EY,EZ LX,LY,LZ OUT.ppm [--camcorder]
  *
  * --no-pvs draws every chunk the frustum lets through; --lod K scales
  * every LOD distance; --no-tex draws every surface flat, --tex-far K
- * scales TEX_FAR, --slab R sets the textured cut planes' depth ratio
- * (experiments). Textured surfaces' costs (k_tex_cycles, k_tex_device)
+ * scales TEX_FAR, --slab R sets the textured cut planes' depth ratio,
+ * --mip the mip level bias and dither (tuning.h TEX_LOD_*). --shimmer
+ * measures texture flicker on slow camera moves (see shimmer()); --shot
+ * saves one view (experiments). Textured surfaces' costs (k_tex_cycles, k_tex_device)
  * are estimates, not yet fitted to the calculator.
  *
  * The renderer and the park count their work (raster.h r_stats_t,
@@ -57,6 +61,7 @@
 #include "../game/park.h"
 #include "../game/perf.h"
 #include "../game/render/raster.h"
+#include "../game/tuning.h"
 
 #define BENCH_LIMIT_MS 33.0
 #define PUSH_MS 6.5      /* measured on the N0120, any scene */
@@ -107,8 +112,13 @@ static const model_t k_cycles = {
      * table lookups, the scanline's dimming, two 32-bit stores, the
      * loop), no spills; taken as 1 cycle each (no dual issue counted).
      * Before 2026-12-02 it was a 20-instruction filter pass in place,
-     * then the backend's scale-up and an 11-instruction scanline. */
-    25,
+     * then the backend's scale-up and an 11-instruction scanline. Plus
+     * the horizontal softening (camcorder.c soften_row, VHS_SOFTEN,
+     * 2026-12-02): two pixels a word, packed-RGB565 averages (4
+     * instructions each, 3 a word at strength 1, 2 at 2), the neighbour
+     * words assembled, a load and a store: 35 instructions per 4 pixels
+     * at strength 1 (-Os), ~27 at 2 */
+    25 + (VHS_SOFTEN == 1 ? 9 : VHS_SOFTEN == 2 ? 7 : 0),
     /* fx_rows: per row: the row's hash, up to 31 vignette spans (a call
      * and setup each), the overlay mask's 20 bytes checked */
     550,
@@ -225,20 +235,24 @@ static const tex_model_t k_tex_cycles = {
      * gradients, the palette at the shade level */
     80,
     /* rows: u and v at both ends (4 plane evaluations, 3 reciprocals),
-     * the steps, rounded; the call to tex_row and its masks */
-    70,
+     * the steps, rounded; the call to tex_row and its masks (70); the mip
+     * level (2026-12-02): u, v and their derivatives at the row's middle
+     * (a reciprocal, ~14 multiply-adds), the log2 from the float's bits,
+     * the level's offset and masks (+50) */
+    120,
     /* written: on top of a flat unfogged pixel: the texel (shifts, masks,
      * a byte load, the nibble), the palette load: ~10 instructions */
     10,
 };
 /* On the calculator (us), by the device fit's ratios: a piece costs about
  * what a tested triangle does in XF; a textured row a flat one's plus its
- * ends' coordinates (3 divides); a texel + palette pixel ~10 cycles at the
+ * ends' coordinates (3 divides), 0.5 us, and the mip level (+50 cycles,
+ * scaled like the rest: +0.36); a texel + palette pixel ~10 cycles at the
  * pixel loops' rate. */
 typedef struct {
   double src_us, piece_us, fill_us, row_us, px_us;
 } tex_device_t;
-static const tex_device_t k_tex_device = {1.5, 3.2, 0.8, 0.5, 0.035};
+static const tex_device_t k_tex_device = {1.5, 3.2, 0.8, 0.86, 0.035};
 
 /* --------------------------------------------------- platform stubs ---- */
 
@@ -519,10 +533,135 @@ static void oracle(const model_t *m, double scale, const level_t *lv) {
   game_debug_chunk_filter(NULL);
 }
 
+/* --shimmer: how much textured surfaces flicker. Slow camera moves in the
+ * plaza (a pan, a dolly), each frame rendered again with its textured
+ * pixels marked (r_debug_tex_mark). Prints the mean absolute change
+ * between consecutive frames (0..255 a channel, averaged over R, G, B)
+ * over the pixels textured in both: lower is steadier. */
+static color_t s_shim[3][FB_H][FB_W]; /* two frames, and the flat one */
+static uint8_t s_shim_mask[2][FB_H][FB_W]; /* textured pixels */
+static bool s_shim_tex = true;
+static void shim_view(const float e[3], const float l[3], int slot) {
+  game_debug_frame_time(0);
+  game_debug_view(e, l);
+  game_render();
+  memcpy(s_shim[slot], s_fb, sizeof s_fb);
+  r_debug_tex_mark(true);
+  game_render();
+  memcpy(s_shim[2], s_fb, sizeof s_fb);
+  r_debug_tex_mark(false);
+}
+static void shim_take(const float e[3], const float l[3], int slot) {
+  shim_view(e, l, slot);
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++)
+      s_shim_mask[slot][y][x] = s_shim[2][y][x] == R_TEX_MARK;
+}
+static double shim_diff(int a, int b, double *frac) {
+  double sum = 0;
+  long n = 0;
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) {
+      if (!s_shim_mask[a][y][x] || !s_shim_mask[b][y][x]) continue;
+      const color_t p = s_shim[a][y][x], q = s_shim[b][y][x];
+      const int dr = abs((int)((p >> 11) & 31) - (int)((q >> 11) & 31)) * 255 / 31;
+      const int dg = abs((int)((p >> 5) & 63) - (int)((q >> 5) & 63)) * 255 / 63;
+      const int db = abs((int)(p & 31) - (int)(q & 31)) * 255 / 31;
+      sum += (dr + dg + db) / 3.0;
+      n++;
+    }
+  *frac = (double)n / (FB_W * FB_H);
+  return n ? sum / n : 0;
+}
+/* --shot EX,EY,EZ LX,LY,LZ OUT.ppm: one view of the level (eye, look-at
+ * point) saved as a PPM, textured as the game draws it. */
+static void write_ppm(const char *path, color_t fb[FB_H][FB_W]) {
+  FILE *o = fopen(path, "wb");
+  if (!o) return;
+  fprintf(o, "P6 %d %d 255\n", FB_W, FB_H);
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) {
+      const color_t c = fb[y][x];
+      const unsigned char px[3] = {(unsigned char)(((c >> 11) & 31) * 255 / 31),
+                                   (unsigned char)(((c >> 5) & 63) * 255 / 63),
+                                   (unsigned char)((c & 31) * 255 / 31)};
+      fwrite(px, 1, 3, o);
+    }
+  fclose(o);
+}
+static int shot(const char *level, const char *eye, const char *look,
+                const char *out) {
+  float e[3], l[3];
+  if (sscanf(eye, "%f,%f,%f", &e[0], &e[1], &e[2]) != 3 ||
+      sscanf(look, "%f,%f,%f", &l[0], &l[1], &l[2]) != 3)
+    return 2;
+  game_init(0);
+  game_set_camcorder(s_camcorder);
+  game_debug_fly(level);
+  game_debug_textures(s_shim_tex);
+  game_debug_frame_time(0);
+  game_debug_view(e, l);
+  game_render();
+  write_ppm(out, s_fb);
+  return 0;
+}
+
+static int shimmer(const char *level, const char *dump) {
+  game_init(0);
+  game_debug_textures(s_shim_tex);
+  game_set_camcorder(false);
+  game_debug_fly(level);
+  /* Pan: standing in the plaza, eye 1.7 m up, looking 10 m ahead and
+   * down at the ground, turning 0.25 degrees a frame (7.5 deg/s). */
+  double pan = 0, pan_frac = 0, dolly = 0, dolly_frac = 0;
+  int np = 0, nd = 0;
+  for (int f = 0; f <= 240; f++) {
+    const float a = (float)((-30.0 + 0.25 * f) * 3.14159265 / 180.0);
+    const float e[3] = {-14.0f, 1.7f, 22.0f};
+    const float l[3] = {e[0] + 10.0f * m_sinf(a), 0.0f, e[2] - 10.0f * m_cosf(a)};
+    shim_take(e, l, f & 1);
+    if (dump && f % 40 == 0) {
+      char path[512];
+      snprintf(path, sizeof path, "%s/pan_%03d.ppm", dump, f);
+      write_ppm(path, s_shim[f & 1]);
+    }
+    if (f) {
+      double fr;
+      pan += shim_diff(0, 1, &fr);
+      pan_frac += fr;
+      np++;
+    }
+  }
+  /* Dolly: walking north across the plaza at 1.5 m/s (5 cm a frame),
+   * eye 2.5 m up, looking 12 m ahead at the ground. */
+  for (int f = 0; f <= 120; f++) {
+    const float e[3] = {4.0f, 2.5f, 24.0f - 0.05f * (float)f};
+    const float l[3] = {e[0], 0.0f, e[2] - 12.0f};
+    shim_take(e, l, f & 1);
+    if (f) {
+      double fr;
+      dolly += shim_diff(0, 1, &fr);
+      dolly_frac += fr;
+      nd++;
+    }
+  }
+  printf("shimmer %s: mean abs change of textured pixels between frames "
+         "(0..255; lower = steadier)\n", level);
+  printf("  slow pan   %.2f  (%d frame pairs, %.0f%% of the screen textured)\n",
+         pan / np, np, 100.0 * pan_frac / np);
+  printf("  slow dolly %.2f  (%d frame pairs, %.0f%% of the screen textured)\n",
+         dolly / nd, nd, 100.0 * dolly_frac / nd);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   const char *level = "city", *csv = NULL;
   int around[8], n_around = 0, oracles[16], n_oracle = 0;
-  bool adapt = true, pvs = true, tex = true;
+  bool adapt = true, pvs = true, tex = true, shim = false;
+  float lod_bias = TEX_LOD_BIAS;
+  int lod_dither = TEX_LOD_DITHER;
+  const char *dump = NULL;
+  char **shot_args = NULL;
   float lod_k = 1.0f;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--csv") && i + 1 < argc) csv = argv[++i];
@@ -531,6 +670,17 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--oracle") && i + 1 < argc && n_oracle < 16)
       oracles[n_oracle++] = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--camcorder")) s_camcorder = true;
+    else if (!strcmp(argv[i], "--shimmer")) shim = true;
+    else if (!strcmp(argv[i], "--shot") && i + 3 < argc) {
+      shot_args = &argv[i + 1];
+      i += 3;
+    }
+    else if (!strcmp(argv[i], "--mip") && i + 2 < argc) {
+      lod_bias = (float)atof(argv[++i]);
+      lod_dither = atoi(argv[++i]);
+      game_debug_tex_lod(lod_bias, lod_dither);
+    }
+    else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump = argv[++i];
     else if (!strcmp(argv[i], "--no-adapt")) adapt = false;
     else if (!strcmp(argv[i], "--no-pvs")) pvs = false;
     else if (!strcmp(argv[i], "--no-tex")) tex = false;
@@ -541,6 +691,12 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--lod") && i + 1 < argc)
       lod_k = (float)atof(argv[++i]);
     else level = argv[i];
+  }
+  s_shim_tex = tex;
+  if (shot_args) return shot(level, shot_args[0], shot_args[1], shot_args[2]);
+  if (shim) {
+    s_shim_tex = tex;
+    return shimmer(level, dump);
   }
 
   /* The device scale: the lab's start view on the calculator (measured
