@@ -802,6 +802,15 @@
   36 / 24.9 before (its worst ran ~4 ms over the model's); if that gap
   holds, ~31 there, and the adaptive distance takes the rest (held at
   50% the model gains ~2 ms more at the worst frames).
+- 2026-12-02: **First device run after the pass** (page 1 only): worst
+  32 ms at frame 4919 (model 27.6 at 4920: the same burst, ~4.4 ms
+  over), average 22.7 ms over 5598 frames (model 20.5; was 24.9 on the
+  device), most triangles 925 (was 1017), draw distance down to 68%,
+  RAM 97/149 KB. Under 30 not reached yet. **Bug fixed:** LEFT/RIGHT (and
+  OK) did nothing on the report card: the card shows while the state is
+  still ST_FLY, and update_fly returned once the flight was done, so the
+  card's keys were never read (only BACK worked). Now update_fly hands
+  them to the card; the fly test turns the pages.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -833,7 +842,7 @@ mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 
 To do:
 - **Performance pass on the calculator:** run FLY-THROUGH TEST and send
-  pages 1-3 of its card (summary with the lowest draw distance; time by
+  pages 2-3 of its card (page 1: 32 / 22.7 ms, 68%; summary with the lowest draw distance; time by
   stage over the flight and round the worst frame; the 10 worst frames).
   Frame numbers now match `build/test/bench city --camcorder`. Check:
   worst under 30 ms; the PU stage (24 pushes of 5 rows: is it under the

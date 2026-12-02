@@ -501,6 +501,17 @@ static bool update_menu(buttons_t pressed) {
   return true;
 }
 
+/* The fly-through's report card: pages, then back to the title. (The card
+ * shows while the state is still ST_FLY, so update_fly calls this.) */
+static void fly_card_keys(buttons_t pressed) {
+  if (pressed & (BTN_OK | BTN_BACK)) {
+    quit_to_title();
+    return;
+  }
+  if (pressed & BTN_RIGHT) s.fly_page = (s.fly_page + 1) % FLY_PAGES;
+  if (pressed & BTN_LEFT) s.fly_page = (s.fly_page + FLY_PAGES - 1) % FLY_PAGES;
+}
+
 static void update_card(buttons_t pressed) {
   switch (s.card) {
     case CARD_INTRO:
@@ -519,10 +530,7 @@ static void update_card(buttons_t pressed) {
         s.state = ST_PLAY;
       break;
     case CARD_FLY:
-      if (pressed & (BTN_OK | BTN_BACK)) quit_to_title();
-      if (pressed & BTN_RIGHT) s.fly_page = (s.fly_page + 1) % FLY_PAGES;
-      if (pressed & BTN_LEFT)
-        s.fly_page = (s.fly_page + FLY_PAGES - 1) % FLY_PAGES;
+      fly_card_keys(pressed);
       break;
   }
 }
@@ -712,11 +720,14 @@ static void fly_at(const level_t *lv, float d, vec3_t *eye, vec3_t *look,
 }
 
 static void update_fly(buttons_t pressed) {
+  if (s.fly_done) {
+    fly_card_keys(pressed);
+    return;
+  }
   if (pressed & BTN_BACK) {
     quit_to_title();
     return;
   }
-  if (s.fly_done) return;
   /* The path advances TICKS_PER_FRAME ticks' worth a rendered frame,
    * however many ticks the calculator runs to catch up after a slow
    * frame: frame N of the report is the same view on the calculator as in
@@ -810,6 +821,7 @@ void game_debug_fly_view(float eye[3], float look[3]) {
   look[0] = s.fly_look.x, look[1] = s.fly_look.y, look[2] = s.fly_look.z;
 }
 bool game_debug_fly_done(void) { return s.fly_done; }
+int game_debug_fly_page(void) { return s.fly_page; }
 void game_debug_chunk_filter(const uint8_t *bits) { s_chunk_filter = bits; }
 void game_debug_pvs(bool on) { s_no_pvs = !on; }
 void game_debug_frame_time(int64_t us) { s.frame_us_override = us; }

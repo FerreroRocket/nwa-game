@@ -23,6 +23,8 @@ int game_marker(void);
  * has been flown. */
 void game_debug_fly(const char *level);
 bool game_debug_fly_done(void);
+/* The fly-through report card's page (0-based). */
+int game_debug_fly_page(void);
 /* The fly-through camera's eye and look-at point now. */
 void game_debug_fly_view(float eye[3], float look[3]);
 /* Draws only the level chunks whose bit is set (bit c of bits[c / 8]);

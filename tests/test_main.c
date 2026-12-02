@@ -2211,6 +2211,19 @@ static void test_title_and_pause(void) {
     frames++;
   }
   CHECK(game_debug_fly_done() && frames > 100);
+  /* The report card: LEFT/RIGHT turn its pages, OK goes to the title. */
+  CHECK(game_debug_fly_page() == 0);
+  game_frame(BTN_RIGHT);
+  game_frame(0);
+  CHECK(game_debug_fly_page() == 1);
+  game_frame(BTN_LEFT);
+  game_frame(0);
+  game_frame(BTN_LEFT);
+  game_frame(0);
+  CHECK(game_debug_fly_page() == 2);
+  game_frame(BTN_OK);
+  game_frame(0);
+  CHECK(game_state() == 0);
   park_set_level(&k_level_lab);
 }
 
