@@ -37,6 +37,7 @@ game/            all game code; platform-independent C11
   park.c         collision over the current level: exact colliders (box,
                  slope, quarter pipe, bowl corner), grind segments, all
                  looked up through the level's coarse grid
+  perf.c         frame time by stage (readout, fly-through report)
   challenge.c    gaps and challenge goals, checked each tick (lifts and
                  teleports are in game.c)
   save.c         save record (versioned, CRC) via platform_save_read/write

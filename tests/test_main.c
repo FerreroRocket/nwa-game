@@ -2196,12 +2196,14 @@ static void test_title_and_pause(void) {
   CHECK(game_state() == 0);
   game_update(0);
   CHECK(!game_update(BTN_BACK));
-  /* The fly-through runs to its end without input. */
+  /* The fly-through runs to its end without input. It advances a frame's
+   * worth per rendered frame, so render. */
   (game_init)(0);
   game_debug_fly("city");
   int frames = 0;
   while (!game_debug_fly_done() && frames < 12000) {
     game_frame(0);
+    game_render();
     frames++;
   }
   CHECK(game_debug_fly_done() && frames > 100);

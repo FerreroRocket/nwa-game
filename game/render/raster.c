@@ -1053,6 +1053,7 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
   if (band_h > R_BAND_H_MAX) band_h = R_BAND_H_MAX;
   const int n_bands = (FB_H + band_h - 1) / band_h;
   const int n = s_n_tris;
+  uint32_t t0 = platform_perf_micros();
 
   /* Stable counting sort by first band: s_order[s_band_first[b] ..
    * s_band_first[b + 1]) are the triangles starting in band b, in
@@ -1114,6 +1115,8 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
       fill_triangle(X, Y, t->iw, &sh, y0, y1);
     }
     /* Decals, over everything in the band. */
+    const uint32_t t1 = platform_perf_micros();
+    s_stats.us_raster += t1 - t0;
     for (int k = 0; k < s_n_dtris; k++) {
       const dtri_t *t = &s_dtris[k];
       if (t->y1 < y0 || t->y0 > y1) continue;
@@ -1123,8 +1126,11 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
       fill_triangle(X, Y, t->iw, &sh, y0, y1);
     }
 
+    const uint32_t t2 = platform_perf_micros();
+    s_stats.us_decals += t2 - t1;
     surface_t band = {s_band_px, y0, rows};
     emit(&band, ctx);
+    t0 = platform_perf_micros();
   }
 }
 

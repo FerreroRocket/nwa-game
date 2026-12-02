@@ -60,6 +60,7 @@
 #include "level.h"
 #include "meshes.h"
 #include "park.h"
+#include "perf.h"
 #include "render/raster.h"
 #include "render/text.h"
 #include "rig.h"
@@ -69,11 +70,6 @@
 #include "tuning.h"
 
 #define SKY RGB565(150, 190, 230)
-
-/* The readout averages this many frames. The calculator's clock ticks in
- * whole ms, so each band's push reads 0 or 1 ms; since pushes don't line up
- * with the ticks, the average over many is still right. */
-#define PERF_FRAMES 32
 
 /* Rows rasterised and pushed at a time. ALPHA cycles the listed heights
  * that fit the band buffers (R_BAND_H_MAX, FB_W * 4 B per row). 15 was
@@ -96,8 +92,10 @@ static const int k_band_heights[] = {8, 15, 20};
  * LIFT_SPEED m/s to its spawn. */
 #define LIFT_MAX_SPEED 1.5f
 #define LIFT_SPEED 5.0f
-/* Fly-through benchmark: speed along the level's fly path (m/s). */
+/* Fly-through benchmark: speed along the level's fly path (m/s); pages of
+ * its report card. */
 #define FLY_SPEED 9.0f
+#define FLY_PAGES 3
 /* Title screen: the camera circles the first spawn. */
 #define TITLE_ORBIT_R 15.0f
 #define TITLE_ORBIT_H 7.0f
@@ -145,18 +143,14 @@ static struct {
 
   /* Fly-through. */
   float fly_s;          /* m along the path */
-  uint32_t fly_frames;
-  uint32_t fly_worst_us, fly_worst_frame, fly_sum_us, fly_max_tris;
   vec3_t fly_eye, fly_look;
   bool fly_done;
+  int fly_page;         /* the report card's page */
+  int frame_ticks;      /* ticks run since the last render */
 
   int band_h;
   bool frame_open;     /* a tick ran since the last render */
   uint32_t perf_start; /* start of this frame's first game_update */
-  uint32_t push_acc;   /* this frame's display push so far */
-  uint32_t render_us[PERF_FRAMES]; /* updates + rasterise (excl. push) */
-  uint32_t push_us[PERF_FRAMES];
-  uint32_t perf_i;
 } s;
 
 /* Free skate from spawn i of level lv: the skater stands there, the camera
@@ -230,9 +224,9 @@ void game_init(uint32_t seed) {
   s.menu = MENU_TITLE;
   s.cursor = 0;
   s.band_h = BAND_H_DEFAULT > R_BAND_H_MAX ? R_BAND_H_MAX : BAND_H_DEFAULT;
-  for (int i = 0; i < PERF_FRAMES; i++) s.render_us[i] = s.push_us[i] = 0;
-  s.perf_i = 0;
+  perf_reset();
   s.frame_open = false;
+  s.frame_ticks = 0;
   s.perf_start = platform_perf_micros();
 }
 
@@ -361,8 +355,8 @@ static void start_fly(const level_t *lv) {
   start_session(lv, 0);
   s.state = ST_FLY;
   s.fly_s = 0.0f;
-  s.fly_frames = 0;
-  s.fly_worst_us = s.fly_worst_frame = s.fly_sum_us = s.fly_max_tris = 0;
+  s.fly_page = 0;
+  perf_fly_start();
   s.fly_done = lv->n_fly < 2;
   if (lv->n_fly) {
     s.fly_eye = v3(lv->fly[0].ex, lv->fly[0].ey, lv->fly[0].ez);
@@ -513,6 +507,9 @@ static void update_card(buttons_t pressed) {
       break;
     case CARD_FLY:
       if (pressed & (BTN_OK | BTN_BACK)) quit_to_title();
+      if (pressed & BTN_RIGHT) s.fly_page = (s.fly_page + 1) % FLY_PAGES;
+      if (pressed & BTN_LEFT)
+        s.fly_page = (s.fly_page + FLY_PAGES - 1) % FLY_PAGES;
       break;
   }
 }
@@ -707,9 +704,16 @@ static void update_fly(buttons_t pressed) {
     return;
   }
   if (s.fly_done) return;
-  bool end;
-  s.fly_s += FLY_SPEED * TICK_DT;
-  fly_at(s.lv, s.fly_s, &s.fly_eye, &s.fly_look, &end);
+  /* The path advances TICKS_PER_FRAME ticks' worth a rendered frame,
+   * however many ticks the calculator runs to catch up after a slow
+   * frame: frame N of the report is the same view on the calculator as in
+   * the bench (tests/bench.c). The extra ticks still cost their camera
+   * search. */
+  bool end = false;
+  if (s.frame_ticks <= TICKS_PER_FRAME) {
+    s.fly_s += FLY_SPEED * TICK_DT;
+    fly_at(s.lv, s.fly_s, &s.fly_eye, &s.fly_look, &end);
+  }
   /* The camera's collision search, as a chase camera there would run it
    * every tick (it's part of the frame's cost). */
   (void)cam_clear_view(s.fly_look, s.fly_eye);
@@ -719,14 +723,28 @@ static void update_fly(buttons_t pressed) {
   d.y = 0.0f;
   if (v3_length(d) > 0.1f) s.sk.fwd = v3_normalize(d);
   s.sk.pos = v3(s.fly_look.x, s.fly_look.y - CAM_LOOK_HEIGHT, s.fly_look.z);
-  if (end) s.fly_done = true;
+  if (end) {
+    s.fly_done = true;
+    perf_fly_end();
+  }
 }
 
+static bool update(buttons_t held);
+
 bool game_update(buttons_t held) {
+  const uint32_t t0 = platform_perf_micros();
   if (!s.frame_open) {
-    s.perf_start = platform_perf_micros();
+    s.perf_start = t0;
     s.frame_open = true;
+    s.frame_ticks = 0;
   }
+  s.frame_ticks++;
+  const bool keep = update(held);
+  perf_add(PS_UPDATE, platform_perf_micros() - t0);
+  return keep;
+}
+
+static bool update(buttons_t held) {
   buttons_t pressed = held & ~s.prev;
   s.prev = held;
   s.ticks++;
@@ -1124,19 +1142,36 @@ static char *put_str(char *buf, const char *str) {
   return buf;
 }
 
-/* Average of a PERF_FRAMES ring in us, written as ms with one decimal. */
-static char *put_ms(char *buf, const uint32_t us[PERF_FRAMES]) {
-  uint32_t sum = 0;
-  for (int i = 0; i < PERF_FRAMES; i++) sum += us[i];
-  uint32_t tenths = (sum / PERF_FRAMES + 50) / 100; /* 0.1 ms units */
+/* us written as ms with one decimal. */
+static char *put_ms(char *buf, uint32_t us) {
+  uint32_t tenths = (us + 50) / 100; /* 0.1 ms units */
   buf = put_uint(buf, tenths / 10);
   *buf++ = '.';
   return put_uint(buf, tenths % 10);
 }
 
+/* Right-aligned in `width` characters. */
+static char *put_uint_w(char *buf, uint32_t v, int width) {
+  char tmp[12];
+  char *e = put_uint(tmp, v);
+  for (int n = (int)(e - tmp); n < width; n++) *buf++ = ' ';
+  for (char *q = tmp; q < e; q++) *buf++ = *q;
+  return buf;
+}
+
+static char *put_ms_w(char *buf, uint32_t us, int width) {
+  char tmp[16];
+  char *e = put_ms(tmp, us);
+  for (int n = (int)(e - tmp); n < width; n++) *buf++ = ' ';
+  for (char *q = tmp; q < e; q++) *buf++ = *q;
+  return buf;
+}
+
 /* Debug readout, top left:
  *   FRAME 8.3 MS        updates + render + display push (average)
  *   REN 5.2 PUSH 3.1    the same split: everything but the push / the push
+ *   UP 1 XF 4 RA 9      by stage (perf.h): update, transform/clip, raster,
+ *   DE 0 FX 4 HU 0      decals, camcorder filter, HUD (ms, averages)
  *   SPD 6.2 M/S AIR     skater speed, GND (grounded) or AIR, FAKIE if
  *                       rolling tail first
  *   RE ON 6.2/8.0 +0.6  re-entry helper for the last air off a vertical
@@ -1148,20 +1183,29 @@ static char *put_ms(char *buf, const uint32_t us[PERF_FRAMES]) {
  *   173 TRI BAND 15     triangles drawn, band height in rows
  *   RAM 30/149 KB       static RAM / the app's RAM window (calculator only) */
 static void draw_debug(const surface_t *sf) {
-  enum { LINES = 7 };
+  enum { LINES = 9 };
   char text[LINES][32], *p;
-  uint32_t frame_us[PERF_FRAMES];
-  for (int i = 0; i < PERF_FRAMES; i++)
-    frame_us[i] = s.render_us[i] + s.push_us[i];
+  const uint32_t total = perf_avg_total(), push = perf_avg(PS_PUSH);
   p = put_str(text[0], "FRAME ");
-  p = put_ms(p, frame_us);
+  p = put_ms(p, total);
   p = put_str(p, " MS");
   *p = '\0';
   p = put_str(text[1], "REN ");
-  p = put_ms(p, s.render_us);
+  p = put_ms(p, total > push ? total - push : 0);
   p = put_str(p, " PUSH ");
-  p = put_ms(p, s.push_us);
+  p = put_ms(p, push);
   *p = '\0';
+  for (int line = 0; line < 2; line++) {
+    p = text[7 + line];
+    for (int k = 0; k < 3; k++) {
+      const int st = line * 3 + k;
+      if (k) *p++ = ' ';
+      p = put_str(p, k_perf_short[st]);
+      *p++ = ' ';
+      p = put_ms(p, perf_avg(st));
+    }
+    *p = '\0';
+  }
   uint32_t tenths = (uint32_t)(skater_speed(&s.sk) * 10.0f + 0.5f);
   p = put_str(text[2], "SPD ");
   p = put_uint(p, tenths / 10);
@@ -1218,20 +1262,24 @@ static void draw_debug(const surface_t *sf) {
     *p = '\0';
     lines = 7;
   }
+  /* The stage lines go under the first two. */
+  const char *order[LINES] = {text[0], text[1], text[7], text[8], text[2],
+                              text[3], text[4], text[5], text[6]};
+  lines += 2;
 
   int w = 0;
   for (int i = 0; i < lines; i++) {
-    int wi = text_width(text[i]);
+    int wi = text_width(order[i]);
     if (wi > w) w = wi;
   }
   const int pitch = TEXT_GLYPH_H + 2;
   fill_rect(sf, 0, 0, w + 4, lines * pitch + 2, RGB565(16, 20, 28));
   static const color_t colors[LINES] = {
-      RGB565(255, 255, 255), RGB565(200, 210, 230), RGB565(120, 220, 255),
-      RGB565(255, 190, 120), RGB565(230, 170, 255), RGB565(255, 230, 120),
-      RGB565(150, 230, 160)};
+      RGB565(255, 255, 255), RGB565(200, 210, 230), RGB565(200, 210, 230),
+      RGB565(200, 210, 230), RGB565(120, 220, 255), RGB565(255, 190, 120),
+      RGB565(230, 170, 255), RGB565(255, 230, 120), RGB565(150, 230, 160)};
   for (int i = 0; i < lines; i++)
-    text_draw(sf, 2, 2 + i * pitch, text[i], colors[i]);
+    text_draw(sf, 2, 2 + i * pitch, order[i], colors[i]);
 }
 
 /* Text with a dark drop shadow, readable over the park. */
@@ -1442,7 +1490,7 @@ static void draw_menu(const surface_t *sf) {
 }
 
 /* Lines of a card: `color[i]` for each; split on '|' for intros. */
-#define CARD_LINES 9
+#define CARD_LINES 14
 typedef struct {
   char text[CARD_LINES][48];
   color_t color[CARD_LINES];
@@ -1465,6 +1513,103 @@ static void card_lines(card_text_t *c, const char *str, color_t color) {
     if (!*str) break;
     str++;
   }
+}
+
+/* The fly-through's report, in pages (LEFT / RIGHT): the summary; time
+ * by stage, averaged over the whole flight and over PERF_WIN frames round
+ * the worst one; the PERF_TOP worst frames by stage. Whole ms per frame
+ * (the calculator's clock), tenths for averages. */
+static void fly_card(card_text_t *c, char *buf) {
+  const perf_fly_t *f = perf_fly();
+  char *p;
+  const uint32_t n = f->frames ? f->frames : 1;
+  switch (s.fly_page) {
+    case 0: {
+      uint32_t ram_static, ram_window;
+      card_line(c, "FLY-THROUGH DONE", UI_HI);
+      card_line(c, "", UI_TEXT);
+      p = put_str(buf, "WORST ");
+      p = put_ms(p, f->n_top ? f->top[0].total : 0);
+      p = put_str(p, " MS AT FRAME ");
+      p = put_uint(p, f->n_top ? f->top[0].frame : 0);
+      *p = '\0';
+      card_line(c, buf, UI_TEXT);
+      p = put_str(buf, "AVERAGE ");
+      p = put_ms(p, f->sum_total / n);
+      p = put_str(p, " MS, ");
+      p = put_uint(p, f->frames);
+      p = put_str(p, " FRAMES");
+      *p = '\0';
+      card_line(c, buf, UI_TEXT);
+      p = put_str(buf, "MOST TRIANGLES ");
+      p = put_uint(p, f->max_tris);
+      *p = '\0';
+      card_line(c, buf, UI_TEXT);
+      platform_ram_info(&ram_static, &ram_window);
+      p = put_str(buf, "RAM ");
+      p = put_uint(p, (ram_static + 1023) / 1024);
+      *p++ = '/';
+      p = put_uint(p, ram_window / 1024);
+      p = put_str(p, " KB");
+      *p = '\0';
+      card_line(c, buf, UI_TEXT);
+      break;
+    }
+    case 1: {
+      card_line(c, "TIME BY STAGE, MS", UI_HI);
+      p = put_str(buf, "           ALL  FRAMES ");
+      p = put_uint(p, f->win_first);
+      *p++ = '-';
+      p = put_uint(p, f->win_n ? f->win_first + f->win_n - 1 : f->win_first);
+      *p = '\0';
+      card_line(c, buf, UI_DIM);
+      const uint32_t wn = f->win_n ? f->win_n : 1;
+      for (int st = 0; st < PS_N; st++) {
+        p = put_str(buf, k_perf_long[st]);
+        for (int k = (int)(p - buf); k < 9; k++) *p++ = ' ';
+        p = put_ms_w(p, f->sum[st] / n, 6);
+        p = put_ms_w(p, f->win_sum[st] / wn, 8);
+        p = put_str(p, "     ");
+        *p = '\0';
+        card_line(c, buf, UI_TEXT);
+      }
+      p = put_str(buf, "FRAME    ");
+      p = put_ms_w(p, f->sum_total / n, 6);
+      p = put_ms_w(p, f->win_total / wn, 8);
+      p = put_str(p, "     ");
+      *p = '\0';
+      card_line(c, buf, UI_HI);
+      break;
+    }
+    default: {
+      card_line(c, "WORST FRAMES, MS", UI_HI);
+      p = put_str(buf, "FRAME TOT");
+      for (int st = 0; st < PS_N; st++) {
+        *p++ = ' ';
+        p = put_str(p, k_perf_short[st]);
+      }
+      *p = '\0';
+      card_line(c, buf, UI_DIM);
+      for (int i = 0; i < f->n_top; i++) {
+        const perf_rec_t *r = &f->top[i];
+        p = put_uint_w(buf, r->frame, 5);
+        p = put_uint_w(p, (r->total + 500) / 1000, 4);
+        for (int st = 0; st < PS_N; st++)
+          p = put_uint_w(p, (r->st[st] + 500u) / 1000u, 3);
+        *p = '\0';
+        card_line(c, buf, UI_TEXT);
+      }
+      break;
+    }
+  }
+  card_line(c, "", UI_TEXT);
+  p = put_str(buf, "< > PAGE ");
+  p = put_uint(p, (uint32_t)s.fly_page + 1);
+  *p++ = '/';
+  p = put_uint(p, FLY_PAGES);
+  p = put_str(p, "   OK DONE");
+  *p = '\0';
+  card_line(c, buf, UI_GOOD);
 }
 
 static void draw_card(const surface_t *sf) {
@@ -1492,45 +1637,9 @@ static void draw_card(const surface_t *sf) {
       card_line(&c, "", UI_TEXT);
       card_line(&c, "OK RETRY   BACK SKATE ON", UI_GOOD);
       break;
-    case CARD_FLY: {
-      uint32_t ram_static, ram_window;
-      card_line(&c, "FLY-THROUGH DONE", UI_HI);
-      card_line(&c, "", UI_TEXT);
-      p = put_str(buf, "WORST ");
-      uint32_t t = (s.fly_worst_us + 50) / 100;
-      p = put_uint(p, t / 10);
-      *p++ = '.';
-      p = put_uint(p, t % 10);
-      p = put_str(p, " MS AT FRAME ");
-      p = put_uint(p, s.fly_worst_frame);
-      *p = '\0';
-      card_line(&c, buf, UI_TEXT);
-      p = put_str(buf, "AVERAGE ");
-      t = s.fly_frames ? (s.fly_sum_us / s.fly_frames + 50) / 100 : 0;
-      p = put_uint(p, t / 10);
-      *p++ = '.';
-      p = put_uint(p, t % 10);
-      p = put_str(p, " MS, ");
-      p = put_uint(p, s.fly_frames);
-      p = put_str(p, " FRAMES");
-      *p = '\0';
-      card_line(&c, buf, UI_TEXT);
-      p = put_str(buf, "MOST TRIANGLES ");
-      p = put_uint(p, s.fly_max_tris);
-      *p = '\0';
-      card_line(&c, buf, UI_TEXT);
-      platform_ram_info(&ram_static, &ram_window);
-      p = put_str(buf, "RAM ");
-      p = put_uint(p, (ram_static + 1023) / 1024);
-      *p++ = '/';
-      p = put_uint(p, ram_window / 1024);
-      p = put_str(p, " KB");
-      *p = '\0';
-      card_line(&c, buf, UI_TEXT);
-      card_line(&c, "", UI_TEXT);
-      card_line(&c, "OK DONE", UI_GOOD);
+    case CARD_FLY:
+      fly_card(&c, buf);
       break;
-    }
   }
   int w = 0;
   for (int i = 0; i < c.n; i++) {
@@ -1661,7 +1770,10 @@ static void draw_rec(const surface_t *sf) {
  * to the display. */
 static void emit_band(const surface_t *band, void *ctx) {
   (void)ctx;
+  uint32_t t0 = platform_perf_micros();
   if (s.camcorder) camfx_band(band);
+  uint32_t t1 = platform_perf_micros();
+  perf_add(PS_POST, t1 - t0);
   switch (s.state) {
     case ST_TITLE:
       draw_title(band);
@@ -1700,33 +1812,26 @@ static void emit_band(const surface_t *band, void *ctx) {
          (s.menu == MENU_CHALLENGES && s.list_parent == MENU_PAUSE)))))
     draw_rec(band);
   if (s.debug) draw_debug(band);
-  uint32_t t0 = platform_perf_micros();
+  t0 = platform_perf_micros();
+  perf_add(PS_HUD, t0 - t1);
   platform_present_rows(band->y0, band->h, band->px);
-  s.push_acc += platform_perf_micros() - t0;
+  perf_add(PS_PUSH, platform_perf_micros() - t0);
 }
 
 void game_render(void) {
   if (s.state == ST_FLY && s.fly_done) s.card = CARD_FLY;
+  if (!s.frame_open) s.perf_start = platform_perf_micros();
+  uint32_t t0 = platform_perf_micros();
   render_scene();
+  perf_add(PS_SCENE, platform_perf_micros() - t0);
   platform_set_scanlines(s.camcorder ? VHS_SCANLINE : 0);
   if (s.camcorder) camfx_frame(s.ticks);
-  s.push_acc = 0;
   r_render(s.band_h, emit_band, NULL);
-  /* This frame's updates + render + push, split into the push and the rest.
-   * The readout, drawn during the push, shows the average of past frames. */
-  uint32_t total = platform_perf_micros() - s.perf_start;
-  s.push_us[s.perf_i] = s.push_acc;
-  s.render_us[s.perf_i] = total - s.push_acc;
-  s.perf_i = (s.perf_i + 1) % PERF_FRAMES;
+  perf_add(PS_RASTER, r_stats()->us_raster);
+  perf_add(PS_DECALS, r_stats()->us_decals);
+  /* This frame's updates + render + push. The readout, drawn during the
+   * push, shows the average of past frames. */
+  perf_end_frame(platform_perf_micros() - s.perf_start);
   s.frame_open = false;
-  if (s.state == ST_FLY && !s.fly_done) {
-    if (total > s.fly_worst_us) {
-      s.fly_worst_us = total;
-      s.fly_worst_frame = s.fly_frames;
-    }
-    s.fly_sum_us += total;
-    if (r_stats()->tris_queued > s.fly_max_tris)
-      s.fly_max_tris = r_stats()->tris_queued;
-    s.fly_frames++;
-  }
+  if (s.state == ST_FLY && !s.fly_done) perf_fly_frame(r_stats()->tris_queued);
 }

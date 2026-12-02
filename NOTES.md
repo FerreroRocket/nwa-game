@@ -673,6 +673,26 @@
   2.6 m throw-up ~0.6 ms. **RAM** 82.0 -> 86.5 KB static (decal queues
   4.5 KB). **Flash** binary 446.9 -> 457.6 KB, still 7 sectors with
   1.2 KB to spare (decals kept to 28 B each to stay there).
+- 2026-12-02: **Performance pass, step 0: timers by stage.** Device
+  fly-through (user, build of 9c): worst 36 ms (frame 4792), average
+  24.9 ms, peak 1017 tris, RAM 85/149 KB. Target: worst < 30 ms.
+  `game/perf.[ch]` times update, transform/clip (XF), raster, decals,
+  filter, HUD and push; the readout (SHIFT) shows them (two new lines;
+  the goldens with the readout on changed inside its box only). The
+  FLY-THROUGH TEST card has pages (LEFT/RIGHT): summary; time by stage
+  over the flight and over 32 frames round the worst; the 10 worst
+  frames by stage (whole ms: the clock's resolution). The fly path now
+  advances one frame's worth per rendered frame (catch-up ticks don't
+  move it), so frame N is the same view on the calculator and in the
+  bench (the old device frame 4792 is bench ~4792 plus one per late
+  frame). `bench` splits its estimate the same way (`--around N`).
+  **Bench model, camcorder on, ms** (UP / XF / RA / DE / FX / PU =
+  total): average 0.7 / 3.1 / 8.5 / 0.1 / 3.8 / 8.2 = 24.4; worst
+  frame 4920 (mega area, eye -163,32) 0.7 / 4.0 / 15.6 / 0.0 / 3.7 /
+  8.2 = 32.2; frames 4777-4808 (round 4792, eye -192,20) 0.7 / 4.5 /
+  9.7 / 0.1 / 3.8 / 8.2 = 27.0. The 10 worst are frames 4917-4925 and
+  4751, all raster-bound (~15 ms, 2x overdraw: 37.9k px covered).
+  Static RAM 91,024 -> 92,544 B.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 

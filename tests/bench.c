@@ -2,7 +2,7 @@
  * fly-through the title menu runs on the calculator) and estimates each
  * frame's time on the N0120 from the work it does.
  *
- *   build/test/bench [LEVEL] [--csv FILE] [--camcorder]
+ *   build/test/bench [LEVEL] [--csv FILE] [--camcorder] [--around FRAME]...
  *
  * The renderer and the park count their work (raster.h r_stats_t,
  * park_stat_tests). k_cycles turns the counts into Cortex-M7 cycles: per
@@ -23,7 +23,14 @@
  *
  * --camcorder flies with the camcorder filter on (camcorder.c): its work
  * (pixels graded, rows shifted) and the scanlines in the push's scale-up
- * are added with the same scale, and reported separately. */
+ * are added with the same scale, and reported separately.
+ *
+ * The estimate is also split by stage, as the calculator's readout and
+ * fly-through report split their timings (game/perf.h): averaged over the
+ * flight, over PERF_WIN frames round the worst frame and round each
+ * --around frame, and for the PERF_TOP worst frames. The fly-through
+ * advances one frame's worth per rendered frame on both, so frame N is the
+ * same view here and on the calculator. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +39,7 @@
 #include "../game/game.h"
 #include "../game/game_debug.h"
 #include "../game/park.h"
+#include "../game/perf.h"
 #include "../game/render/raster.h"
 
 #define BENCH_LIMIT_MS 33.0
@@ -198,6 +206,29 @@ static double fx_cycles(const model_t *m, const work_t *w) {
          m->fx_shifted * w->fx_shifted + m->scan_rows * w->scan_rows;
 }
 
+/* A frame's estimate split by stage (game/perf.h), ms. The fixed cost
+ * (ticks, band clears, HUD) and the park's tests go to PS_UPDATE; the
+ * push's fixed PUSH_MS and the scanlines to PS_PUSH. */
+static void stages(const model_t *m, const work_t *w, double scale,
+                   double out[PS_N]) {
+  const double k = scale / 1e6;
+  out[PS_UPDATE] = (m->fixed + m->tests * w->tests) * k;
+  out[PS_SCENE] = (m->verts * w->verts + m->tris * w->tris +
+                   m->meshes * w->meshes + m->queued * w->queued +
+                   m->lit * w->lit + m->g_queued * w->g_queued +
+                   m->d_queued * w->d_queued + m->d_tris * w->d_tris) * k;
+  out[PS_RASTER] = (m->fills * w->fills + m->scanned * w->scanned +
+                    m->covered * w->covered +
+                    m->written * (w->written - w->g_written) +
+                    g_cycles(m, w) - m->g_queued * w->g_queued) * k;
+  out[PS_DECALS] = (d_cycles(m, w) - m->d_queued * w->d_queued -
+                    m->d_tris * w->d_tris) * k;
+  out[PS_POST] = (m->fx_px * w->fx_px + m->fx_rows * w->fx_rows +
+                  m->fx_shifted * w->fx_shifted) * k;
+  out[PS_HUD] = 0.0;
+  out[PS_PUSH] = PUSH_MS + m->scan_rows * w->scan_rows * k;
+}
+
 static double cycles(const model_t *m, const work_t *w) {
   return m->fixed + m->verts * w->verts + m->tris * w->tris +
          m->meshes * w->meshes + m->queued * w->queued + m->fills * w->fills +
@@ -239,8 +270,11 @@ static work_t frame(buttons_t held) {
 
 int main(int argc, char **argv) {
   const char *level = "city", *csv = NULL;
+  int around[8], n_around = 0;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--csv") && i + 1 < argc) csv = argv[++i];
+    else if (!strcmp(argv[i], "--around") && i + 1 < argc && n_around < 8)
+      around[n_around++] = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--camcorder")) s_camcorder = true;
     else level = argv[i];
   }
@@ -264,11 +298,22 @@ int main(int argc, char **argv) {
   if (out) fprintf(out, "frame,est_ms,tris,queued,scanned,covered,tests,eye_x,eye_z,decal_ms\n");
   double worst = 0, sum = 0;
   int worst_f = 0, n = 0;
+  enum { MAXF = 100000 };
+  static double st_ms[MAXF][PS_N + 1]; /* stages, total */
+  static float eye_xz[MAXF][2];
   uint32_t max_queued = 0, dropped = 0;
   work_t worst_w = {0};
-  while (!game_debug_fly_done() && n < 100000) {
+  while (!game_debug_fly_done() && n < MAXF) {
     work_t w = frame(0);
     double ms = cycles(&k_cycles, &w) * scale / 1e6 + PUSH_MS;
+    stages(&k_cycles, &w, scale, st_ms[n]);
+    st_ms[n][PS_N] = ms;
+    {
+      float e[3], l[3];
+      game_debug_fly_view(e, l);
+      eye_xz[n][0] = e[0];
+      eye_xz[n][1] = e[2];
+    }
     double fx_ms = fx_cycles(&k_cycles, &w) * scale / 1e6;
     if (fx_ms > fx_worst) fx_worst = fx_ms;
     fx_sum += fx_ms;
@@ -317,6 +362,48 @@ int main(int argc, char **argv) {
     printf("  camcorder filter: %.2f ms a frame (worst %.2f; scanlines %.2f of "
            "it), included above\n", n ? fx_sum / n : 0, fx_worst,
            k_cycles.scan_rows * FB_H * scale / 1e6);
+  /* By stage: the whole flight, round the worst frame (and any --around
+   * frames), and the worst frames. */
+  {
+    printf("  by stage, ms:        ");
+    for (int k = 0; k < PS_N; k++) printf(" %6s", k_perf_short[k]);
+    printf("  total\n");
+    double avg[PS_N + 1] = {0};
+    for (int f = 0; f < n; f++)
+      for (int k = 0; k <= PS_N; k++) avg[k] += st_ms[f][k] / (n ? n : 1);
+    printf("    average            ");
+    for (int k = 0; k <= PS_N; k++) printf(" %6.2f", avg[k]);
+    printf("\n");
+    int centres[1 + 8], n_c = 0;
+    centres[n_c++] = worst_f;
+    for (int i = 0; i < n_around && n_c < 9; i++) centres[n_c++] = around[i];
+    for (int c = 0; c < n_c; c++) {
+      int a = centres[c] - (PERF_WIN / 2 - 1), b = centres[c] + PERF_WIN / 2;
+      if (a < 0) a = 0;
+      if (b > n - 1) b = n - 1;
+      double win[PS_N + 1] = {0};
+      for (int f = a; f <= b; f++)
+        for (int k = 0; k <= PS_N; k++) win[k] += st_ms[f][k] / (b - a + 1);
+      printf("    frames %4d-%4d    ", a, b);
+      for (int k = 0; k <= PS_N; k++) printf(" %6.2f", win[k]);
+      printf("  (%s %d, eye %.0f,%.0f)\n", c ? "around" : "worst",
+             centres[c], centres[c] < n ? eye_xz[centres[c]][0] : 0,
+             centres[c] < n ? eye_xz[centres[c]][1] : 0);
+    }
+    /* The PERF_TOP worst frames (a frame only counts once). */
+    static char taken[MAXF];
+    memset(taken, 0, sizeof taken);
+    for (int i = 0; i < PERF_TOP && i < n; i++) {
+      int best = -1;
+      for (int f = 0; f < n; f++)
+        if (!taken[f] && (best < 0 || st_ms[f][PS_N] > st_ms[best][PS_N]))
+          best = f;
+      taken[best] = 1;
+      printf("    worst #%-2d frame %4d", i + 1, best);
+      for (int k = 0; k <= PS_N; k++) printf(" %6.2f", st_ms[best][k]);
+      printf("  (eye %.0f,%.0f)\n", eye_xz[best][0], eye_xz[best][1]);
+    }
+  }
   printf("  triangle queue: peak %u of R_MAX_TRIS %d, %u dropped (triangles "
          "and decals)\n",
          max_queued, R_MAX_TRIS, dropped);

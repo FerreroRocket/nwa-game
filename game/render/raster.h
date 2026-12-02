@@ -140,6 +140,9 @@ typedef struct {
   uint32_t d_written; /* ... not transparent, past the depth test: drawn */
   uint32_t d_darkened; /* ... of them by a darken decal (a multiply) */
   uint32_t decals_dropped; /* decals or decal triangles lost: queue full */
+  /* Time in r_render (platform_perf_micros; 0 in headless runs), not
+   * counting emit(): sorting, band clears and triangles; decals. */
+  uint32_t us_raster, us_decals;
 } r_stats_t;
 
 /* Receives each finished band. It may draw over band->px (overlays) and must
