@@ -903,10 +903,10 @@ mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 
 To do:
 - **Performance pass on the calculator:** worst 29 ms reached
-  (2026-12-02). Watch for: the draw distance went down to 50% in the
-  fly-through; if the fog closing in shows in play, cheaper per-band
-  triangle setup in raster.c is the next lever. Older checklist: run
-  FLY-THROUGH TEST and send
+  (2026-12-02). The draw distance went down to 50% in the fly-through;
+  checked on the calculator: not very noticeable, accepted. If more
+  margin is wanted later, cheaper per-band triangle setup in raster.c
+  is the next lever. Older checklist: run FLY-THROUGH TEST and send
   pages 1-3 of its card (summary with the lowest draw distance; time by
   stage over the flight and round the worst frame; the 10 worst frames).
   Frame numbers now match `build/test/bench city --camcorder`. Check:
