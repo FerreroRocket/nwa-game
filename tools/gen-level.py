@@ -30,6 +30,7 @@ import math
 import os
 import re
 import shlex
+import subprocess
 import struct
 import sys
 import zlib
@@ -643,7 +644,8 @@ class Level:
         top = f32(it.num('top', required=True))
         base = f32(it.num('base', 0.0))
         self.add_col(kind=COL_BOX, dir=0, walls=self.walls_mask(it, 15),
-                     x0=x0, z0=z0, x1=x1, z1=z1, y0=base, y1=top)
+                     x0=x0, z0=z0, x1=x1, z1=z1, y0=base, y1=top,
+                     occ=base <= 0 and self.drawn(it))
         if base <= 0 and self.drawn(it):
             self.solid_floor.append((x0, z0, x1, z1))
         self.edge_segs(it, x0, z0, x1, z1, lambda x, z: top, 1)
@@ -659,7 +661,7 @@ class Level:
         x0, z0, x1, z1 = it.rect()
         h = it.num('h', required=True)
         self.add_col(kind=COL_BOX, dir=0, walls=15, x0=x0, z0=z0, x1=x1,
-                     z1=z1, y0=0.0, y1=h)
+                     z1=z1, y0=0.0, y1=h, occ=True, bldg=True)
         self.solid_floor.append((x0, z0, x1, z1))
         t, s = it.mat('bldg1')
         m = Mesh()
@@ -691,7 +693,7 @@ class Level:
         low_side = 'nesw'[(d + 2) % 4]
         walls = self.walls_mask(it, 15 & ~SIDE_BIT[low_side])
         self.add_col(kind=COL_SLOPE, dir=d, walls=walls, x0=x0, z0=z0,
-                     x1=x1, z1=z1, y0=y0, y1=y1)
+                     x1=x1, z1=z1, y0=y0, y1=y1, occ=self.drawn(it))
         if self.drawn(it):
             self.solid_floor.append((x0, z0, x1, z1))
 
@@ -1916,6 +1918,153 @@ def light_mesh(mesh):
             poly[2] = None
 
 
+# Chunk visibility (chunk_pvs): for each camera cell (the chunk grid), the
+# chunks that can be seen from anywhere in it, up to its ceiling.
+PVS_CELL = 8.0        # m: camera cells
+PVS_STEP = 2.0        # m: eye and target sample spacing (horizontal)
+PVS_EPS = 0.05        # m: extra erosion, so a blocked ray is through solid
+PVS_CEIL_R = 2.0      # m: the ceiling is the highest ridable collider this
+                      # near (not buildings) ...
+PVS_AIR = 4.0         # m: ... plus this (airs, the camera above the rider).
+                      # Only how much is culled depends on it: an eye
+                      # above the ceiling draws every chunk.
+PVS_SLAB = 2.0        # m: slopes are cut into steps this long
+PVS_FOV_K = 1.5       # view distance / fog end at the screen's corners (1.42)
+
+
+def pvs_occluders(lv, m):
+    """Occluders for chunk_pvs: drawn solid boxes and slopes standing on
+    solid ground (not over a hole), as boxes (x0, z0, x1, z1, top) eroded
+    by m horizontally; slopes as steps whose tops lie under the slope by
+    its rise over m (so a point m away sideways is still under it)."""
+    occ = []
+    for c in lv.cols:
+        if not c.get('occ') or c['kind'] not in (COL_BOX, COL_SLOPE):
+            continue
+        if any(h[0] < c['x1'] and c['x0'] < h[2] and h[1] < c['z1'] and c['z0'] < h[3]
+               for h in lv.holes):
+            continue
+        bx0, bz0, bx1, bz1 = c['x0'] + m, c['z0'] + m, c['x1'] - m, c['z1'] - m
+        if bx0 >= bx1 or bz0 >= bz1:
+            continue
+        if c['kind'] == COL_BOX:
+            occ.append((bx0, bz0, bx1, bz1, c['y1'] - PVS_EPS))
+            continue
+        d = c['dir']
+        along_x = d in (1, 3)
+        a0, a1 = (c['x0'], c['x1']) if along_x else (c['z0'], c['z1'])
+        length = a1 - a0
+        grad = (c['y1'] - c['y0']) / length
+        n = max(1, int(math.ceil(length / PVS_SLAB)))
+        for k in range(n):
+            s0, s1 = a0 + length * k / n, a0 + length * (k + 1) / n
+            # height at the step's low end (rising toward +axis for e/s)
+            lo = s0 if d in (1, 2) else s1
+            t = (lo - a0) / length if d in (1, 2) else (a1 - lo) / length
+            top = c['y0'] + (c['y1'] - c['y0']) * t - grad * m - PVS_EPS
+            e0, e1 = max(s0, a0 + m), min(s1, a1 - m)
+            if e0 >= e1 or top <= 0:
+                continue
+            if along_x:
+                occ.append((e0, bz0, e1, bz1, top))
+            else:
+                occ.append((bx0, e0, bx1, e1, top))
+    return occ
+
+
+def ray_blocked(ex, ey, ez, tx, ty, tz, occ):
+    """Index of an occluder the segment passes under the top of (inside
+    its footprint), or -1. Occluders reach down into the ground, so a lower
+    segment is blocked by anything that blocks a higher one."""
+    dx, dz, dy = tx - ex, tz - ez, ty - ey
+    for k, (bx0, bz0, bx1, bz1, top) in enumerate(occ):
+        s0, s1 = 0.0, 1.0
+        if dx == 0.0:
+            if not bx0 < ex < bx1:
+                continue
+        else:
+            a, b = (bx0 - ex) / dx, (bx1 - ex) / dx
+            if a > b:
+                a, b = b, a
+            s0, s1 = max(s0, a), min(s1, b)
+        if dz == 0.0:
+            if not bz0 < ez < bz1:
+                continue
+        else:
+            a, b = (bz0 - ez) / dz, (bz1 - ez) / dz
+            if a > b:
+                a, b = b, a
+            s0, s1 = max(s0, a), min(s1, b)
+        if s0 >= s1:
+            continue
+        if min(ey + dy * s0, ey + dy * s1) < top:
+            return k
+    return -1
+
+
+def chunk_pvs(lv, chunk_keys):
+    """Potentially visible chunks per camera cell (PVS_CELL m squares over
+    the level from its x0, z0 corner), solved by tools/pvs.c (PVS_TOOL).
+
+    A chunk is hidden from a cell if every segment from an eye anywhere in
+    the cell (at most its ceiling high) to any point of the chunk's
+    triangles (each in its bounding box; props in theirs) passes through
+    solid: a drawn box or slope standing on the ground (not a hole).
+    Occluders reach down into the ground, so a segment that's blocked
+    stays blocked when either end is lowered: only eyes at the ceiling and
+    points on each box's top need testing. Those are sampled every
+    PVS_STEP m (cell and box edges included) and the occluders eroded by
+    half that (+ PVS_EPS): then every segment between points within half a
+    step sideways of two samples is blocked too, so the result holds (it
+    isn't a guess) for any camera under the ceiling. Chunks too far to see
+    (fog) are left in. Returns (rows of bits, ceilings in whole m, cells
+    across, down)."""
+    x0, z0 = lv.bounds[0], lv.bounds[1]
+    size = PVS_CELL
+    cw = int(math.ceil((lv.bounds[2] - x0) / size))
+    chh = int(math.ceil((lv.bounds[3] - z0) / size))
+    occ = pvs_occluders(lv, PVS_STEP / 2 + PVS_EPS)
+    fog_max = max([lv.fog[1]] + [z[5] for z in lv.zones])
+    ceils = []
+    for j in range(chh):
+        for i in range(cw):
+            cx0, cz0 = x0 + i * size, z0 + j * size
+            cx1, cz1 = cx0 + size, cz0 + size
+            top = 0.0
+            for c in lv.cols:
+                if c.get('bldg'):
+                    continue  # not ridden on
+                if (c['x0'] < cx1 + PVS_CEIL_R and cx0 - PVS_CEIL_R < c['x1'] and
+                        c['z0'] < cz1 + PVS_CEIL_R and cz0 - PVS_CEIL_R < c['z1']):
+                    top = max(top, c['y1'])
+            for f in lv.fly:
+                if cx0 <= f[0] <= cx1 and cz0 <= f[2] <= cz1:
+                    top = max(top, f[1])
+            ceils.append(min(255, int(math.ceil(top + PVS_AIR))))
+    lines = [f"{cw} {chh} {size!r} {x0!r} {z0!r} {PVS_STEP!r} {fog_max * PVS_FOV_K!r}",
+             str(len(occ))]
+    lines += [" ".join(repr(float(v)) for v in o) for o in occ]
+    lines.append(" ".join(str(c) for c in ceils))
+    lines.append(str(len(chunk_keys)))
+    for _, boxes in chunk_keys:
+        lines.append(str(len(boxes)))
+        lines += [" ".join(repr(float(v)) for v in b) for b in boxes]
+    tool = os.environ.get('PVS_TOOL') or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'build', 'tools', 'pvs')
+    if not os.path.exists(tool) and os.path.exists(tool + '.exe'):
+        tool += '.exe'
+    if not os.path.exists(tool):
+        raise LevelError(f"no PVS solver at {tool}: build it with make (tools/pvs.c)")
+    res = subprocess.run([tool], input="\n".join(lines) + "\n", capture_output=True,
+                         text=True, check=False)
+    if res.returncode != 0:
+        raise LevelError(f"PVS solver failed: {res.stderr.strip()}")
+    rows = [bytes.fromhex(r) for r in res.stdout.split()]
+    if len(rows) != cw * chh:
+        raise LevelError("PVS solver: wrong output")
+    return rows, ceils, cw, chh
+
+
 def emit_level(lv, out, mesh_names):
     p = 'k_' + ident(lv.name)
     x0, z0, x1, z1 = lv.bounds
@@ -2067,6 +2216,7 @@ def emit_level(lv, out, mesh_names):
     lv.stats['contact_runs'] = len(contacts)
     insts = []    # (mesh symbol, x, y, z, yaw)
     chunks = []   # (center, radius, first, n, lod_first, lod_n)
+    chunk_keys = []  # per keyed chunk: (grid key, aabb x0 y0 z0 x1 y1 z1)
     mesh_defs = []
     # shared meshes (trees, bushes, signs): defined once, placed by instances
     shared_sym, shared_bounds = {}, {}
@@ -2135,7 +2285,24 @@ def emit_level(lv, out, mesh_names):
             lod_n = len(insts) - lod_first
         c, r = bounds_sphere(allpts)
         chunks.append((c, r, first, n, lod_first, lod_n))
+        # boxes round what it draws (near and far pieces, props), for
+        # chunk_pvs
+        def aabb(pts):
+            return tuple(min(q[i] for q in pts) for i in range(3)) + \
+                   tuple(max(q[i] for q in pts) for i in range(3))
+        boxes = [aabb(t[0]) for t in tris + lod_tris]
+        for name, x, y, z, yaw, _ in props:
+            (cx, cy, cz), r = shared_bounds[name]
+            boxes.append((x + cx - r, y + cy - r, z + cz - r,
+                          x + cx + r, y + cy + r, z + cz + r))
+        boxes = sorted(set(boxes))
+        whole = tuple(min(b[i] for b in boxes) for i in range(3)) + \
+            tuple(max(b[i] for b in boxes) for i in range(3, 6))
+        chunk_keys.append((key, [whole] + boxes))
     lv.stats.update(chunks=len(chunks), pieces=len(mesh_defs), tris=n_tris)
+    pvs_rows, pvs_ceil = [], []
+    if chunk_keys and len(chunk_keys) == len(chunks):
+        pvs_rows, pvs_ceil, pw, ph = chunk_pvs(lv, chunk_keys)
 
     for sym, piece, prelit in mesh_defs:
         verts = {}
@@ -2181,6 +2348,16 @@ def emit_level(lv, out, mesh_names):
                    f"{first}, {n}, {lf}, {ln}}},")
     out.append("};")
 
+    stride = (len(chunks) + 7) // 8
+    if pvs_rows:
+        out.append(f"static const uint8_t {p}_pvs[] = {{")
+        for row in pvs_rows:
+            out.append("    " + ", ".join(f"0x{b:02X}" for b in row) + ",")
+        out.append("};")
+        arr(f"{p}_pvs_ceil", 'uint8_t', pvs_ceil)
+        pvs_c = f"{p}_pvs, {p}_pvs_ceil, {pw}, {ph}, {cfloat(PVS_CELL)}, {stride}"
+    else:
+        pvs_c = "NULL, NULL, 0, 0, 0.0f, 0"
     out.append(f"static const lvl_spawn_t {p}_spawns[] = {{")
     for name, x, y, z, yaw in lv.spawns:
         out.append(f"    {{{cstr(name)}, {cfloat(x)}, {cfloat(y)}, {cfloat(z)}, {cfloat(yaw)}}},")
@@ -2231,6 +2408,7 @@ def emit_level(lv, out, mesh_names):
     out.append(f"    {p}_cols, {len(lv.cols)}, {p}_segs, {len(lv.segs)},")
     out.append(f"    {cfloat(cell)}, {gw}, {gh}, {p}_col_start, {p}_seg_start, {p}_items,")
     out.append(f"    {p}_chunks, {len(chunks)}, {p}_insts,")
+    out.append(f"    {pvs_c},")
     out.append(f"    {p}_spawns, {len(lv.spawns)}, {p}_areas, {len(lv.area_rows)},")
     out.append(f"    {p}_gaps, {len(lv.gaps)}, {p}_challenges, {len(lv.ch_rows)},")
     out.append(f"    {p}_zones, {len(lv.zones)}, {p}_lifts, {len(lv.lift_rows)},")

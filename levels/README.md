@@ -47,3 +47,8 @@ these sit in thin strips; those strips keep per-corner colours (Gouraud),
 every other polygon gets one colour. Tuning: `AO_*`, `TINT*`, `WEAR*`,
 `DETAIL` at the top of `tools/gen-level.py`. Ground tiles are left as
 they are.
+
+Chunk visibility is precomputed too (`chunk_pvs`, solved by
+`tools/pvs.c`): per 8 m camera cell, which render chunks drawn boxes,
+buildings and slopes hide completely from every eye under the cell's
+ceiling. Nothing to set; it only culls, never changes the image.

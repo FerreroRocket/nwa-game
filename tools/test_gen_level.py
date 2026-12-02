@@ -4,6 +4,7 @@ python3 tools/test_gen_level.py."""
 import importlib.util
 import math
 import os
+import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -231,6 +232,34 @@ class Output(unittest.TestCase):
         cur = gl.read(os.path.join(ROOT, 'game', 'level_data.c'))
         self.assertEqual(text, cur, "game/level_data.c is stale: run make")
 
+
+
+class Visibility(unittest.TestCase):
+    """chunk_pvs: what a wall hides, from which camera cells."""
+
+    def test_wall_hides_the_far_side(self):
+        head = "level name=t bounds=-40,-40,40,40 fog=20,64 ground=none\nspawn name=s at=0,0,0\n"
+        lv = level("building rect=-2,-40,2,40 h=10\n"
+                   "bench rect=-30,-1,-28,1\nbench rect=28,-1,30,1\n", head)
+        out = "\n".join(emit(lv))
+        chunks = re.findall(r"\{(-?[\d.]+)f, [-\d.]+f, (-?[\d.]+)f, [\d.]+f, \d+, \d+, \d+, \d+\}",
+                            out.split("k_t_chunks[] = {")[1].split("};")[0])
+        xs = [float(x) for x, _ in chunks]
+        west, east = xs.index(min(xs)), xs.index(max(xs))
+        rows = [bytes(int(b, 16) for b in re.findall(r"0x([0-9A-F]{2})", line))
+                for line in out.split("k_t_pvs[] = {")[1].split("};")[0].splitlines()
+                if "0x" in line]
+        self.assertEqual(len(rows), 10 * 10)  # 8 m cells
+
+        def sees(cx, cz, c):
+            row = rows[int((cz + 40) // 8) * 10 + int((cx + 40) // 8)]
+            return bool(row[c >> 3] >> (c & 7) & 1)
+        self.assertFalse(sees(30, 0, west))   # behind the wall
+        self.assertFalse(sees(-30, 0, east))
+        self.assertTrue(sees(-30, 0, west))   # same side
+        self.assertTrue(sees(30, 30, east))
+        ceil = [int(v) for v in re.findall(r"\d+", out.split("k_t_pvs_ceil[] = {")[1].split("};")[0])]
+        self.assertLess(max(ceil), 10)        # under the wall's top
 
 
 class Scenery(unittest.TestCase):

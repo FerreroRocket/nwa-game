@@ -201,6 +201,16 @@ typedef struct {
   const lvl_chunk_t *chunks;
   uint16_t n_chunks;
   const lvl_inst_t *insts;
+  /* Chunk visibility (tools/gen-level.py chunk_pvs): camera cells of
+   * pvs_cell m over the chunk grid from (x0, z0), pvs_w x pvs_h. Row
+   * pvs[cell * pvs_stride ..] has bit c (byte c / 8, bit c % 8) set if
+   * chunk c can be seen from anywhere in the cell with the eye at most
+   * pvs_ceil[cell] m up; a hidden chunk is behind solid from all of it.
+   * Higher, or outside the grid, every chunk may be seen. NULL: none. */
+  const uint8_t *pvs, *pvs_ceil;
+  uint16_t pvs_w, pvs_h;
+  float pvs_cell;
+  uint16_t pvs_stride;
   const lvl_spawn_t *spawns;
   uint8_t n_spawns;
   const lvl_area_t *areas;

@@ -38,6 +38,7 @@
 #include "../game/camcorder.h"
 #include "../game/game.h"
 #include "../game/game_debug.h"
+#include "../game/level.h"
 #include "../game/park.h"
 #include "../game/perf.h"
 #include "../game/render/raster.h"
@@ -162,8 +163,9 @@ static const model_t k_cycles = {
 /* --------------------------------------------------- platform stubs ---- */
 
 uint32_t platform_perf_micros(void) { return 0; }
+static color_t s_fb[FB_H][FB_W]; /* the last frame pushed */
 void platform_present_rows(int y, int h, const color_t *rows) {
-  (void)y, (void)h, (void)rows;
+  memcpy(s_fb[y], rows, (size_t)h * FB_W * sizeof(color_t));
 }
 void platform_ram_info(uint32_t *s, uint32_t *w) { *s = *w = 0; }
 uint32_t platform_save_read(void *buf, uint32_t max) {
@@ -243,11 +245,20 @@ static double cycles(const model_t *m, const work_t *w) {
 static bool s_camcorder; /* --camcorder */
 static bool s_fx_on;     /* the filter is on (not in the calibration) */
 
+static work_t work_of(uint32_t tests);
+
+/* The work of a render just done, with no ticks. */
+static work_t frame_work(void) { return work_of(0); }
+
 static work_t frame(buttons_t held) {
   park_stat_tests = 0;
   for (int t = 0; t < TICKS_PER_FRAME; t++) game_update(held);
   uint32_t tests = park_stat_tests;
   game_render();
+  return work_of(tests);
+}
+
+static work_t work_of(uint32_t tests) {
   const r_stats_t *st = r_stats();
   work_t w = {st->verts, st->tris_tested, st->meshes, st->tris_queued,
               st->fills, st->px_scanned, st->pixels_covered, tests,
@@ -268,13 +279,63 @@ static work_t frame(buttons_t held) {
 
 /* ------------------------------------------------------------ bench ---- */
 
+/* --oracle FRAME: at that frame of the flight, which level chunks change
+ * nothing on screen (drawn without each one in turn), and what the frame
+ * would cost without all of them: the most any chunk culling could save
+ * there. */
+static void oracle(const model_t *m, double scale, const level_t *lv) {
+  static uint8_t all[64], keep[64];
+  static color_t ref[FB_H][FB_W];
+  const int n = lv->n_chunks;
+  memset(all, 0xFF, sizeof all);
+  game_debug_chunk_filter(all);
+  game_render();
+  work_t w0 = frame_work();
+  memcpy(ref, s_fb, sizeof ref);
+  memcpy(keep, all, sizeof keep);
+  int hidden = 0, drawn = 0;
+  for (int c = 0; c < n; c++) {
+    uint8_t one[64];
+    memcpy(one, all, sizeof one);
+    one[c >> 3] &= (uint8_t)~(1u << (c & 7));
+    game_debug_chunk_filter(one);
+    game_render();
+    const r_stats_t *st = r_stats();
+    (void)st;
+    if (!memcmp(ref, s_fb, sizeof ref)) {
+      /* No change: hidden, unless it drew nothing anyway. */
+      if (getenv("BENCH_ORACLE_LIST") && r_stats()->tris_queued < w0.queued)
+        printf("      hidden but drawn: chunk %d (%.0f queued)\n", c,
+               w0.queued - r_stats()->tris_queued);
+      game_debug_chunk_filter(all);
+      keep[c >> 3] &= (uint8_t)~(1u << (c & 7));
+      hidden++;
+    } else {
+      drawn++;
+    }
+  }
+  game_debug_chunk_filter(keep);
+  game_render();
+  work_t w1 = frame_work();
+  const bool same = !memcmp(ref, s_fb, sizeof ref);
+  printf("    oracle: %d chunks change the image, %d don't; without those: "
+         "%.0f -> %.0f queued, %.0f -> %.0f px covered, %.2f -> %.2f ms "
+         "(image %s)\n", drawn, hidden, w0.queued, w1.queued, w0.covered,
+         w1.covered, cycles(m, &w0) * scale / 1e6 + PUSH_MS,
+         cycles(m, &w1) * scale / 1e6 + PUSH_MS,
+         same ? "unchanged" : "CHANGED");
+  game_debug_chunk_filter(NULL);
+}
+
 int main(int argc, char **argv) {
   const char *level = "city", *csv = NULL;
-  int around[8], n_around = 0;
+  int around[8], n_around = 0, oracles[16], n_oracle = 0;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--csv") && i + 1 < argc) csv = argv[++i];
     else if (!strcmp(argv[i], "--around") && i + 1 < argc && n_around < 8)
       around[n_around++] = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--oracle") && i + 1 < argc && n_oracle < 16)
+      oracles[n_oracle++] = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--camcorder")) s_camcorder = true;
     else level = argv[i];
   }
@@ -305,6 +366,14 @@ int main(int argc, char **argv) {
   work_t worst_w = {0};
   while (!game_debug_fly_done() && n < MAXF) {
     work_t w = frame(0);
+    for (int i = 0; i < n_oracle; i++)
+      if (oracles[i] == n) {
+        printf("  frame %d:\n", n);
+        oracle(&k_cycles, scale, level_by_name(level));
+        /* Put the frame's own stats back. */
+        game_render();
+        w = work_of((uint32_t)w.tests);
+      }
     double ms = cycles(&k_cycles, &w) * scale / 1e6 + PUSH_MS;
     stages(&k_cycles, &w, scale, st_ms[n]);
     st_ms[n][PS_N] = ms;

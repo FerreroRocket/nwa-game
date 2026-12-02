@@ -693,6 +693,30 @@
   9.7 / 0.1 / 3.8 / 8.2 = 27.0. The 10 worst are frames 4917-4925 and
   4751, all raster-bound (~15 ms, 2x overdraw: 37.9k px covered).
   Static RAM 91,024 -> 92,544 B.
+- 2026-12-02: **Perf step 1: chunk visibility (PVS).** `tools/gen-level.py`
+  `chunk_pvs` + host tool `tools/pvs.c` (built by make, ~3 s): for each
+  8 m camera cell, the chunks that can be seen from anywhere in it with
+  the eye under the cell's ceiling (ridable colliders within 2 m, not
+  buildings, + 4 m; the fly path's eye). Occluders: drawn boxes and
+  slopes on solid ground (buildings, hills, tables), taken as reaching
+  into the ground, so only eyes at the ceiling and the tops of each
+  triangle's box need testing; sampled every 2 m with the occluders
+  eroded by 1.05 m, so the answer holds for every camera under the
+  ceiling (proof in `chunk_pvs`). Above the ceiling or outside the grid:
+  every chunk. Runtime: one bit test per chunk (`draw_level`). Checked by
+  `test_pvs_conservative`: 3000 random cameras (30,000 once: one view
+  differed by one pixel, a T-junction seam in a near surface showing
+  something else through it; allowed <= 2 px); the image is the same
+  with and without. It also fixes queue overflows in high mega-area
+  views (1408 queued, 40 dropped without it). Upper bound per view, from
+  `bench --oracle F` (drop each chunk, see if the image changes): frame
+  4920 saves at most 0.9 ms, frames 1000/2500 ~2.2: the worst frames are
+  overdraw inside visible chunks. **Bench, camcorder on** (before ->
+  after): average 24.4 -> 24.0 ms (XF 3.11 -> 2.81, RA 8.51 -> 8.38);
+  frames round 4792 27.0 -> 25.4; worst (4920) 32.2 -> 32.1; queue peak
+  1034 -> 1002. Goldens: scene pixels unchanged; the readout's triangle
+  count in bowl_airout, spin360, vert_air. Flash +31 KB (PVS rows 960 x
+  32 B): binary 511 KB, 12.9 KB left in the 8th 64 KB sector.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 

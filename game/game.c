@@ -92,6 +92,10 @@ static const int k_band_heights[] = {8, 15, 20};
  * LIFT_SPEED m/s to its spawn. */
 #define LIFT_MAX_SPEED 1.5f
 #define LIFT_SPEED 5.0f
+/* Level chunks to draw (game_debug_chunk_filter); NULL: all. */
+static const uint8_t *s_chunk_filter;
+static bool s_no_pvs; /* game_debug_pvs(false) */
+
 /* Fly-through benchmark: speed along the level's fly path (m/s); pages of
  * its report card. */
 #define FLY_SPEED 9.0f
@@ -797,6 +801,12 @@ void game_debug_fly_view(float eye[3], float look[3]) {
   look[0] = s.fly_look.x, look[1] = s.fly_look.y, look[2] = s.fly_look.z;
 }
 bool game_debug_fly_done(void) { return s.fly_done; }
+void game_debug_chunk_filter(const uint8_t *bits) { s_chunk_filter = bits; }
+void game_debug_pvs(bool on) { s_no_pvs = !on; }
+void game_debug_view(const float eye[3], const float look[3]) {
+  s.fly_eye = v3(eye[0], eye[1], eye[2]);
+  s.fly_look = v3(look[0], look[1], look[2]);
+}
 void game_debug_place(float x, float y, float z, float yaw) {
   skater_reset(&s.sk, x, z, yaw);
   s.sk.pos.y = s.sk.safe_pos[0].y = s.sk.safe_pos[1].y = y;
@@ -811,9 +821,25 @@ void game_debug_challenge(int i) {
 
 /* The level: whole chunks culled first, then each mesh by r_draw. Beyond
  * `lod` m (if > 0) a chunk draws its simplified pieces instead. */
+/* The visibility row for an eye (level.h pvs), or NULL: draw every chunk. */
+static const uint8_t *pvs_row(const level_t *lv, vec3_t eye) {
+  if (!lv->pvs || s_no_pvs) return NULL;
+  const float fx = (eye.x - lv->x0) / lv->pvs_cell,
+              fz = (eye.z - lv->z0) / lv->pvs_cell;
+  if (!(fx >= 0.0f && fz >= 0.0f)) return NULL;
+  const int i = (int)fx, j = (int)fz;
+  if (i >= lv->pvs_w || j >= lv->pvs_h) return NULL;
+  const int cell = j * lv->pvs_w + i;
+  if (eye.y > (float)lv->pvs_ceil[cell]) return NULL;
+  return lv->pvs + cell * lv->pvs_stride;
+}
+
 static void draw_level(const level_t *lv, vec3_t eye, float lod) {
+  const uint8_t *vis = pvs_row(lv, eye);
   for (int c = 0; c < lv->n_chunks; c++) {
     const lvl_chunk_t *ch = &lv->chunks[c];
+    if (s_chunk_filter && !(s_chunk_filter[c >> 3] >> (c & 7) & 1)) continue;
+    if (vis && !(vis[c >> 3] >> (c & 7) & 1)) continue; /* behind solid */
     if (!r_sphere_visible(v3(ch->cx, ch->cy, ch->cz), ch->radius)) continue;
     int first = ch->first, n = ch->n;
     if (lod > 0.0f && ch->lod_n) {

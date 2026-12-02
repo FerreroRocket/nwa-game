@@ -38,11 +38,7 @@ all: device desktop test
 
 # ---------------------------------------------------------------- levels ----
 
-# game/level_data.c is generated from levels/*.lvl (and committed, like
-# game/meshes.c). It's remade whenever a level or the converter changes.
-game/level_data.c: tools/gen-level.py tools/gen-decals.py $(LEVELS) game/tricks.h game/meshes.h
-	@echo "LEVEL   $@"
-	$(Q)python3 tools/gen-level.py $(LEVELS) > $@.tmp && mv $@.tmp $@
+# game/level_data.c: see below (after the host compiler and EXE).
 
 # game/decals.[ch]: the decal art, drawn by a script (also committed).
 game/decals.c game/decals.h &: tools/gen-decals.py
@@ -145,6 +141,20 @@ endif
 
 DESKTOP_BIN := $(DESKTOP_DIR)/game$(EXE)
 
+# game/level_data.c is generated from levels/*.lvl (and committed, like
+# game/meshes.c). It's remade whenever a level or the converter changes.
+# The converter runs tools/pvs.c (chunk visibility) as a host tool.
+PVS_BIN := $(BUILD)/tools/pvs$(EXE)
+game/level_data.c: tools/gen-level.py tools/gen-decals.py $(LEVELS) game/tricks.h game/meshes.h $(PVS_BIN)
+	@echo "LEVEL   $@"
+	$(Q)PVS_TOOL=$(PVS_BIN) python3 tools/gen-level.py $(LEVELS) > $@.tmp && mv $@.tmp $@
+
+$(PVS_BIN): tools/pvs.c
+	@mkdir -p $(@D)
+	@echo "CC      $< (host tool)"
+	$(Q)$(HOST_CC) -std=c11 -O2 -Wall -Wextra $< -lm -o $@
+
+
 desktop: $(DESKTOP_BIN) $(SDL_RUNTIME)
 
 $(DESKTOP_BIN): $(DESKTOP_OBJ)
@@ -192,9 +202,9 @@ bench: $(BENCH_BIN) device
 	$(Q)sh tools/check-budget.sh $(DEVICE_DIR)/$(APP).elf $(DEVICE_DIR)/$(APP).bin \
 	  $(RAM_BUDGET_KB) $(FLASH_BUDGET_KB)
 
-test: check-layering $(TEST_BIN) $(BENCH_BIN) desktop
+test: check-layering $(TEST_BIN) $(BENCH_BIN) desktop $(PVS_BIN)
 	@echo "TEST    level converter"
-	$(Q)python3 tools/test_gen_level.py -q 2>&1 | tail -n 1
+	$(Q)PVS_TOOL=$(PVS_BIN) python3 tools/test_gen_level.py -q 2>&1 | tail -n 1
 	@echo "TEST    unit"
 	$(Q)$(TEST_BIN)
 	@echo "TEST    frame time (estimated N0120, city fly-through)"

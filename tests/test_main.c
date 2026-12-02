@@ -2210,6 +2210,83 @@ static void test_title_and_pause(void) {
   park_set_level(&k_level_lab);
 }
 
+/* Chunk visibility (level.h pvs, tools/gen-level.py chunk_pvs) never
+ * hides anything that shows: from random cameras all over the city (under
+ * their cell's ceiling, clear of solids, looking any way), the image with
+ * it is the image without it, and it does hide chunks. Allowed: a pixel
+ * or two, in a few views, where a near surface has a crack (a T-junction
+ * seam in a baked mesh): what shows through it may differ. (30000 views,
+ * 2026-12-02: one view, one seam pixel.) Views where the queue overflows
+ * without it are skipped (that image is the wrong one). */
+static void test_pvs_conservative(void) {
+  static color_t with[FB_H][FB_W], without[FB_H][FB_W];
+  const level_t *lv = &k_level_city;
+  CHECK(lv->pvs != NULL);
+  if (!lv->pvs) return;
+  (game_init)(0);
+  game_set_camcorder(false);
+  game_debug_fly("city");
+  park_set_level(lv);
+  uint32_t rng = 12345u;
+#define RND() (rng = rng * 1664525u + 1013904223u, (float)(rng >> 8) / 16777216.0f)
+  int tested = 0, culled_views = 0, same = 0, overflowed = 0, bad = 0;
+  uint32_t tris_with = 0, tris_without = 0;
+  for (int k = 0; k < 20000 && tested < 3000; k++) {
+    const float x = lv->x0 + RND() * (lv->x1 - lv->x0);
+    const float z = lv->z0 + RND() * (lv->z1 - lv->z0);
+    const int i = (int)((x - lv->x0) / lv->pvs_cell),
+              j = (int)((z - lv->z0) / lv->pvs_cell);
+    if (i >= lv->pvs_w || j >= lv->pvs_h) continue;
+    const float ceil = (float)lv->pvs_ceil[j * lv->pvs_w + i];
+    vec3_t eye = v3(x, 0.5f + RND() * (ceil - 0.5f), z);
+    if (park_in_hole(eye)) eye.y -= RND() * 4.0f;
+    if (park_solid(eye, CAM_MARGIN)) continue;
+    const float yaw = RND() * 6.2831853f, pitch = (RND() - 0.6f) * 1.2f;
+    const float e[3] = {eye.x, eye.y, eye.z};
+    const float l[3] = {eye.x + m_sinf(yaw) * m_cosf(pitch),
+                        eye.y + m_sinf(pitch),
+                        eye.z + m_cosf(yaw) * m_cosf(pitch)};
+    game_debug_view(e, l);
+    game_debug_pvs(true);
+    CHECK(render_game(with));
+    const uint32_t tw = r_stats()->tris_queued;
+    game_debug_pvs(false);
+    CHECK(render_game(without));
+    const uint32_t two = r_stats()->tris_queued;
+    if (r_stats()->tris_dropped || r_stats()->decals_dropped) {
+      /* Without it the queue overflowed: that image is the wrong one. */
+      overflowed++;
+      continue;
+    }
+    tested++;
+    tris_with += tw;
+    tris_without += two;
+    if (tw < two) culled_views++;
+    int diff = 0;
+    for (int y = 0; y < FB_H; y++)
+      for (int x = 0; x < FB_W; x++) diff += with[y][x] != without[y][x];
+    if (!diff) {
+      same++;
+    } else {
+      if (diff > 2) bad++;
+      if (tested - same <= 5)
+        fprintf(stderr, "pvs changed %d px: eye %.9g %.9g %.9g look %.9g %.9g "
+                "%.9g\n", diff, e[0], e[1], e[2], l[0], l[1], l[2]);
+    }
+  }
+#undef RND
+  game_debug_pvs(true);
+  CHECK(tested >= 3000);
+  CHECK(bad == 0);
+  CHECK(same >= tested - tested / 1000);
+  CHECK(culled_views > tested / 4);
+  printf("pvs: %d random views, %d the same image; it culled in %d, "
+         "triangles queued %u -> %u (%d more views overflowed the queue "
+         "without it)\n", tested, same, culled_views, tris_without, tris_with,
+         overflowed);
+  park_set_level(&k_level_lab);
+}
+
 /* The camcorder filter (camcorder.c) on its own: the same image whatever
  * the band height (with a tracking glitch on screen too), deterministic for
  * a tick, new grain each tick, darker corners; the glitch only moves rows
@@ -4367,6 +4444,7 @@ int main(int argc, char **argv) {
   if (argc > 2 && !strcmp(argv[1], "--trace")) return trace_replay(argv[2]);
   s_only = argc > 1 ? argv[1] : NULL;
   RUN(test_upscale);
+  RUN(test_pvs_conservative);
   RUN(test_png_checksums);
   RUN(test_png_file);
   RUN(test_replay_parse);

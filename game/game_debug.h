@@ -25,6 +25,14 @@ void game_debug_fly(const char *level);
 bool game_debug_fly_done(void);
 /* The fly-through camera's eye and look-at point now. */
 void game_debug_fly_view(float eye[3], float look[3]);
+/* Draws only the level chunks whose bit is set (bit c of bits[c / 8]);
+ * NULL: all of them (the default). For finding hidden chunks. */
+void game_debug_chunk_filter(const uint8_t *bits);
+/* Chunk visibility (level.h pvs) on (the default) or off. */
+void game_debug_pvs(bool on);
+/* During a fly-through: the camera's eye and look-at point, until the next
+ * tick moves them. */
+void game_debug_view(const float eye[3], const float look[3]);
 /* Puts the skater standing at (x, y, z) facing yaw. */
 void game_debug_place(float x, float y, float z, float yaw);
 /* Starts city challenge i at once (no menus). */

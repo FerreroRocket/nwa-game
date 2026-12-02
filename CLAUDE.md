@@ -79,7 +79,8 @@ levels/          level sources (format: levels/README.md): lab.lvl (the
                  city.lvl (the game's world)
 tests/           host unit tests, replays/*.txt, golden/ screenshots,
                  bench.c (frame-time cost model)
-tools/           build helper scripts, gen-level.py (+ its tests),
+tools/           build helper scripts, gen-level.py (+ its tests;
+                 chunk visibility through the host tool pvs.c),
                  gen-decals.py (decal art; --preview OUT.png for a sheet),
                  montage.py (tile screenshots into one sheet)
 assets/          icon.png (55×56) and other original assets
