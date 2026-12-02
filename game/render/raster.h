@@ -123,6 +123,8 @@ typedef struct {
   uint32_t px_written; /* pixels that passed the depth test */
   uint32_t px_fog;     /* ... flat ones in a fogged triangle (a fog level
                           looked up; zc > 0) */
+  uint32_t fog_changes; /* ... of those, where the fog level changed (a
+                           blend toward the sky, raster.c fog_mix) */
   uint32_t rows;       /* flat triangle rows with pixels */
   /* Gouraud's share of the above (triangles whose corners differ): */
   uint32_t g_queued;  /* screen triangles queued */

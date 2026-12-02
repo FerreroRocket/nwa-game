@@ -57,7 +57,7 @@ typedef struct {
       written, fx_px, fx_rows, fx_shifted, scale_rows, g_queued, g_fills,
       g_rows, g_spans, g_scanned, g_fog, d_queued, d_tris, d_fills, d_rows,
       d_scanned, d_written, d_darkened, lit, g_written, fog_px, nofog_px,
-      rows;
+      rows, fog_changes;
 } model_t;
 static const model_t k_cycles = {
     /* fixed: per frame. 8 band clears (2400 colours + 4800 B of z each,
@@ -186,6 +186,14 @@ static const model_t k_cycles = {
     /* rows: a flat row: the three edge_span calls inlined (a call,
      * prologue and arguments each) */
     -30,
+    /* fog_changes: a flat pixel whose fog level differs from the last
+     * one's: the colour blended toward the sky (raster.c fog_mix: three
+     * multiply-adds, three divides by a constant, the pack; ~30 with the
+     * blend's per-triangle setup shared out) instead of a palette load.
+     * Before 2026-12-02 fogged triangles took a 32-entry palette from a
+     * 16-colour cache, uncounted here: with baked colour most missed,
+     * ~250 rebuilds (~700 cycles each) a frame in the busiest views. */
+    30,
 };
 /* --------------------------------------------------- platform stubs ---- */
 
@@ -212,7 +220,7 @@ typedef struct {
       written, fx_px, fx_rows, fx_shifted, scale_rows, g_queued, g_fills,
       g_rows, g_spans, g_scanned, g_fog, d_queued, d_tris, d_fills, d_rows,
       d_scanned, d_written, d_darkened, lit, g_written, fog_px, nofog_px,
-      rows;
+      rows, fog_changes;
 } work_t;
 
 /* The decals' share. */
@@ -253,7 +261,7 @@ static void stages(const model_t *m, const work_t *w, double scale,
                     m->covered * w->covered +
                     m->written * (w->written - w->g_written) +
                     m->fog_px * w->fog_px + m->nofog_px * w->nofog_px +
-                    m->rows * w->rows +
+                    m->rows * w->rows + m->fog_changes * w->fog_changes +
                     g_cycles(m, w) - m->g_queued * w->g_queued) * k;
   out[PS_DECALS] = (d_cycles(m, w) - m->d_queued * w->d_queued -
                     m->d_tris * w->d_tris) * k;
@@ -271,7 +279,7 @@ static double cycles(const model_t *m, const work_t *w) {
          fx_cycles(m, w) + m->scale_rows * w->scale_rows +
          g_cycles(m, w) + d_cycles(m, w) + m->lit * w->lit +
          m->fog_px * w->fog_px + m->nofog_px * w->nofog_px +
-         m->rows * w->rows;
+         m->rows * w->rows + m->fog_changes * w->fog_changes;
 }
 
 /* One frame of whatever the game is doing: two ticks, then the render.
@@ -302,7 +310,7 @@ static work_t work_of(uint32_t tests) {
               st->d_scanned, st->d_written, st->d_darkened, st->tris_lit,
               st->g_written, st->px_fog,
               (double)st->px_written - st->g_written - st->px_fog,
-              st->rows};
+              st->rows, st->fog_changes};
   if (s_fx_on) {
     const camfx_stats_t *fx = camfx_stats();
     w.fx_px = fx->px;
@@ -387,7 +395,7 @@ int main(int argc, char **argv) {
   /* LAB_REN_MS was measured on the code before perf step 5: scale with
    * the model of that code (no fog walk, edge_span calls, g_fog 45). */
   model_t then = k_cycles;
-  then.fog_px = then.nofog_px = then.rows = 0;
+  then.fog_px = then.nofog_px = then.rows = then.fog_changes = 0;
   then.g_fog = 45;
   double lab_cycles = cycles(&then, &lab);
   double scale = LAB_REN_MS * 1e6 / lab_cycles; /* ns per cycle */

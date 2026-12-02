@@ -811,6 +811,27 @@
   still ST_FLY, and update_fly returned once the flight was done, so the
   card's keys were never read (only BACK worked). Now update_fly hands
   them to the card; the fly test turns the pages.
+- 2026-12-02: **Second device run, all pages.** Worst 31 ms (4032),
+  average 21.2, most triangles 582 (the bench queues ~1000 at 4028:
+  unexplained; the bench still peaks at 920 with the distance held at
+  50%), down to 84%, RAM 97/149. By stage, device / model, ms: all
+  frames UP 0.2/0.70, XF 4.6/2.81, RA 7.1/6.90, DE 0.2/0.13, FX 3.2/4.61,
+  PU 5.7/5.37; frames 4017-4048 XF 6.8/4.47, RA 13.2/6.43, FX 3.0/4.60,
+  PU 5.9/5.37 (29.3/21.6). Worst 10: 4032, 4919, 4920, 4003-4014, all
+  RA 11-16, XF 6-8. So: transform runs ~1.6x the model everywhere, the
+  filter ~0.7x; raster matches on average but is 2x the model in the
+  plaza view (4003-4032: ~950 small triangles, ~1450 triangle-band
+  fills, little overdraw). The device fits ~3.5 us per triangle row
+  (or ~8.6 us per fill), far over the code's instruction count: not
+  found from the host (no soft-float or 64-bit divides in the row path;
+  the depth step-down to the band is ~0.2 ms). **Fix (bit exact):** fog
+  palettes gone. Fogged flat triangles took a 32-entry palette from a
+  16-colour cache; with baked colour nearly every triangle has its own
+  colour, so ~250 a frame were rebuilt there (~1.5 ms on the device,
+  never in the model). Now the blend is worked out only when a pixel's
+  fog level changes (~1260 a frame there). Goldens unchanged; RAM
+  99,308 -> 98,156 B. The model now charges the blends (fog_changes, 30
+  cycles; +0.2 ms) but never charged the palettes, so it shows a loss.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -842,7 +863,7 @@ mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 
 To do:
 - **Performance pass on the calculator:** run FLY-THROUGH TEST and send
-  pages 2-3 of its card (page 1: 32 / 22.7 ms, 68%; summary with the lowest draw distance; time by
+  pages 1-3 of its card (summary with the lowest draw distance; time by
   stage over the flight and round the worst frame; the 10 worst frames).
   Frame numbers now match `build/test/bench city --camcorder`. Check:
   worst under 30 ms; the PU stage (24 pushes of 5 rows: is it under the

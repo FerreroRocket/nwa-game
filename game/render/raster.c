@@ -113,12 +113,12 @@ static uint8_t outcode(const vec4_t *v) {
 
 typedef struct {
   color_t solid;      /* lit colour without fog */
-  const color_t *pal; /* fog palette, level 0 = solid ... last = sky; NULL:
-                         no fog, every pixel is `solid` */
+  bool fog;           /* fogged: each pixel blends solid toward the sky by
+                         its fog level (fog_mix); else every pixel is
+                         `solid` */
   const color_t *vc;  /* Gouraud: the 3 corners' lit colours (solid
-                         unused; pal only tested: non-NULL = fog, blended
-                         per span); NULL: flat */
-  const dtri_t *dt;   /* a decal triangle (solid, pal and vc unused) */
+                         unused; fog blended per span); NULL: flat */
+  const dtri_t *dt;   /* a decal triangle (solid, fog and vc unused) */
 } shade_t;
 
 static void unpack(color_t c, int *r, int *g, int *b) {
@@ -139,18 +139,37 @@ static color_t lit_color(color_t base, float shade) {
   return (color_t)((rr << 11) | (gg << 5) | bb);
 }
 
-static void build_fog_palette(color_t solid, color_t pal[FOG_LEVELS]) {
-  int r0, g0, b0, r1, g1, b1;
-  unpack(solid, &r0, &g0, &b0);
+/* Fog blend of a flat colour: level i of FOG_LEVELS is i / (FOG_LEVELS - 1)
+ * of the way to the sky, each channel rounded (an integer blend). Set up
+ * once per triangle and band, worked out only when a pixel's fog level
+ * changes. (Until 2026-12-02 a palette of all FOG_LEVELS, cached for 16
+ * colours a frame: baked colour made nearly every triangle's colour its
+ * own, so most fogged triangles rebuilt one in every band.) */
+typedef struct {
+  int r0, g0, b0; /* the colour */
+  int dr, dg, db; /* sky - colour */
+  int hr, hg, hb; /* rounding: +-(FOG_LEVELS - 1) / 2, the sign of d */
+} fog_mix_t;
+
+static void fog_mix_init(fog_mix_t *m, color_t solid) {
+  int r1, g1, b1;
+  const int h = (FOG_LEVELS - 1) / 2;
+  unpack(solid, &m->r0, &m->g0, &m->b0);
   unpack(s_cam.sky, &r1, &g1, &b1);
-  for (int i = 0; i < FOG_LEVELS; i++) {
-    /* Rounded integer blend, t = i / (FOG_LEVELS - 1). */
-    int d = FOG_LEVELS - 1, h = d / 2;
-    int r = r0 + ((r1 - r0) * i + (r1 >= r0 ? h : -h)) / d;
-    int g = g0 + ((g1 - g0) * i + (g1 >= g0 ? h : -h)) / d;
-    int b = b0 + ((b1 - b0) * i + (b1 >= b0 ? h : -h)) / d;
-    pal[i] = (color_t)((r << 11) | (g << 5) | b);
-  }
+  m->dr = r1 - m->r0;
+  m->dg = g1 - m->g0;
+  m->db = b1 - m->b0;
+  m->hr = m->dr >= 0 ? h : -h;
+  m->hg = m->dg >= 0 ? h : -h;
+  m->hb = m->db >= 0 ? h : -h;
+}
+
+static color_t fog_mix(const fog_mix_t *m, int i) {
+  const int d = FOG_LEVELS - 1;
+  const int r = m->r0 + (m->dr * i + m->hr) / d;
+  const int g = m->g0 + (m->dg * i + m->hg) / d;
+  const int b = m->b0 + (m->db * i + m->hb) / d;
+  return (color_t)((r << 11) | (g << 5) | b);
 }
 
 /* Gouraud fog: level i of FOG_LEVELS blends i / (FOG_LEVELS - 1) of the
@@ -216,27 +235,6 @@ static void fog_thresholds(void) {
     while (b + 1 < top && fog_level(f_of(b + 1)) >= L) b++;
     s_fog_t[L] = f_of(b);
   }
-}
-
-/* Fog palettes depend only on the lit colour (and the frame's sky), and a
- * scene has few distinct lit colours, so they are cached per frame instead
- * of rebuilt for every triangle in every band. Direct-mapped. */
-#define PAL_CACHE 16
-static struct {
-  uint32_t frame; /* entry valid when == s_frame */
-  color_t key;
-  color_t pal[FOG_LEVELS];
-} s_pal_cache[PAL_CACHE];
-static uint32_t s_frame;
-
-static const color_t *fog_palette(color_t solid) {
-  unsigned slot = (solid ^ (solid >> 5) ^ (solid >> 11)) % PAL_CACHE;
-  if (s_pal_cache[slot].frame != s_frame || s_pal_cache[slot].key != solid) {
-    s_pal_cache[slot].frame = s_frame;
-    s_pal_cache[slot].key = solid;
-    build_fog_palette(solid, s_pal_cache[slot].pal);
-  }
-  return s_pal_cache[slot].pal;
 }
 
 /* ------------------------------------------------------------------ fill */
@@ -627,7 +625,7 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
                        px0, span, ry0, ry1, band_y0,
                        zrow, dzdx, dzdy,
                        rb_row, g_row, drb, dg, drb_y, dg_y,
-                       sh->pal != NULL};
+                       sh->fog};
     uint32_t written = 0, covered = 0;
     gouraud_rows(&t, &written, &covered);
     s_stats.pixels_covered += covered;
@@ -639,7 +637,14 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
 
   /* Flat: the frame's constants in locals (stores to the band buffers
    * would otherwise make the compiler reload them every pixel). */
-  const color_t *const pal = sh->pal, solid = sh->solid;
+  const bool fog = sh->fog;
+  const color_t solid = sh->solid;
+  fog_mix_t fm;
+  color_t c = solid; /* the colour at fog level lvl (fogged) */
+  if (fog) {
+    fog_mix_init(&fm, solid);
+    c = fog_mix(&fm, 0);
+  }
   const float *const fog_t = s_fog_t;
   const float depth_scale = s_depth_scale;
   int lvl = 0; /* fog level of the last pixel written (fog_walk) */
@@ -680,11 +685,10 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
       uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
       color_t *line = &s_band_px[(py - band_y0) * FB_W];
       float z = zrow + dzdx * (float)k0;
-      if (pal) {
+      if (fog) {
         /* The current level's bounds in registers: a pixel in the same
          * level (most) costs two compares. */
         float t_hi = fog_t[lvl], t_lo = fog_t[lvl + 1];
-        color_t c = pal[lvl];
         for (int px = px0 + k0; px <= px0 + k1; px++) {
           const float zc = z < zmax ? z : zmax;
           int d = (int)(zc * depth_scale);
@@ -694,9 +698,10 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
             written++;
             if (zc <= t_lo || zc > t_hi) {
               lvl = fog_walk(fog_t, zc, lvl);
+              s_stats.fog_changes++;
               t_hi = fog_t[lvl];
               t_lo = fog_t[lvl + 1];
-              c = pal[lvl];
+              c = fog_mix(&fm, lvl);
             }
             line[px] = zc > 0.0f ? c : solid;
             fogged++;
@@ -930,8 +935,6 @@ void r_begin(const r_camera_t *cam) {
   s_n_tris = 0;
   s_n_decals = 0;
   s_n_dtris = 0;
-  s_frame++; /* invalidates cached fog palettes (the sky may change) */
-  if (s_frame == 0) s_frame = 1; /* 0 marks never-used cache entries */
   memset(&s_stats, 0, sizeof s_stats);
 
   const float aspect = (float)FB_W / (float)FB_H;
@@ -1197,11 +1200,10 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
       sh.solid = t->color[0];
       if (t->gouraud) {
         sh.vc = t->color;
-        sh.pal = t->fog ? t->color : NULL; /* only tested for NULL */
       } else {
         sh.vc = NULL;
-        sh.pal = t->fog ? fog_palette(t->color[0]) : NULL;
       }
+      sh.fog = t->fog;
       sh.dt = NULL;
       fill_triangle(X, Y, t->iw, &sh, y0, y1);
     }
@@ -1213,7 +1215,7 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
       if (t->y1 < y0 || t->y0 > y1) continue;
       const int32_t X[3] = {t->x[0], t->x[1], t->x[2]};
       const int32_t Y[3] = {t->y[0], t->y[1], t->y[2]};
-      const shade_t sh = {0, NULL, NULL, t};
+      const shade_t sh = {0, false, NULL, t};
       fill_triangle(X, Y, t->iw, &sh, y0, y1);
     }
 
