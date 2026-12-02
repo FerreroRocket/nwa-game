@@ -743,6 +743,19 @@
   (readout PU). **RAM** 92,544 -> 99,140 B (budget 102,400; window 149
   KiB): the push buffer 6.4 KB, mask 300 B, noise 1.2 KB, less the old
   backend row 2.5 KB.
+- 2026-12-02: **Perf step 3: far decals and Gouraud "only where visible":
+  measured, not changed.** Bench, camcorder on (after step 2: average
+  22.0, worst 30.1 ms). Decals within 20 m instead of 24: average 21.99
+  -> 21.98 ms, worst unchanged (the worst frames draw no decal pixels;
+  the 31 "at once" are contact strips, already within 20 m), and decals
+  would visibly pop in 4 m nearer (a 2.6 m throw-up is ~14 px wide at
+  20 m), so not done. Gouraud drawn flat when the corners differ by <= 1
+  RGB565 step per channel: worst 30.1 -> 30.0, average unchanged; <= 2
+  steps (a visible change): worst 29.7, average 22.03 (worse: a flat
+  pixel costs more than a Gouraud one, it pays a fog divide per pixel
+  that Gouraud pays per 4-pixel span; that divide is step 5's). Far
+  Gouraud is already flat beyond R_GOURAUD_FAR (16 m). Both left as
+  they were; no output change.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
