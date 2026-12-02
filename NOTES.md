@@ -717,6 +717,32 @@
   1034 -> 1002. Goldens: scene pixels unchanged; the readout's triangle
   count in bowl_airout, spin360, vert_air. Flash +31 KB (PVS rows 960 x
   32 B): binary 511 KB, 12.9 KB left in the 8th 64 KB sector.
+- 2026-12-02: **Perf step 2: camcorder filter fused with the 2x scale and
+  the push.** The game now scales (`game/present.c`) and pushes rows
+  already at 2x: `platform_present_scaled(y, h, px)` replaces
+  `platform_present_rows` and `platform_set_scanlines`; `platform/common/`
+  (the shared upscaler) is gone. With the filter on, one pass per pixel
+  does grain (a 1184-entry noise table read from a random place per row,
+  instead of an LCG), grade + vignette (one table per span of a vignette
+  level; the middle span, no vignette, uses the level-0 table), the 2x
+  stores and the scanline: 25 instructions (-Os) where the separate
+  passes were ~36. Overlays drawn over the band (text.c: HUD, menus,
+  readout) and the glitch's snow and gap are marked in a per-band mask
+  (`surface_t.mask`) and come through unfiltered; the glitch's sideways
+  shift now happens before the filter (so glitch rows get the vignette
+  and grain of where they land). Pushes: 5 screen rows each (6.4 KB
+  buffer), 24 a frame instead of 120. Output: the same look; the grain
+  pattern is new, so the `camcorder` golden was re-recorded (checked by
+  eye: same grain strength, vignette, scanlines, crisp REC); every other
+  golden is unchanged. **Bench, camcorder on** (before -> after): average
+  24.0 -> 22.0 ms (FX 3.75 -> 4.61 now including the scale, PU 8.22 ->
+  5.37); frames round 4792 25.4 -> 23.4; worst (4920) 32.1 -> 30.1.
+  Filter off: unchanged (worst 26.6). The model keeps the push's
+  transfer at the measured 6.5 ms less the scale-up; whether 24 bigger
+  pushes are cheaper than 120 small ones only the calculator can say
+  (readout PU). **RAM** 92,544 -> 99,140 B (budget 102,400; window 149
+  KiB): the push buffer 6.4 KB, mask 300 B, noise 1.2 KB, less the old
+  backend row 2.5 KB.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 

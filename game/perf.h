@@ -13,9 +13,10 @@
  *   PS_SCENE   transform, cull, clip, project and queue (render_scene)
  *   PS_RASTER  sorting the queue, clearing bands, filling triangles
  *   PS_DECALS  filling decal triangles
- *   PS_POST    the camcorder filter
+ *   PS_POST    the 2x scale-up, with the camcorder filter fused in when
+ *              it's on (present.c), and the filter's tracking glitch
  *   PS_HUD     overlays (HUD, menus, cards, this readout)
- *   PS_PUSH    the display push, with the 2x scale-up */
+ *   PS_PUSH    the display push (platform_present_scaled) */
 #ifndef GAME_PERF_H
 #define GAME_PERF_H
 

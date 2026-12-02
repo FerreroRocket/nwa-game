@@ -2,7 +2,6 @@
 #include <eadk.h>
 
 #include "../../game/game.h"
-#include "../common/upscale.h"
 /* (its header has const-qualified return types) */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wignored-qualifiers"
@@ -14,11 +13,6 @@ const char eadk_app_name[] __attribute__((section(".rodata.eadk_app_name"))) =
     GAME_TITLE;
 const uint32_t eadk_api_level
     __attribute__((section(".rodata.eadk_api_level"))) = 0;
-
-/* Static so it lands in .bss and counts against the RAM budget at link time.
- * Not on the stack: the 32 KiB userland stack is shared with Epsilon. There
- * is no framebuffer: the game renders in bands and pushes each one. */
-static color_t s_row[SCREEN_W * SCREEN_SCALE];
 
 /* Defined by nwlink's linker script (see `make ram-report`). */
 extern char _data_section_start_ram[], _heap_start[], _heap_end[];
@@ -129,17 +123,12 @@ static buttons_t read_buttons(void) {
   return held;
 }
 
-static int s_scan;
-
-void platform_set_scanlines(int quarters) { s_scan = quarters; }
-
-void platform_present_rows(int y, int h, const color_t *rows) {
-  for (int i = 0; i < h; i++) {
-    upscale_row(rows + i * FB_W, s_row, s_scan);
-    eadk_rect_t rect = {0, (uint16_t)((y + i) * SCREEN_SCALE), SCREEN_W,
-                        SCREEN_SCALE};
-    eadk_display_push_rect(rect, s_row);
-  }
+/* There is no framebuffer: the game renders in bands, scales them and
+ * pushes a few rows at a time, one rectangle each. */
+void platform_present_scaled(int y, int h, const color_t *px) {
+  eadk_rect_t rect = {0, (uint16_t)(y * SCREEN_SCALE), SCREEN_W,
+                      (uint16_t)(h * SCREEN_SCALE)};
+  eadk_display_push_rect(rect, px);
 }
 
 /* Rendering is capped at RENDER_HZ: frame k is due at k * 1000 / RENDER_HZ

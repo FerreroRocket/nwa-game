@@ -52,11 +52,14 @@ game/            all game code; platform-independent C11
   rig.c          rider skeleton: const poses + push keyframes, cross-fade,
                  two-bone IK, board held in the grabbing hand
   camera.c       chase camera, kept out of geometry
-  camcorder.c    optional camcorder post-filter, per band before the HUD:
-                 grain, vignette, colour grade (per-level channel tables),
-                 tracking wobble (whole rows sideways only); pause-menu
-                 option, on by default, saved; scanlines are the
-                 backends' scale-up
+  camcorder.c    optional camcorder post-filter, fused into the 2x
+                 scale-up (present.c): grain (noise table), vignette,
+                 colour grade (per-level channel tables), scanlines;
+                 tracking wobble before the HUD (whole rows sideways
+                 only); HUD pixels are masked, left crisp; pause-menu
+                 option, on by default, saved
+  present.c      2x scale-up of each band (+ the filter) into a 5-row
+                 buffer, one platform push per 5 rows
   render/        software 3D: math3d (vec/mat4), raster (clip, queue,
                  banded fill, z-buffer, fog; flat, or Gouraud for meshes
                  with per-corner colours; decals: textured quads, affine,
@@ -69,9 +72,8 @@ game/            all game code; platform-independent C11
                  placed by `decal` lines in the levels
 platform/
   platform.h     the contract game/ may include: FB_W×FB_H, color_t (RGB565),
-                 buttons_t, TICK_HZ/RENDER_HZ, present_rows, scanlines,
-                 perf clock, RAM info
-  common/        pure-C helpers shared by both backends (2× upscaler)
+                 buttons_t, TICK_HZ/RENDER_HZ, present_scaled (rows already
+                 2x), perf clock, RAM info
   eadk/          calculator backend: main(), keyboard, display push, timing
   sdl/           desktop backend: window, keyboard, replay, record, screenshots
 levels/          level sources (format: levels/README.md): lab.lvl (the
@@ -92,16 +94,17 @@ assets/          icon.png (55×56) and other original assets
 - **There is no framebuffer on the calculator.** `game_render` queues the
   scene's triangles (`r_draw`), then `r_render` rasterises the screen in
   bands of `band_h` rows into a band-sized colour buffer and z-buffer; each
-  band gets its overlay and goes straight out through
-  `platform_present_rows(y, h, rows)`. Anything drawn on screen (HUD, text)
-  must be drawn per band onto a `surface_t`. The image is the same for any
-  band height (unit-tested). The desktop backend assembles the bands into a
-  frame for screenshots.
-- Render at **160×120 RGB565**; backends scale **2×** to the 320×240 panel
-  with the shared `upscale_row()`, so the desktop shows exactly what the
-  calculator shows.
+  band gets its overlay, is scaled 2x (`game/present.c`) and goes straight
+  out through `platform_present_scaled(y, h, px)`, 5 rows at a time.
+  Anything drawn on screen (HUD, text) must be drawn per band onto a
+  `surface_t` (through text.c, which marks the filter's mask). The image is
+  the same for any band height (unit-tested). The desktop backend
+  assembles the pushes into a frame for screenshots (1x: the first panel
+  row and column of each pixel).
+- Render at **160×120 RGB565**; the game scales **2×** to the 320×240
+  panel itself, so the desktop shows exactly what the calculator shows.
 - `game/` never includes `eadk.h`, `SDL.h` or anything under
-  `platform/{eadk,sdl,common}/`, and never calls `eadk_*`/`SDL_*`.
+  `platform/{eadk,sdl}/`, and never calls `eadk_*`/`SDL_*`.
   `make test` greps for this and fails.
 - Fixed step: `game_update` is one physics tick at `TICK_HZ` (60); the
   screen renders at `RENDER_HZ` (30), so 2 ticks per frame. Desktop and

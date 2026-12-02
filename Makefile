@@ -26,7 +26,6 @@ BAND_CFLAGS := $(if $(BAND_H),-DR_BAND_H_MAX=$(BAND_H) -DBAND_H_DEFAULT=$(BAND_H
 
 GAME_SRC := $(sort $(wildcard game/*.c game/*/*.c) game/level_data.c)
 LEVELS := $(sort $(wildcard levels/*.lvl))
-COMMON_SRC := $(wildcard platform/common/*.c)
 EADK_SRC := $(wildcard platform/eadk/*.c) platform/eadk/extapp_storage/storage.c
 SDL_SRC := $(wildcard platform/sdl/*.c)
 TEST_SRC := $(filter-out tests/bench.c,$(wildcard tests/*.c))
@@ -62,7 +61,7 @@ DEVICE_LDFLAGS = $(EADK_LDFLAGS) --specs=nano.specs -lm -Wl,-Map=$(DEVICE_DIR)/$
   -Wl,-e,main -Wl,-u,eadk_app_name -Wl,-u,eadk_app_icon -Wl,-u,eadk_api_level \
   -Wl,--gc-sections -flinker-output=nolto-rel
 
-DEVICE_OBJ := $(patsubst %.c,$(DEVICE_DIR)/%.o,$(GAME_SRC) $(COMMON_SRC) $(EADK_SRC))
+DEVICE_OBJ := $(patsubst %.c,$(DEVICE_DIR)/%.o,$(GAME_SRC) $(EADK_SRC))
 
 # The .nwa is a relocatable object; linking it to .elf/.bin with nwlink's
 # device linker script is what catches undefined symbols and gives real sizes.
@@ -113,7 +112,7 @@ DESKTOP_DIR := $(BUILD)/desktop
 # contraction, and sqrtf as the plain IEEE instruction.
 HOST_CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -MMD -MP \
   -ffp-contract=off -fno-math-errno
-DESKTOP_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(GAME_SRC) $(COMMON_SRC) $(SDL_SRC))
+DESKTOP_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(GAME_SRC) $(SDL_SRC))
 
 ifeq ($(OS),Windows_NT)
   # SDL2's official MinGW build, fetched on first use (checksum-pinned).
@@ -171,7 +170,7 @@ $(DESKTOP_DIR)/obj/%.o: %.c | $(SDL_STAMP)
 TEST_DIR := $(BUILD)/test
 TEST_BIN := $(TEST_DIR)/run_tests$(EXE)
 # Everything except the SDL main(): tests link game/ and the pure-C helpers.
-TEST_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(TEST_SRC) $(GAME_SRC) $(COMMON_SRC) \
+TEST_OBJ := $(patsubst %.c,$(DESKTOP_DIR)/obj/%.o,$(TEST_SRC) $(GAME_SRC) \
   $(filter-out %/main_sdl.c,$(SDL_SRC)) platform/eadk/save_store.c)
 
 # Golden screenshots: each replay tests/replays/NAME.txt must reproduce

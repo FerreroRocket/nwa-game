@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "render/math3d.h"
+#include "render/text.h"
 #include "tuning.h"
 
 #define PAD VHS_GRAIN_MAX
@@ -30,8 +31,11 @@ static grade_t s_grade[VHS_LEVELS];
 #define HALF_W (FB_W / 2)
 static uint8_t s_left[FB_H][VHS_LEVELS + 1];
 
-/* Grain: 3 random bits -> a channel offset (green: twice it). */
-static int8_t s_noise[8];
+/* Grain: a table of channel offsets (green: twice them), read from a
+ * random place each row, new each frame. NOISE_N + FB_W entries, so a
+ * row's run never wraps. */
+#define NOISE_N 1024
+static int8_t s_noise[NOISE_N + FB_W];
 
 static struct {
   uint32_t t;
@@ -95,8 +99,11 @@ void camfx_init(void) {
       for (int l = 0; l <= lv; l++) s_left[y][l]++;
     }
   }
-  for (int i = 0; i < 8; i++)
-    s_noise[i] = (int8_t)round_i(((float)i - 3.5f) / 3.5f * (float)VHS_GRAIN);
+  /* 8 levels, -VHS_GRAIN .. +VHS_GRAIN, evenly likely. */
+  for (int i = 0; i < NOISE_N + FB_W; i++) {
+    const uint32_t k = hash32((uint32_t)(i % NOISE_N) * 0x9E3779B9u + 0xC0FFEEu) >> 29;
+    s_noise[i] = (int8_t)round_i(((float)k - 3.5f) / 3.5f * (float)VHS_GRAIN);
+  }
   memset(&s_fr, 0, sizeof s_fr);
   memset(&s_stats, 0, sizeof s_stats);
 }
@@ -137,54 +144,102 @@ int camfx_wobble_row(int y) {
 #define EDGE_FILL RGB565(12, 10, 14)
 #define SNOW RGB565(230, 230, 220)
 
-/* Grain + grade of n pixels at one vignette level. The hot loop: an LCG
- * step, then one table lookup per channel. Returns the LCG state. */
-static uint32_t grade_span(color_t *px, int n, const grade_t *gr,
-                           uint32_t rnd) {
+/* A quarter of each RGB565 channel (rounded down), in place: subtracting
+ * up to 3 of these never borrows across channels. */
+#define QUARTER_MASK 0x39E7u
+
+/* Grain + grade of n pixels at one vignette level, scaled 2x into the
+ * panel row `top` and the scanline row `bot` (two pixels per 32-bit
+ * store). The hot loop: a noise byte, one table lookup per channel, the
+ * scanline's dimming. */
+static void grade_span(const color_t *src, const int8_t *noise, int n,
+                       const grade_t *gr, uint32_t *top, uint32_t *bot) {
   const uint16_t *const tr = gr->r + PAD, *const tg = gr->g + 2 * PAD,
                         *const tb = gr->b + PAD;
-  for (color_t *end = px + n; px < end; px++) {
-    rnd = rnd * 1664525u + 1013904223u;
-    const int g = s_noise[rnd >> 29];
-    const uint32_t p = *px;
-    *px = (color_t)(tr[(int)(p >> 11) + g] |
-                    tg[(int)((p >> 5) & 63) + 2 * g] | tb[(int)(p & 31) + g]);
+  for (const color_t *end = src + n; src < end; src++) {
+    const int g = *noise++;
+    const uint32_t p = *src;
+    const uint32_t c = (uint32_t)(tr[(int)(p >> 11) + g] |
+                                  tg[(int)((p >> 5) & 63) + 2 * g] |
+                                  tb[(int)(p & 31) + g]);
+    const uint32_t d = c - (uint32_t)VHS_SCANLINE * ((c >> 2) & QUARTER_MASK);
+    *top++ = c | c << 16;
+    *bot++ = d | d << 16;
   }
-  return rnd;
 }
 
-void camfx_band(const surface_t *band) {
+void camfx_prepare(const surface_t *band) {
+  if (!s_fr.wobble) return;
   for (int r = 0; r < band->h; r++) {
     const int y = band->y0 + r;
     color_t *row = band->px + r * FB_W;
-    uint32_t rnd = hash32(s_fr.t * 0x9E3779B9u ^ (uint32_t)y * 0x85EBCA6Bu);
-    /* Level l covers [left[l + 1], left[l]) of the left half and its
-     * mirror on the right. */
-    const uint8_t *left = s_left[y];
-    for (int l = 0; l < VHS_LEVELS; l++) {
-      const int a = left[l + 1], b = left[l];
-      if (a == b) continue;
-      rnd = grade_span(row + a, b - a, &s_grade[l], rnd);
-      rnd = grade_span(row + FB_W - b, b - a, &s_grade[l], rnd);
-    }
-    s_stats.px += FB_W;
-
-    if (!s_fr.wobble) continue;
     const int sh = camfx_wobble_row(y);
     if (sh > 0) {
       memmove(row + sh, row, (size_t)(FB_W - sh) * sizeof(color_t));
       for (int x = 0; x < sh; x++) row[x] = EDGE_FILL;
+      if (band->mask) surf_mask_span(band, y, 0, sh);
     } else if (sh < 0) {
       memmove(row, row - sh, (size_t)(FB_W + sh) * sizeof(color_t));
       for (int x = FB_W + sh; x < FB_W; x++) row[x] = EDGE_FILL;
+      if (band->mask) surf_mask_span(band, y, FB_W + sh, FB_W);
     }
     if (sh) s_stats.rows_shifted++;
     /* A line of snow through the band's middle. */
     float d = (float)y + 0.5f - s_fr.centre;
     if (d > -1.0f && d < 1.0f) {
+      uint32_t rnd = hash32(s_fr.t * 0x85EBCA6Bu ^ (uint32_t)y);
       for (int x = 0; x < FB_W; x++) {
         rnd = rnd * 1664525u + 1013904223u;
-        if ((rnd >> 28) < 5) row[x] = SNOW;
+        if ((rnd >> 28) < 5) {
+          row[x] = SNOW;
+          if (band->mask) surf_mask_span(band, y, x, x + 1);
+        }
+      }
+    }
+  }
+}
+
+void camfx_row(const color_t *src, const uint8_t *mask, int y,
+               color_t *out) {
+  uint32_t *top = (uint32_t *)(void *)out,
+           *bot = (uint32_t *)(void *)(out + SCREEN_W);
+  const int8_t *noise =
+      s_noise + hash32(s_fr.t * 0x9E3779B9u ^ (uint32_t)y * 0x85EBCA6Bu) %
+                    NOISE_N;
+  /* Spans of one vignette level, left to right: level l covers [left[l +
+   * 1], left[l]) of the left half and its mirror on the right; the middle
+   * (level 0, no vignette) is one span. */
+  const uint8_t *left = s_left[y];
+  int x = 0;
+  for (int l = VHS_LEVELS - 1; l > 0; l--) {
+    const int n = left[l] - left[l + 1];
+    if (!n) continue;
+    grade_span(src + x, noise + x, n, &s_grade[l], top + x, bot + x);
+    x += n;
+  }
+  {
+    const int n = FB_W - 2 * x;
+    grade_span(src + x, noise + x, n, &s_grade[0], top + x, bot + x);
+    x += n;
+  }
+  for (int l = 1; l < VHS_LEVELS; l++) {
+    const int n = left[l] - left[l + 1];
+    if (!n) continue;
+    grade_span(src + x, noise + x, n, &s_grade[l], top + x, bot + x);
+    x += n;
+  }
+  s_stats.px += FB_W;
+  /* Overlays (HUD, snow, the glitch's gap) unfiltered, as drawn. */
+  if (mask) {
+    for (int b = 0; b < SURF_MASK_W; b++) {
+      if (!mask[b]) continue;
+      for (int k = 0; k < 8; k++) {
+        if (!(mask[b] >> k & 1)) continue;
+        const uint32_t c = src[b * 8 + k];
+        const uint32_t d =
+            c - (uint32_t)VHS_SCANLINE * ((c >> 2) & QUARTER_MASK);
+        top[b * 8 + k] = c | c << 16;
+        bot[b * 8 + k] = d | d << 16;
       }
     }
   }

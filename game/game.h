@@ -29,7 +29,7 @@ void game_set_camcorder(bool on);
 bool game_update(buttons_t held);
 
 /* Draw the current state, sending the FB_W x FB_H screen to the display band
- * by band through platform_present_rows(). */
+ * by band, scaled, through platform_present_scaled() (game/present.c). */
 void game_render(void);
 
 #endif

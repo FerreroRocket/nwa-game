@@ -1,20 +1,26 @@
 /* Camcorder post-filter: an optional tape-camera look over the rendered
- * scene, applied to each band after rasterising and before the HUD and the
- * push (so the HUD stays crisp and steady).
+ * scene, fused with the 2x scale-up on the way to the display (present.c),
+ * so the scene is read once and the panel rows written once.
  *
  *   camfx_init()          builds the tables from tuning.h (game_init)
  *   camfx_frame(t)        once per rendered frame, before r_render: picks
  *                         this frame's noise and tracking glitch from t
- *   camfx_band(band)      filters one band in place
+ *   camfx_prepare(band)   per band, before the HUD: the tracking glitch
+ *                         (rows shifted sideways, a line of snow), marked
+ *                         in band->mask like the HUD
+ *   camfx_row(...)        one screen row filtered and scaled into two
+ *                         panel rows; masked pixels (HUD, snow, the
+ *                         glitch's gap) are scaled as they are
  *
- * Per pixel: film grain (a per-pixel offset into the tables), vignette
- * (a level from two small per-column / per-row tables) and colour grade,
- * all in one lookup per channel: one table per vignette level and channel
- * (VHS_LEVELS x (32 + 64 + 32 entries, padded for the grain), ~5 KB).
- * Then the tracking wobble shifts whole rows sideways. Scanlines are the
- * backends' (platform_set_scanlines). Everything depends only on t and the
- * pixel's screen position, so the image doesn't depend on the band height,
- * and replays stay deterministic. */
+ * Per pixel: film grain (an offset from a noise table read from a random
+ * place each row), vignette and colour grade, all in one lookup per
+ * channel: one table per vignette level and channel (VHS_LEVELS x (32 + 64
+ * + 32 entries, padded for the grain), ~5 KB), chosen per span of one
+ * level (the middle span, no vignette, is the level-0 table); then the 2x
+ * scale and the scanline (the second panel row dimmed by VHS_SCANLINE
+ * quarters). Everything depends only on t and the pixel's screen
+ * position, so the image doesn't depend on the band height, and replays
+ * stay deterministic. */
 #ifndef GAME_CAMCORDER_H
 #define GAME_CAMCORDER_H
 
@@ -24,7 +30,10 @@
 
 void camfx_init(void);
 void camfx_frame(uint32_t t);
-void camfx_band(const surface_t *band);
+void camfx_prepare(const surface_t *band);
+/* src: FB_W pixels of screen row y; mask: its SURF_MASK_W bytes or NULL;
+ * out: 2 x SCREEN_W panel pixels (32-bit aligned). */
+void camfx_row(const color_t *src, const uint8_t *mask, int y, color_t *out);
 
 /* Work done since the last camfx_frame, for the cost model (bench.c). */
 typedef struct {

@@ -50,7 +50,7 @@
 /* Estimated Cortex-M7 cycles per unit of work. */
 typedef struct {
   double fixed, verts, tris, meshes, queued, fills, scanned, covered, tests,
-      written, fx_px, fx_rows, fx_shifted, scan_rows, g_queued, g_fills,
+      written, fx_px, fx_rows, fx_shifted, scale_rows, g_queued, g_fills,
       g_rows, g_spans, g_scanned, g_fog, d_queued, d_tris, d_fills, d_rows,
       d_scanned, d_written, d_darkened, lit, g_written;
 } model_t;
@@ -85,20 +85,25 @@ static const model_t k_cycles = {
      * pixels nearer than the fog skip the divide, but the calibration was
      * fitted with this cost; see g_written.) */
     25,
-    /* fx_px: camcorder grain + vignette + grade, per pixel: 20
-     * instructions (arm-none-eabi-gcc 15.2 -Os: an LCG step, a noise
-     * byte, three table lookups, the store, the loop), no spills; taken
-     * as 1 cycle each (no dual issue counted) */
-    20,
+    /* fx_px: camcorder grain + vignette + grade fused with the 2x scale
+     * and the scanline (present.c, camcorder.c grade_span), per pixel: 25
+     * instructions (arm-none-eabi-gcc 15.2 -Os: a noise byte, three
+     * table lookups, the scanline's dimming, two 32-bit stores, the
+     * loop), no spills; taken as 1 cycle each (no dual issue counted).
+     * Before 2026-12-02 it was a 20-instruction filter pass in place,
+     * then the backend's scale-up and an 11-instruction scanline. */
+    25,
     /* fx_rows: per row: the row's hash, up to 31 vignette spans (a call
-     * and setup each) */
-    500,
+     * and setup each), the overlay mask's 20 bytes checked */
+    550,
     /* fx_shifted: a row the tracking glitch moves: the sine, a 320 B
      * memmove, the gap fill */
     300,
-    /* scan_rows: per screen row, the scanline in the push's scale-up: 160
-     * dimmed pixels (11 instructions each) instead of a 640 B memcpy */
-    1700,
+    /* scale_rows: per screen row, the plain 2x scale-up (present.c: 6
+     * instructions a pixel and a 640 B copy). It's part of the measured
+     * PUSH_MS (the backend did it then), so with the filter on, which
+     * scales in its own pass, it's taken off the push (scale_rows < 0) */
+    1120,
     /* Gouraud triangles (per-corner colours), on top of the flat costs
      * above (their pixels are counted in scanned and covered too; written
      * ones in g_written instead of written). Instruction counts from arm-none-eabi-gcc 15.2 -Os of
@@ -163,9 +168,11 @@ static const model_t k_cycles = {
 /* --------------------------------------------------- platform stubs ---- */
 
 uint32_t platform_perf_micros(void) { return 0; }
-static color_t s_fb[FB_H][FB_W]; /* the last frame pushed */
-void platform_present_rows(int y, int h, const color_t *rows) {
-  memcpy(s_fb[y], rows, (size_t)h * FB_W * sizeof(color_t));
+static color_t s_fb[FB_H][FB_W]; /* the last frame pushed, at 1x */
+void platform_present_scaled(int y, int h, const color_t *px) {
+  for (int r = 0; r < h; r++)
+    for (int x = 0; x < FB_W; x++)
+      s_fb[y + r][x] = px[(size_t)r * SCREEN_SCALE * SCREEN_W + x * SCREEN_SCALE];
 }
 void platform_ram_info(uint32_t *s, uint32_t *w) { *s = *w = 0; }
 uint32_t platform_save_read(void *buf, uint32_t max) {
@@ -173,7 +180,6 @@ uint32_t platform_save_read(void *buf, uint32_t max) {
   return 0;
 }
 const char *platform_save_where(void) { return "TESTS"; }
-void platform_set_scanlines(int quarters) { (void)quarters; }
 bool platform_save_write(const void *buf, uint32_t len) {
   (void)buf, (void)len;
   return true;
@@ -181,7 +187,7 @@ bool platform_save_write(const void *buf, uint32_t len) {
 
 typedef struct {
   double verts, tris, meshes, queued, fills, scanned, covered, tests,
-      written, fx_px, fx_rows, fx_shifted, scan_rows, g_queued, g_fills,
+      written, fx_px, fx_rows, fx_shifted, scale_rows, g_queued, g_fills,
       g_rows, g_spans, g_scanned, g_fog, d_queued, d_tris, d_fills, d_rows,
       d_scanned, d_written, d_darkened, lit, g_written;
 } work_t;
@@ -205,12 +211,13 @@ static double g_cycles(const model_t *m, const work_t *w) {
 /* The camcorder filter's share. */
 static double fx_cycles(const model_t *m, const work_t *w) {
   return m->fx_px * w->fx_px + m->fx_rows * w->fx_rows +
-         m->fx_shifted * w->fx_shifted + m->scan_rows * w->scan_rows;
+         m->fx_shifted * w->fx_shifted;
 }
 
 /* A frame's estimate split by stage (game/perf.h), ms. The fixed cost
  * (ticks, band clears, HUD) and the park's tests go to PS_UPDATE; the
- * push's fixed PUSH_MS and the scanlines to PS_PUSH. */
+ * push's fixed PUSH_MS (less the plain scale-up when the filter's pass
+ * scales) to PS_PUSH. */
 static void stages(const model_t *m, const work_t *w, double scale,
                    double out[PS_N]) {
   const double k = scale / 1e6;
@@ -228,7 +235,7 @@ static void stages(const model_t *m, const work_t *w, double scale,
   out[PS_POST] = (m->fx_px * w->fx_px + m->fx_rows * w->fx_rows +
                   m->fx_shifted * w->fx_shifted) * k;
   out[PS_HUD] = 0.0;
-  out[PS_PUSH] = PUSH_MS + m->scan_rows * w->scan_rows * k;
+  out[PS_PUSH] = PUSH_MS + m->scale_rows * w->scale_rows * k;
 }
 
 static double cycles(const model_t *m, const work_t *w) {
@@ -236,7 +243,7 @@ static double cycles(const model_t *m, const work_t *w) {
          m->meshes * w->meshes + m->queued * w->queued + m->fills * w->fills +
          m->scanned * w->scanned + m->covered * w->covered +
          m->tests * w->tests + m->written * (w->written - w->g_written) +
-         fx_cycles(m, w) +
+         fx_cycles(m, w) + m->scale_rows * w->scale_rows +
          g_cycles(m, w) + d_cycles(m, w) + m->lit * w->lit;
 }
 
@@ -272,7 +279,7 @@ static work_t work_of(uint32_t tests) {
     w.fx_px = fx->px;
     w.fx_rows = fx->px / FB_W;
     w.fx_shifted = fx->rows_shifted;
-    w.scan_rows = FB_H;
+    w.scale_rows = -FB_H; /* the filter's pass scales */
   }
   return w;
 }
@@ -428,9 +435,10 @@ int main(int argc, char **argv) {
          "%.0f of the worst frame's pixels drawn), included above\n",
          n ? d_sum / n : 0, d_worst, d_max, worst_w.d_written);
   if (s_camcorder)
-    printf("  camcorder filter: %.2f ms a frame (worst %.2f; scanlines %.2f of "
-           "it), included above\n", n ? fx_sum / n : 0, fx_worst,
-           k_cycles.scan_rows * FB_H * scale / 1e6);
+    printf("  camcorder filter + 2x scale: %.2f ms a frame (worst %.2f), "
+           "less %.2f the plain scale-up would take in the push, included "
+           "above\n", n ? fx_sum / n : 0, fx_worst,
+           k_cycles.scale_rows * FB_H * scale / 1e6);
   /* By stage: the whole flight, round the worst frame (and any --around
    * frames), and the worst frames. */
   {

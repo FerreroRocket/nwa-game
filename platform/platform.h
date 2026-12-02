@@ -3,7 +3,8 @@
  * game/ may include this header and nothing else from platform/. It must never
  * include eadk.h or SDL.h. The backend owns main() and the frame loop, and
  * drives the game through the functions in game/game.h. The game draws the
- * screen in horizontal bands and sends each to platform_present_rows().
+ * screen in horizontal bands, scales them SCREEN_SCALE x and sends them to
+ * platform_present_scaled().
  */
 #ifndef PLATFORM_H
 #define PLATFORM_H
@@ -11,7 +12,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Logical framebuffer. Backends scale it SCREEN_SCALE x to the 320x240 panel. */
+/* Logical framebuffer. The game scales it SCREEN_SCALE x to the 320x240 panel
+ * (game/present.c), so the desktop shows exactly what the calculator shows. */
 #define FB_W 160
 #define FB_H 120
 #define SCREEN_SCALE 2
@@ -64,18 +66,11 @@ enum {
  * differences of two readings are still correct across the wrap. */
 uint32_t platform_perf_micros(void);
 
-/* Show screen rows y .. y + h - 1: FB_W * h pixels, row-major, at 1x (the
- * backend scales them SCREEN_SCALE x). game_render() calls this once per
- * band, top to bottom, and covers all FB_H rows every frame. `rows` is only
- * valid during the call. */
-void platform_present_rows(int y, int h, const color_t *rows);
-
-/* Scanlines in the SCREEN_SCALE x scale-up: from the next
- * platform_present_rows on, the last panel row of every screen row is
- * dimmed by `quarters` quarters of its brightness (0 = off, 1..3). Both
- * backends scale with the shared upscale_row(), so desktop screenshots
- * match the calculator. The game sets it every frame. */
-void platform_set_scanlines(int quarters);
+/* Show screen rows y .. y + h - 1, already scaled: h * SCREEN_SCALE panel
+ * rows of SCREEN_W pixels, row-major (panel rows y * SCREEN_SCALE ..), in
+ * one push. game_render() covers all FB_H rows every frame, top to
+ * bottom, a few rows at a time. `px` is only valid during the call. */
+void platform_present_scaled(int y, int h, const color_t *px);
 
 /* For the debug readout: the app's static RAM (.data + .bss) and the whole
  * RAM window the firmware gave it (static + heap), in bytes. On the

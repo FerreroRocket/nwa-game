@@ -1128,7 +1128,7 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
 
     const uint32_t t2 = platform_perf_micros();
     s_stats.us_decals += t2 - t1;
-    surface_t band = {s_band_px, y0, rows};
+    surface_t band = {s_band_px, y0, rows, NULL};
     emit(&band, ctx);
     t0 = platform_perf_micros();
   }

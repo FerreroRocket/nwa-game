@@ -18,7 +18,6 @@
 #endif
 
 #include "../../game/game.h"
-#include "../common/upscale.h"
 #include "png.h"
 #include "replay.h"
 
@@ -38,8 +37,10 @@ typedef struct {
   int window_scale;
 } options_t;
 
-/* The desktop keeps a whole frame (assembled from the game's bands) for
- * screenshots and the window. */
+/* The desktop keeps a whole frame (assembled from the game's pushes) for
+ * screenshots and the window: as pushed (2x, s_screen), and at 1x (s_fb:
+ * the first panel row and column of each screen pixel, which the scale-up
+ * copies unchanged; the second row may be a dimmed scanline). */
 static color_t s_fb[FB_H][FB_W];
 static color_t s_screen[SCREEN_W * SCREEN_H];
 
@@ -49,14 +50,13 @@ void platform_ram_info(uint32_t *static_bytes, uint32_t *window_bytes) {
   *window_bytes = 0;
 }
 
-/* Scanlines for this frame's scale-up (window and 2x shots). */
-static int s_scan;
-
-void platform_set_scanlines(int quarters) { s_scan = quarters; }
-
-void platform_present_rows(int y, int h, const color_t *rows) {
+void platform_present_scaled(int y, int h, const color_t *px) {
   if (y < 0 || h < 0 || y + h > FB_H) return;
-  memcpy(s_fb[y], rows, (size_t)h * FB_W * sizeof(color_t));
+  memcpy(s_screen + (size_t)y * SCREEN_SCALE * SCREEN_W, px,
+         (size_t)h * SCREEN_SCALE * SCREEN_W * sizeof(color_t));
+  for (int r = 0; r < h; r++)
+    for (int x = 0; x < FB_W; x++)
+      s_fb[y + r][x] = px[(size_t)r * SCREEN_SCALE * SCREEN_W + x * SCREEN_SCALE];
 }
 
 /* Save record: a file, or (replays) only in memory. */
@@ -274,15 +274,13 @@ static void make_dirs(const char *path) {
   make_dir(buf);
 }
 
-/* Saves the framebuffer at 1x, and at 2x through the same upscale_frame()
- * the backends use to fill the panel. */
+/* Saves the frame at 1x, and at 2x as pushed (what the panel shows). */
 static bool save_shot(const options_t *o, uint32_t frame) {
   char path[1024];
   snprintf(path, sizeof path, "%s/frame_%06lu.png", o->out_dir,
            (unsigned long)frame);
   bool ok = png_write_rgb565(path, &s_fb[0][0], FB_W, FB_H, 1);
   if (ok) {
-    upscale_frame((const color_t(*)[FB_W])s_fb, s_screen, s_scan);
     snprintf(path, sizeof path, "%s/frame_%06lu_2x.png", o->out_dir,
              (unsigned long)frame);
     ok = png_write_rgb565(path, s_screen, SCREEN_W, SCREEN_H, 1);
@@ -407,7 +405,6 @@ int main(int argc, char **argv) {
     }
 
     if (!o.headless) {
-      upscale_frame((const color_t(*)[FB_W])s_fb, s_screen, s_scan);
       SDL_UpdateTexture(texture, NULL, s_screen, SCREEN_W * sizeof(color_t));
       SDL_RenderClear(renderer);
       SDL_RenderCopy(renderer, texture, NULL, NULL);

@@ -52,6 +52,8 @@
 
 #include <stddef.h>
 
+#include <string.h>
+
 #include "camcorder.h"
 #include "camera.h"
 #include "challenge.h"
@@ -61,6 +63,7 @@
 #include "meshes.h"
 #include "park.h"
 #include "perf.h"
+#include "present.h"
 #include "render/raster.h"
 #include "render/text.h"
 #include "rig.h"
@@ -1794,10 +1797,21 @@ static void draw_rec(const surface_t *sf) {
 
 /* Each finished band: the camcorder filter (if on), overlay, then straight
  * to the display. */
-static void emit_band(const surface_t *band, void *ctx) {
+/* The overlays' mask (surface_t.mask) for the band being emitted. */
+static uint8_t s_band_mask[R_BAND_H_MAX * SURF_MASK_W];
+
+static void emit_band(const surface_t *band_in, void *ctx) {
   (void)ctx;
+  surface_t sf = *band_in;
+  const surface_t *band = &sf;
   uint32_t t0 = platform_perf_micros();
-  if (s.camcorder) camfx_band(band);
+  if (s.camcorder) {
+    /* Overlays are drawn over the unfiltered scene and marked, so the
+     * filter (fused into the scale-up, present.c) leaves them crisp. */
+    memset(s_band_mask, 0, (size_t)sf.h * SURF_MASK_W);
+    sf.mask = s_band_mask;
+    camfx_prepare(band);
+  }
   uint32_t t1 = platform_perf_micros();
   perf_add(PS_POST, t1 - t0);
   switch (s.state) {
@@ -1838,10 +1852,8 @@ static void emit_band(const surface_t *band, void *ctx) {
          (s.menu == MENU_CHALLENGES && s.list_parent == MENU_PAUSE)))))
     draw_rec(band);
   if (s.debug) draw_debug(band);
-  t0 = platform_perf_micros();
-  perf_add(PS_HUD, t0 - t1);
-  platform_present_rows(band->y0, band->h, band->px);
-  perf_add(PS_PUSH, platform_perf_micros() - t0);
+  perf_add(PS_HUD, platform_perf_micros() - t1);
+  present_band(band, s.camcorder);
 }
 
 void game_render(void) {
@@ -1850,7 +1862,7 @@ void game_render(void) {
   uint32_t t0 = platform_perf_micros();
   render_scene();
   perf_add(PS_SCENE, platform_perf_micros() - t0);
-  platform_set_scanlines(s.camcorder ? VHS_SCANLINE : 0);
+  present_frame();
   if (s.camcorder) camfx_frame(s.ticks);
   r_render(s.band_h, emit_band, NULL);
   perf_add(PS_RASTER, r_stats()->us_raster);

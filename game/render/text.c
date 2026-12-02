@@ -83,7 +83,12 @@ void text_draw(const surface_t *sf, int x, int y, const char *s,
       for (int col = 0; col < TEXT_GLYPH_W; col++) {
         int px = x + col;
         if (px < 0 || px >= FB_W) continue;
-        if (bits & (1u << (14 - row * 3 - col))) line[px] = color;
+        if (bits & (1u << (14 - row * 3 - col))) {
+          line[px] = color;
+          if (sf->mask)
+            sf->mask[(py - sf->y0) * SURF_MASK_W + px / 8] |=
+                (uint8_t)(1u << (px & 7));
+        }
       }
     }
   }
@@ -108,6 +113,13 @@ void fill_rect(const surface_t *sf, int x, int y, int w, int h,
   if (y < sf->y0) y = sf->y0;
   if (x1 > FB_W) x1 = FB_W;
   if (y1 > sf->y0 + sf->h) y1 = sf->y0 + sf->h;
-  for (int py = y; py < y1; py++)
+  for (int py = y; py < y1; py++) {
     for (int px = x; px < x1; px++) sf->px[(py - sf->y0) * FB_W + px] = color;
+    if (sf->mask) surf_mask_span(sf, py, x, x1);
+  }
+}
+
+void surf_mask_span(const surface_t *sf, int y, int x0, int x1) {
+  uint8_t *m = sf->mask + (y - sf->y0) * SURF_MASK_W;
+  for (int x = x0; x < x1; x++) m[x / 8] |= (uint8_t)(1u << (x & 7));
 }

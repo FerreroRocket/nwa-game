@@ -5,7 +5,7 @@
 const char *const k_perf_short[PS_N] = {"UP", "XF", "RA", "DE", "FX", "HU",
                                         "PU"};
 const char *const k_perf_long[PS_N] = {"UPDATE", "TRANSFORM", "RASTER",
-                                       "DECALS", "FILTER",    "HUD",
+                                       "DECALS", "SCALE+FX",  "HUD",
                                        "PUSH"};
 
 static uint32_t s_acc[PS_N];

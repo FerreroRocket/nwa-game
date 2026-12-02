@@ -20,7 +20,8 @@
 #include "../game/tuning.h"
 #include "../game/render/math3d.h"
 #include "../game/render/raster.h"
-#include "../platform/common/upscale.h"
+#include "../game/render/text.h"
+#include "../game/present.h"
 #include "../platform/sdl/png.h"
 #include "../platform/sdl/replay.h"
 #include "../platform/eadk/save_store.h"
@@ -60,9 +61,6 @@ uint32_t platform_save_read(void *buf, uint32_t max) {
 }
 
 const char *platform_save_where(void) { return "TESTS"; }
-/* The scanline setting the game asked for last. */
-static int s_scan = -1;
-void platform_set_scanlines(int quarters) { s_scan = quarters; }
 bool platform_save_write(const void *buf, uint32_t len) {
   if (len > PLATFORM_SAVE_MAX) return false;
   memcpy(s_save_store, buf, len);
@@ -71,20 +69,47 @@ bool platform_save_write(const void *buf, uint32_t len) {
   return true;
 }
 
-/* Bands the game presents land here, and must cover the screen each frame. */
+/* Rows the game presents land here (as pushed, 2x, and at 1x: the first
+ * panel row and column of each screen pixel), and must cover the screen
+ * each frame. */
 static color_t s_presented[FB_H][FB_W];
+static color_t s_presented2x[SCREEN_H][SCREEN_W];
 static int s_presented_rows, s_present_next_y;
 
-void platform_present_rows(int y, int h, const color_t *rows) {
-  if (y != s_present_next_y || h < 1 || y + h > FB_H) {
-    fprintf(stderr, "bad band: rows %d..%d, expected %d next\n", y,
+void platform_present_scaled(int y, int h, const color_t *px) {
+  if (y == 0) s_present_next_y = 0, s_presented_rows = 0; /* a new frame */
+  if (y != s_present_next_y || h < 1 || h > PRESENT_ROWS || y + h > FB_H) {
+    fprintf(stderr, "bad push: rows %d..%d, expected %d next\n", y,
             y + h - 1, s_present_next_y);
     s_present_next_y = -1000; /* fail the frame */
     return;
   }
-  memcpy(s_presented[y], rows, (size_t)h * FB_W * sizeof(color_t));
+  memcpy(s_presented2x[y * SCREEN_SCALE], px,
+         (size_t)h * SCREEN_SCALE * SCREEN_W * sizeof(color_t));
+  for (int r = 0; r < h; r++)
+    for (int x = 0; x < FB_W; x++)
+      s_presented[y + r][x] = s_presented2x[(y + r) * SCREEN_SCALE][x * SCREEN_SCALE];
   s_present_next_y = y + h;
   s_presented_rows += h;
+}
+
+/* The last frame's scanlines: k if every second panel row is the one above
+ * it dimmed by k quarters per channel (c - k * floor(c / 4)), 0 if it's a
+ * copy, -1 if neither; and the panel columns must be pairs. */
+static int presented_scan(void) {
+  for (int k = 0; k <= 3; k++) {
+    bool ok = true;
+    for (int y = 0; y < FB_H && ok; y++)
+      for (int x = 0; x < SCREEN_W && ok; x++) {
+        const uint32_t p = s_presented2x[y * 2][x];
+        uint32_t r = p >> 11, g = (p >> 5) & 63, b = p & 31;
+        r -= k * (r / 4), g -= k * (g / 4), b -= k * (b / 4);
+        ok = s_presented2x[y * 2 + 1][x] == (r << 11 | g << 5 | b) &&
+             p == s_presented2x[y * 2][x ^ 1];
+      }
+    if (ok) return k;
+  }
+  return -1;
 }
 
 /* game_render() into fb; false if the bands didn't cover the screen once,
@@ -106,38 +131,17 @@ static bool render_game(color_t fb[FB_H][FB_W]) {
     }                                                            \
   } while (0)
 
+/* The plain 2x scale-up (present.c): each pixel twice across, each row
+ * twice down. */
 static void test_upscale(void) {
-  static color_t fb[FB_H][FB_W];
-  static color_t screen[SCREEN_W * SCREEN_H];
-  for (int y = 0; y < FB_H; y++)
-    for (int x = 0; x < FB_W; x++) fb[y][x] = (color_t)(y * FB_W + x);
-  upscale_frame((const color_t(*)[FB_W])fb, screen, 0);
+  static color_t src[FB_W], out[2 * SCREEN_W] __attribute__((aligned(4)));
+  for (int x = 0; x < FB_W; x++) src[x] = (color_t)(x * 2654435761u >> 16);
+  present_scale_row(src, out);
   int bad = 0;
-  for (int y = 0; y < SCREEN_H; y++)
+  for (int r = 0; r < SCREEN_SCALE; r++)
     for (int x = 0; x < SCREEN_W; x++)
-      if (screen[y * SCREEN_W + x] != fb[y / SCREEN_SCALE][x / SCREEN_SCALE])
-        bad++;
+      bad += out[r * SCREEN_W + x] != src[x / SCREEN_SCALE];
   CHECK(bad == 0);
-  /* Scanlines: the last panel row of each screen row is dimmed by k
-   * quarters, per channel (c - k * floor(c / 4)); the others as before. */
-  for (int k = 1; k <= 3; k++) {
-    for (int y = 0; y < FB_H; y++)
-      for (int x = 0; x < FB_W; x++)
-        fb[y][x] = (color_t)((y * 977 + x * 131) * 2654435761u >> 16);
-    upscale_frame((const color_t(*)[FB_W])fb, screen, k);
-    bad = 0;
-    for (int y = 0; y < SCREEN_H; y++)
-      for (int x = 0; x < SCREEN_W; x++) {
-        uint32_t p = fb[y / SCREEN_SCALE][x / SCREEN_SCALE], want = p;
-        if (y % SCREEN_SCALE == SCREEN_SCALE - 1) {
-          uint32_t r = p >> 11, g = (p >> 5) & 63, b = p & 31;
-          r -= k * (r / 4), g -= k * (g / 4), b -= k * (b / 4);
-          want = r << 11 | g << 5 | b;
-        }
-        bad += screen[y * SCREEN_W + x] != want;
-      }
-    CHECK(bad == 0);
-  }
 }
 
 static void test_png_checksums(void) {
@@ -2287,12 +2291,38 @@ static void test_pvs_conservative(void) {
   park_set_level(&k_level_lab);
 }
 
+/* The camcorder filter through bands of h rows, as the game runs it:
+ * camfx_prepare (the glitch), an overlay drawn (a panel, if hud: marked in
+ * the mask), then camfx_row per row into a 2x frame; work keeps the
+ * prepared rows. */
+static void filter_frame(const color_t src[FB_H][FB_W],
+                         color_t work[FB_H][FB_W],
+                         color_t out[SCREEN_H][SCREEN_W], int h, bool hud) {
+  static uint8_t mask[FB_H * SURF_MASK_W];
+  memcpy(work, src, sizeof(color_t) * FB_H * FB_W);
+  for (int y0 = 0; y0 < FB_H; y0 += h) {
+    surface_t band = {&work[y0][0], y0, y0 + h <= FB_H ? h : FB_H - y0, mask};
+    memset(mask, 0, sizeof mask);
+    camfx_prepare(&band);
+    if (hud) fill_rect(&band, 30, 40, 50, 12, RGB565(240, 40, 30));
+    for (int r = 0; r < band.h; r++) {
+      const uint8_t *m = mask + r * SURF_MASK_W;
+      bool any = false;
+      for (int b = 0; b < SURF_MASK_W; b++) any |= m[b] != 0;
+      camfx_row(&work[y0 + r][0], any ? m : NULL, y0 + r,
+                &out[(y0 + r) * SCREEN_SCALE][0]);
+    }
+  }
+}
+
 /* The camcorder filter (camcorder.c) on its own: the same image whatever
  * the band height (with a tracking glitch on screen too), deterministic for
- * a tick, new grain each tick, darker corners; the glitch only moves rows
- * sideways. */
+ * a tick, new grain each tick, darker corners, scanlines; the glitch only
+ * moves rows sideways; overlays (the mask) come through untouched. */
 static void test_camcorder_filter(void) {
-  static color_t src[FB_H][FB_W], ref[FB_H][FB_W], fb[FB_H][FB_W];
+  static color_t src[FB_H][FB_W], work[FB_H][FB_W], work2[FB_H][FB_W];
+  static color_t ref[SCREEN_H][SCREEN_W] __attribute__((aligned(4)));
+  static color_t fb[SCREEN_H][SCREEN_W] __attribute__((aligned(4)));
   camfx_init();
   /* A tick with a glitch on screen, and one without. */
   uint32_t t_wob = 0, t_calm = 0;
@@ -2312,59 +2342,69 @@ static void test_camcorder_filter(void) {
   for (int i = 0; i < 2; i++) {
     for (int h = 1; h <= FB_H; h++) {
       camfx_frame(ticks[i]);
-      memcpy(h == 1 ? ref : fb, src, sizeof src);
-      for (int y0 = 0; y0 < FB_H; y0 += h) {
-        surface_t band = {&(h == 1 ? ref : fb)[y0][0], y0,
-                          y0 + h <= FB_H ? h : FB_H - y0};
-        camfx_band(&band);
-      }
+      filter_frame((const color_t(*)[FB_W])src, work, h == 1 ? ref : fb, h,
+                   true);
       if (h > 1) CHECK(memcmp(ref, fb, sizeof fb) == 0);
     }
     CHECK(camfx_stats()->px == FB_W * FB_H);
     CHECK((camfx_stats()->rows_shifted > 0) == (i == 1));
   }
-  /* The glitch only moves rows sideways: against the same tick graded
-   * without it, each row is the same, shifted by camfx_wobble_row (the
-   * gap filled), except the line of snow (at most 2 rows). */
+  /* Scanlines: every second panel row is the one above dimmed by
+   * VHS_SCANLINE quarters; columns come in pairs. */
+  {
+    int bad = 0;
+    for (int y = 0; y < FB_H; y++)
+      for (int x = 0; x < SCREEN_W; x++) {
+        const uint32_t p = fb[2 * y][x];
+        uint32_t r = p >> 11, g = (p >> 5) & 63, b = p & 31;
+        const uint32_t k = VHS_SCANLINE;
+        r -= k * (r / 4), g -= k * (g / 4), b -= k * (b / 4);
+        bad += fb[2 * y + 1][x] != (r << 11 | g << 5 | b) ||
+               p != fb[2 * y][x ^ 1];
+      }
+    CHECK(bad == 0);
+  }
+  /* The overlay comes through as drawn. */
+  for (int y = 40; y < 52; y++)
+    for (int x = 30; x < 80; x++)
+      CHECK(fb[2 * y][2 * x] == RGB565(240, 40, 30) || camfx_wobble_row(y));
+  /* The glitch only moves rows sideways: each prepared row is the source
+   * row shifted by camfx_wobble_row (the gap filled), except the line of
+   * snow (at most 2 rows). */
   camfx_frame(t_wob);
   int shift[FB_H], moved = 0;
   for (int y = 0; y < FB_H; y++) moved += (shift[y] = camfx_wobble_row(y)) != 0;
-  memcpy(fb, src, sizeof src);
-  surface_t all = {&fb[0][0], 0, FB_H};
-  camfx_band(&all);
-  camfx_debug_no_wobble();
-  memcpy(ref, src, sizeof src);
-  surface_t r = {&ref[0][0], 0, FB_H};
-  camfx_band(&r);
+  filter_frame((const color_t(*)[FB_W])src, work, fb, FB_H, false);
   int bad_rows = 0;
   for (int y = 0; y < FB_H; y++) {
     int sh = shift[y], bad = 0;
     for (int x = 0; x < FB_W; x++) {
       int sx = x - sh;
-      bad += sx >= 0 && sx < FB_W && fb[y][x] != ref[y][sx];
+      bad += sx >= 0 && sx < FB_W && work[y][x] != src[y][sx];
     }
     bad_rows += bad > 0;
   }
   CHECK(moved > 4 && bad_rows <= 2);
   /* New grain each tick, the same for the same tick. */
   camfx_frame(t_calm);
-  memcpy(ref, src, sizeof src);
-  camfx_band(&r);
+  filter_frame((const color_t(*)[FB_W])src, work, ref, FB_H, false);
   camfx_frame(t_calm + 2);
-  memcpy(fb, src, sizeof src);
-  camfx_band(&all);
+  filter_frame((const color_t(*)[FB_W])src, work2, fb, FB_H, false);
   CHECK(memcmp(ref, fb, sizeof fb) != 0);
+  camfx_frame(t_calm);
+  filter_frame((const color_t(*)[FB_W])src, work2, fb, FB_H, false);
+  CHECK(memcmp(ref, fb, sizeof fb) == 0);
   /* Vignette: a flat grey frame comes out darker in the corners. */
   for (int y = 0; y < FB_H; y++)
-    for (int x = 0; x < FB_W; x++) fb[y][x] = RGB565(128, 128, 128);
+    for (int x = 0; x < FB_W; x++) work2[y][x] = RGB565(128, 128, 128);
   camfx_frame(t_calm);
-  camfx_band(&all);
+  filter_frame((const color_t(*)[FB_W])work2, work, fb, FB_H, false);
   uint32_t mid = 0, corner = 0;
   for (int y = 0; y < 8; y++)
     for (int x = 0; x < 8; x++) {
-      mid += fb[56 + y][76 + x] >> 11;
-      corner += fb[y][x] >> 11;
-      corner += fb[FB_H - 1 - y][FB_W - 1 - x] >> 11;
+      mid += fb[2 * (56 + y)][2 * (76 + x)] >> 11;
+      corner += fb[2 * y][2 * x] >> 11;
+      corner += fb[2 * (FB_H - 1 - y)][2 * (FB_W - 1 - x)] >> 11;
     }
   CHECK(corner / 2 < mid * 3 / 4);
 }
@@ -2398,7 +2438,7 @@ static void test_camcorder_option(void) {
   CHECK(game_update(0));
   CHECK(game_update(BTN_OK)); /* SKATE */
   game_frame(0);
-  CHECK(render_game(on) && s_scan == VHS_SCANLINE);
+  CHECK(render_game(on) && presented_scan() == VHS_SCANLINE);
   /* The red REC dot, bottom left (it blinks: on in the first half
    * second of each). */
   int red = 0;
@@ -2408,7 +2448,7 @@ static void test_camcorder_option(void) {
   toggle_camcorder(); /* off, saved */
   CHECK(!(game_save()->options & SAVE_OPT_CAMCORDER));
   CHECK(save_load(&sv) == SAVE_OK && !(sv.options & SAVE_OPT_CAMCORDER));
-  CHECK(render_game(off) && s_scan == 0);
+  CHECK(render_game(off) && presented_scan() == 0);
   CHECK(memcmp(off, on, sizeof on) != 0);
   /* Saved off stays off at the next start. */
   (game_init)(0);
@@ -2416,10 +2456,10 @@ static void test_camcorder_option(void) {
   game_update(0);
   game_update(BTN_OK);
   game_frame(0);
-  CHECK(render_game(off) && s_scan == 0);
+  CHECK(render_game(off) && presented_scan() == 0);
   toggle_camcorder(); /* on again, saved */
   CHECK(save_load(&sv) == SAVE_OK && (sv.options & SAVE_OPT_CAMCORDER));
-  CHECK(render_game(on) && s_scan == VHS_SCANLINE);
+  CHECK(render_game(on) && presented_scan() == VHS_SCANLINE);
   (game_init)(0);
   CHECK(game_save()->options & SAVE_OPT_CAMCORDER);
   /* game_set_camcorder (desktop replays): off for the run, not saved. */
@@ -2427,7 +2467,7 @@ static void test_camcorder_option(void) {
   game_update(0);
   game_update(BTN_OK);
   game_frame(0);
-  CHECK(render_game(off) && s_scan == 0);
+  CHECK(render_game(off) && presented_scan() == 0);
   CHECK(save_load(&sv) == SAVE_OK && (sv.options & SAVE_OPT_CAMCORDER));
   s_save_len = 0;
   park_set_level(&k_level_lab);

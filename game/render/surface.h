@@ -6,10 +6,17 @@
 
 #include "../../platform/platform.h"
 
+/* Bytes per row of a surface's mask. */
+#define SURF_MASK_W (FB_W / 8)
+
 typedef struct {
   color_t *px; /* px[(y - y0) * FB_W + x] is screen pixel (x, y) */
   int y0;
   int h;
+  /* NULL, or one bit per pixel (bit x % 8 of mask[(y - y0) * SURF_MASK_W
+   * + x / 8]) that text.c's drawing sets where it draws: overlays the
+   * camcorder filter must leave alone (present.c). */
+  uint8_t *mask;
 } surface_t;
 
 #endif

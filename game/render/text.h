@@ -21,5 +21,7 @@ void text_draw_scaled(const surface_t *sf, int x, int y, const char *s,
 /* Filled rectangle, clipped to the band. */
 void fill_rect(const surface_t *sf, int x, int y, int w, int h,
                color_t color);
+/* Marks pixels x0 .. x1 - 1 of screen row y in sf->mask (non-NULL). */
+void surf_mask_span(const surface_t *sf, int y, int x0, int x1);
 
 #endif
