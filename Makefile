@@ -85,6 +85,11 @@ $(DEVICE_DIR)/%.bin: $(DEVICE_DIR)/%.nwa
 # `inline` helper, and its warnings aren't ours to fix.
 $(DEVICE_DIR)/platform/eadk/extapp_storage/storage.o: DEVICE_CFLAGS += -fgnu89-inline -w
 
+# The rasteriser's per-pixel loops at -O2 (the rest stays -Os for size).
+# Under LTO the level is kept per function, from the file it came from.
+$(DEVICE_DIR)/game/render/raster.o: DEVICE_CFLAGS += $(RASTER_OPT)
+RASTER_OPT ?= -O2
+
 $(DEVICE_DIR)/%.o: %.c
 	@mkdir -p $(@D)
 	@echo "CC      $< (device)"

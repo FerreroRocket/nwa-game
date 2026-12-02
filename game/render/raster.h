@@ -121,6 +121,9 @@ typedef struct {
   uint32_t fills;      /* triangle x band setups in the fill stage */
   uint32_t px_scanned; /* pixels stepped over in the fill loops */
   uint32_t px_written; /* pixels that passed the depth test */
+  uint32_t px_fog;     /* ... flat ones in a fogged triangle (a fog level
+                          looked up; zc > 0) */
+  uint32_t rows;       /* flat triangle rows with pixels */
   /* Gouraud's share of the above (triangles whose corners differ): */
   uint32_t g_queued;  /* screen triangles queued */
   uint32_t g_fills;   /* triangle x band setups (colour planes) */
@@ -174,6 +177,11 @@ bool r_project(vec3_t p, float *sx, float *sy, float *iw);
 /* Inside an r_emit_fn: true if what's drawn at (x, y) of this band is
  * nearer than inverse depth iw (from r_project). False off the band. */
 bool r_band_hidden(const surface_t *band, int x, int y, float iw);
+
+/* Test hook: after r_begin, n inverse depths (random, and runs of floats
+ * round the fog thresholds) whose fog level found by the per-pixel walk
+ * differs from the one worked out with a divide. 0 when right. */
+int r_debug_fog_mismatches(uint32_t seed, int n);
 
 /* Test hook: queue one screen-space triangle (pixel coordinates, inverse
  * depth iw > 0, larger = nearer) with a solid colour, no fog. Used by unit

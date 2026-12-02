@@ -2291,6 +2291,20 @@ static void test_pvs_conservative(void) {
   park_set_level(&k_level_lab);
 }
 
+/* The rasteriser's fog level without a divide per pixel (thresholds
+ * found at r_begin, walked per pixel) matches the divide for every depth,
+ * for several fog ranges. */
+static void test_fog_thresholds(void) {
+  static const float k_fog[][2] = {{20, 64}, {26, 80}, {40, 150}, {10, 32},
+                                   {13, 40}, {0.5f, 3}, {20, 20.5f}};
+  for (unsigned i = 0; i < sizeof k_fog / sizeof k_fog[0]; i++) {
+    r_camera_t cam = {v3(0, 2, 0), v3(0, 1, -10), 60.0f, CAM_NEAR,
+                      k_fog[i][0], k_fog[i][1], v3(0, -1, 0), 0.5f, 0};
+    r_begin(&cam);
+    CHECK(r_debug_fog_mismatches(i + 1, 200000) == 0);
+  }
+}
+
 /* Adaptive draw distance (tuning.h ADAPT_*): slow frames pull fog and LOD
  * in, down to ADAPT_MIN, and fast ones bring them back to exactly the
  * zone's (the same image as before). */
@@ -4517,6 +4531,7 @@ int main(int argc, char **argv) {
   RUN(test_upscale);
   RUN(test_pvs_conservative);
   RUN(test_adaptive_reach);
+  RUN(test_fog_thresholds);
   RUN(test_png_checksums);
   RUN(test_png_file);
   RUN(test_replay_parse);

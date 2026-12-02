@@ -158,6 +158,66 @@ static void build_fog_palette(color_t solid, color_t pal[FOG_LEVELS]) {
 static uint16_t s_fog_w[FOG_LEVELS];
 static int s_sky_r, s_sky_g, s_sky_b;
 
+/* A pixel's fog level from its inverse depth zc (> 0, clamped to s_zmax):
+ * the view depth 1 / zc mapped from fog_start .. fog_end onto 0 ..
+ * FOG_LEVELS, clamped to 0 .. FOG_LEVELS - 1. */
+static int fog_level(float zc) {
+  const float f = (1.0f / zc - s_cam.fog_start) * s_fog_k;
+  if (!(f < (float)(FOG_LEVELS - 1))) return FOG_LEVELS - 1;
+  const int lvl = (int)f;
+  return lvl > 0 ? lvl : 0;
+}
+
+/* The same without a divide per pixel: fog_level is a step function of zc
+ * (never rising as zc grows), so s_fog_t[L] (L = 1 .. FOG_LEVELS - 1) is
+ * the largest zc whose level is >= L, found exactly at r_begin (0: none);
+ * s_fog_t[0] = +inf and s_fog_t[FOG_LEVELS] = -1 stop the walks. A loop
+ * keeps the level of the last pixel and walks it one step at a time as zc
+ * crosses a threshold, which along a row is rare. */
+static float s_fog_t[FOG_LEVELS + 1];
+
+static inline __attribute__((always_inline)) int fog_walk(const float *t,
+                                                          float zc, int lvl) {
+  while (zc <= t[lvl + 1]) lvl++;
+  while (zc > t[lvl]) lvl--;
+  return lvl;
+}
+
+static float f_of(uint32_t b) {
+  float f;
+  memcpy(&f, &b, sizeof f);
+  return f;
+}
+
+static uint32_t bits_of(float f) {
+  uint32_t b;
+  memcpy(&b, &f, sizeof b);
+  return b;
+}
+
+static void fog_thresholds(void) {
+  const uint32_t top = bits_of(s_zmax);
+  s_fog_t[0] = INFINITY;
+  s_fog_t[FOG_LEVELS] = -1.0f;
+  for (int L = 1; L < FOG_LEVELS; L++) {
+    if (fog_level(s_zmax) >= L) { /* every depth: nearest clamps to zmax */
+      s_fog_t[L] = s_zmax;
+      continue;
+    }
+    if (fog_level(f_of(1)) < L) { /* none */
+      s_fog_t[L] = 0.0f;
+      continue;
+    }
+    /* Start from the boundary worked out in reals, then step float by
+     * float (positive floats order like their bits) to the exact one. */
+    const float g = 1.0f / (s_cam.fog_start + (float)L / s_fog_k);
+    uint32_t b = g > 0.0f && g < s_zmax ? bits_of(g) : top - 1;
+    while (b > 1 && fog_level(f_of(b)) < L) b--;
+    while (b + 1 < top && fog_level(f_of(b + 1)) >= L) b++;
+    s_fog_t[L] = f_of(b);
+  }
+}
+
 /* Fog palettes depend only on the lit colour (and the frame's sky), and a
  * scene has few distinct lit colours, so they are cached per frame instead
  * of rebuilt for every triangle in every band. Direct-mapped. */
@@ -223,9 +283,6 @@ static inline __attribute__((always_inline)) void edge_span_in(int32_t w, int32_
     *k1 = -1;
   }
 }
-static void edge_span(int32_t w, int32_t a, int *k0, int *k1) {
-  edge_span_in(w, a, k0, k1);
-}
 
 /* One row of a Gouraud triangle, pixels px .. pend: depth z (stepping by
  * dzdx), colour accumulators rb and g (see fill_triangle; stepping by drb
@@ -235,26 +292,27 @@ static void edge_span(int32_t w, int32_t a, int *k0, int *k1) {
  * triangle and band (stores to the band buffers would otherwise make the
  * compiler reload them). */
 typedef struct {
-  float zmax, depth_scale, fog_start, fog_k;
+  float zmax, depth_scale;
+  const float *fog_t;
   int sky_r, sky_g, sky_b;
 } gconst_t;
 
 static inline __attribute__((always_inline)) uint32_t gouraud_row(
     uint16_t *zline, color_t *line, int px, int pend, float z, float dzdx,
     uint32_t rb, uint32_t drb, uint32_t g, uint32_t dg, bool fog,
-    const gconst_t *k, uint32_t *fogged) {
+    const gconst_t *k, uint32_t *fogged, int *fog_lvl) {
   const float zmax = k->zmax, depth_scale = k->depth_scale;
   uint32_t written = 0;
+  int flvl = *fog_lvl;
   while (px <= pend) {
     int send = px | (GOURAUD_SPAN - 1);
     if (send > pend) send = pend;
     color_t c;
     float zc = z < zmax ? z : zmax;
-    int lvl = fog && zc > 0.0f
-                  ? (int)((1.0f / zc - k->fog_start) * k->fog_k)
-                  : 0;
+    int lvl = 0;
+    if (fog && zc > 0.0f) lvl = flvl = fog_walk(k->fog_t, zc, flvl);
     if (lvl > 0) {
-      int w = s_fog_w[lvl < FOG_LEVELS ? lvl : FOG_LEVELS - 1];
+      int w = s_fog_w[lvl];
       int cr = (int)(rb >> 27), cg = (int)(g >> 11),
           cb = (int)((rb >> 11) & 31);
       cr += ((k->sky_r - cr) * w + 128) >> 8;
@@ -286,6 +344,7 @@ static inline __attribute__((always_inline)) uint32_t gouraud_row(
     } while (zp <= zend);
     px = send + 1;
   }
+  *fog_lvl = flvl;
   return written;
 }
 
@@ -369,8 +428,9 @@ static __attribute__((noinline)) void gouraud_rows(const grows_t *t,
   float zrow = t->zrow;
   uint32_t rb_row = t->rb, g_row = t->g;
   uint32_t wr = 0, cov = 0, rows = 0, spans = 0, fogged = 0;
-  const gconst_t k = {s_zmax, s_depth_scale, s_cam.fog_start, s_fog_k,
-                      s_sky_r, s_sky_g, s_sky_b};
+  const gconst_t k = {s_zmax, s_depth_scale, s_fog_t, s_sky_r, s_sky_g,
+                      s_sky_b};
+  int fog_lvl = 0;
   for (int py = t->ry0; py <= t->ry1; py++) {
     int k0 = 0, k1 = t->span;
     edge_span_in(w0, t->sA[0], &k0, &k1);
@@ -382,7 +442,7 @@ static __attribute__((noinline)) void gouraud_rows(const grows_t *t,
       wr += gouraud_row(&s_band_z[off], &s_band_px[off], t->px0 + k0,
                         t->px0 + k1, z, t->dzdx, rb_row + (uint32_t)k0 * t->drb,
                         t->drb, g_row + (uint32_t)k0 * t->dg, t->dg, t->fog,
-                        &k, &fogged);
+                        &k, &fogged, &fog_lvl);
       cov += (uint32_t)(k1 - k0 + 1);
       rows++;
       spans += (uint32_t)(((t->px0 + k1) >> GOURAUD_SPAN_LOG2) -
@@ -577,15 +637,22 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
     return;
   }
 
+  /* Flat: the frame's constants in locals (stores to the band buffers
+   * would otherwise make the compiler reload them every pixel). */
+  const color_t *const pal = sh->pal, solid = sh->solid;
+  const float *const fog_t = s_fog_t;
+  const float depth_scale = s_depth_scale;
+  int lvl = 0; /* fog level of the last pixel written (fog_walk) */
+  uint32_t fogged = 0, flat_rows = 0;
   for (int py = ry0; py <= ry1; py++) {
     int32_t w0 = row0 + bias0, w1 = row1 + bias1, w2 = row2 + bias2;
     /* The row's covered pixels are px0 + k0 .. px0 + k1: where all three
      * edge functions are >= 0 (a convex span), found directly instead of
      * stepping across the bounding box. */
     int k0 = 0, k1 = span;
-    edge_span(w0, sA0, &k0, &k1);
-    edge_span(w1, sA1, &k0, &k1);
-    edge_span(w2, sA2, &k0, &k1);
+    edge_span_in(w0, sA0, &k0, &k1);
+    edge_span_in(w1, sA1, &k0, &k1);
+    edge_span_in(w2, sA2, &k0, &k1);
     if (k0 <= k1 && dec) {
       const uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
       color_t *line = &s_band_px[(py - band_y0) * FB_W];
@@ -613,24 +680,45 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
       uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
       color_t *line = &s_band_px[(py - band_y0) * FB_W];
       float z = zrow + dzdx * (float)k0;
-      for (int px = px0 + k0; px <= px0 + k1; px++) {
-        float zc = z < zmax ? z : zmax;
-        int d = (int)(zc * s_depth_scale);
-        if (d < 1) d = 1;
-        if (d > zline[px]) {
-          zline[px] = (uint16_t)d;
-          written++;
-          color_t c = sh->solid;
-          if (sh->pal && zc > 0.0f) {
-            int lvl = (int)((1.0f / zc - s_cam.fog_start) * s_fog_k);
-            if (lvl > 0) c = sh->pal[lvl < FOG_LEVELS ? lvl : FOG_LEVELS - 1];
+      if (pal) {
+        /* The current level's bounds in registers: a pixel in the same
+         * level (most) costs two compares. */
+        float t_hi = fog_t[lvl], t_lo = fog_t[lvl + 1];
+        color_t c = pal[lvl];
+        for (int px = px0 + k0; px <= px0 + k1; px++) {
+          const float zc = z < zmax ? z : zmax;
+          int d = (int)(zc * depth_scale);
+          if (d < 1) d = 1;
+          if (d > zline[px]) {
+            zline[px] = (uint16_t)d;
+            written++;
+            if (zc <= t_lo || zc > t_hi) {
+              lvl = fog_walk(fog_t, zc, lvl);
+              t_hi = fog_t[lvl];
+              t_lo = fog_t[lvl + 1];
+              c = pal[lvl];
+            }
+            line[px] = zc > 0.0f ? c : solid;
+            fogged++;
           }
-          line[px] = c;
+          z += dzdx;
         }
-        z += dzdx;
+      } else {
+        for (int px = px0 + k0; px <= px0 + k1; px++) {
+          const float zc = z < zmax ? z : zmax;
+          int d = (int)(zc * depth_scale);
+          if (d < 1) d = 1;
+          if (d > zline[px]) {
+            zline[px] = (uint16_t)d;
+            written++;
+            line[px] = solid;
+          }
+          z += dzdx;
+        }
       }
       covered += (uint32_t)(k1 - k0 + 1);
       scanned += (uint32_t)(k1 - k0 + 1);
+      flat_rows++;
     }
     row0 += sB0;
     row1 += sB1;
@@ -640,6 +728,8 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
   s_stats.pixels_covered += covered;
   s_stats.px_written += written;
   s_stats.px_scanned += scanned;
+  s_stats.px_fog += fogged;
+  s_stats.rows += flat_rows;
 }
 
 static int32_t snap(float v) { return (int32_t)floorf(v * SUBPIX + 0.5f); }
@@ -860,6 +950,7 @@ void r_begin(const r_camera_t *cam) {
   for (int i = 0; i < FOG_LEVELS; i++)
     s_fog_w[i] = (uint16_t)((i * 256 + (FOG_LEVELS - 1) / 2) / (FOG_LEVELS - 1));
   unpack(cam->sky, &s_sky_r, &s_sky_g, &s_sky_b);
+  fog_thresholds();
 }
 
 /* True if the bounding sphere (world space) can't be seen. */
@@ -1162,4 +1253,23 @@ void r_fill_test_triangle(const float xy[3][2], const float iw[3],
   }
   const color_t col[3] = {color, color, color};
   queue_triangle(X, Y, iw, col, false);
+}
+
+int r_debug_fog_mismatches(uint32_t seed, int n) {
+  int bad = 0;
+  uint32_t r = seed;
+  int lvl = 0;
+  /* Random depths, and runs of neighbouring floats round each threshold. */
+  for (int i = 0; i < n; i++) {
+    r = r * 1664525u + 1013904223u;
+    float zc = (float)(r >> 8) / 16777216.0f * s_zmax;
+    if (i & 1) {
+      const float t = s_fog_t[1 + (int)((r >> 3) % (FOG_LEVELS - 1))];
+      if (t > 0.0f) zc = f_of(bits_of(t) + (r & 7) - 3);
+    }
+    if (!(zc > 0.0f) || zc > s_zmax) continue;
+    lvl = fog_walk(s_fog_t, zc, lvl);
+    bad += lvl != fog_level(zc);
+  }
+  return bad;
 }

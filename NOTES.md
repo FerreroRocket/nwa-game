@@ -771,6 +771,37 @@
   worst 28.4, average 20.0: what it can give the calculator, whose worst
   frames ran ~4 ms over the model's (36 vs 32.2 before this pass) and so
   will trip it more. Test `test_adaptive_reach`.
+- 2026-12-02: **Perf step 5: hot loops.** The flat fill took a float
+  divide per written pixel of a fogged triangle (the fog level), Gouraud
+  one per 4-pixel span. Now `r_begin` finds, for each fog level, the
+  exact largest inverse depth at that level (fog_level is a step
+  function of it; a float-by-float search from the real-valued boundary),
+  and the loops walk the level over those thresholds with the current
+  level's bounds in registers: two compares a pixel, no divide. Bit
+  exact: every golden unchanged; `test_fog_thresholds` checks the walk
+  against the divide for 7 fog ranges (random depths and runs of floats
+  round each threshold). The flat loop also got its constants in locals,
+  a no-fog copy, and `edge_span` inlined (3 calls a row at -Os). No
+  other per-pixel divides: decals use one fog level each, edges divide
+  per row. `raster.c` builds at -O2 on the device (`RASTER_OPT`, +1.5 KB
+  flash; under LTO the level sticks per function): after the fixes
+  above the pixel loops are within 1-2 instructions of -Os (-O2 uses
+  vsel for the depth clamp); -O3 is +8.5 KB for nothing visible, not
+  used. Bench model: new terms from the instruction counts (fog_px -16,
+  nofog_px -3, rows -30 cycles; g_fog 45 -> 31); the lab calibration
+  still uses the model of the code it was measured on. **Bench, camcorder
+  on** (before -> after): average 22.0 -> 20.5 ms (RA 8.38 -> 6.90);
+  frames round 4792 23.4 -> 21.6; worst (4920) 30.1 -> 27.6; the
+  adaptive distance no longer trips. Filter off: worst 26.6 -> 24.1,
+  average 18.5 -> 17.0. RAM 99,308 B, flash 514.6 KB (8 sectors).
+- 2026-12-02: **Performance pass summary** (bench model, camcorder on,
+  worst / average / round frame 4792): start 32.2 / 24.4 / 27.0 ms ->
+  PVS 32.1 / 24.0 / 25.4 -> fused filter + push 30.1 / 22.0 / 23.4 ->
+  decals, Gouraud: unchanged -> adaptive distance (safety net, idle in
+  the model) -> hot loops 27.6 / 20.5 / 21.6. The calculator measured
+  36 / 24.9 before (its worst ran ~4 ms over the model's); if that gap
+  holds, ~31 there, and the adaptive distance takes the rest (held at
+  50% the model gains ~2 ms more at the worst frames).
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -801,6 +832,15 @@ headroom. Milestone 8 (air control, auto-pump, flips, spins), the
 mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 
 To do:
+- **Performance pass on the calculator:** run FLY-THROUGH TEST and send
+  pages 1-3 of its card (summary with the lowest draw distance; time by
+  stage over the flight and round the worst frame; the 10 worst frames).
+  Frame numbers now match `build/test/bench city --camcorder`. Check:
+  worst under 30 ms; the PU stage (24 pushes of 5 rows: is it under the
+  old 6.5 ms less the scale-up?); RA against the model's 6.9; whether
+  DRAW DISTANCE goes below 100% and if the pulled-in fog is noticeable;
+  readout RAM (static 97 KB, budget 100 KiB). If the device's stage
+  times differ from the model, recalibrate tests/bench.c from them.
 - Play-test M7 on the calculator (menus, lift, bowls). FLY-THROUGH TEST
   and key ghosting: done (see the 2026-12-01 flip-axis entry).
 - Milestone 9c on the calculator: are the decals readable at the real
