@@ -1223,8 +1223,15 @@ To do:
   firmware update (unchecked). The library writes behind Epsilon's back;
   since 2026-12-03 a save overwrites its record in place (nothing moves),
   but creating the records the first time still appends.
-- Resets on exiting the app / off with it running (reported 2026-12-03):
-  in-place saves are the fix tried; check on the calculator.
+- **Resets on exiting the app / off with it running (2026-12-03, open).**
+  The calculator restarts and loses its RAM: language, settings, Python
+  scripts. It happens with the NO_STORAGE build too, so the save code is
+  ruled out. Epsilon's `userland_shared.ld` puts its file storage below
+  the external-apps RAM window, so using the window is allowed. The game
+  runs clean under ASan/UBSan (unit tests, replays, bench), and its
+  biggest stack frame is ~1.1 KB. Next: the RAM probe apps
+  (`make probe PROBE_KB=N`) on the calculator, to see whether any app
+  resets it or only past some size, and the firmware version.
 - Frame time: FLY-THROUGH TEST on the N0120 gives 15-21 ms, peaks ~25
   (limit 33); `make bench`'s estimate (18.7 avg, 26.1 worst) tracks it.
 - **No full pipe (7d skipped):** riding past vertical onto a ceiling
