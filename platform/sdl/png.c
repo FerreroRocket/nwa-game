@@ -42,7 +42,8 @@ static bool write_chunk(FILE *f, const char type[4], const uint8_t *data,
   uint8_t crc[4];
   put_be32(crc, png_crc32(buf, len + 4));
   free(buf);
-  return fwrite(hdr, 1, 8, f) == 8 && fwrite(data, 1, len, f) == len &&
+  return fwrite(hdr, 1, 8, f) == 8 &&
+         (len == 0 || fwrite(data, 1, len, f) == len) &&
          fwrite(crc, 1, 4, f) == 4;
 }
 

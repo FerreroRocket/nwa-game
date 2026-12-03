@@ -97,6 +97,24 @@ $(DEVICE_DIR)/%.bin: $(DEVICE_DIR)/%.nwa
 	@echo "BIN     $@"
 	$(Q)$(NWLINK) nwa-bin $< $@
 
+# RAM probe (tools/ramprobe/probe.c): a tiny app reserving PROBE_KB KiB,
+# to tell whether leaving an app resets the calculator for any app or only
+# past some RAM size. make probe PROBE_KB=N; make probe-run PROBE_KB=N.
+PROBE_KB ?= 1
+PROBE_DIR = $(BUILD)/probe-$(PROBE_KB)
+probe: $(DEVICE_DIR)/icon.o
+	@mkdir -p $(PROBE_DIR)
+	@echo "PROBE   $(PROBE_DIR)/probe.nwa ($(PROBE_KB) KiB)"
+	$(Q)$(DEVICE_CC) $(EADK_CFLAGS) -std=c11 -Os -DPROBE_KB=$(PROBE_KB) \
+	  tools/ramprobe/probe.c $(DEVICE_DIR)/icon.o $(EADK_LDFLAGS) \
+	  --specs=nano.specs -Wl,-e,main -Wl,-u,eadk_app_name \
+	  -Wl,-u,eadk_app_icon -Wl,-u,eadk_api_level -Wl,--gc-sections \
+	  -o $(PROBE_DIR)/probe.nwa
+	$(Q)$(NWLINK) nwa-elf $(PROBE_DIR)/probe.nwa $(PROBE_DIR)/probe.elf
+probe-run: probe
+	$(Q)$(NWLINK) install-nwa $(PROBE_DIR)/probe.nwa
+.PHONY: probe probe-run
+
 # The vendored storage library, unmodified: C89 inline semantics for its
 # `inline` helper, and its warnings aren't ours to fix.
 $(DEVICE_DIR)/platform/eadk/extapp_storage/storage.o: DEVICE_CFLAGS += -fgnu89-inline -w
