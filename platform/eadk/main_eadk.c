@@ -169,5 +169,9 @@ int main(int argc, char *argv[]) {
     game_render();
     frame++;
   }
+  /* Leave only once every key is up: back on the home screen, the OK that
+   * chose EXIT, still held, would open the app again at once. */
+  for (int i = 0; i < 300 && eadk_keyboard_scan() != 0; i++)
+    eadk_timing_msleep(10);
   return 0;
 }
