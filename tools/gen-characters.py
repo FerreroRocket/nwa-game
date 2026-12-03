@@ -42,61 +42,87 @@ WHITE_SOLE = (232, 230, 222)
 # trousers: fit baggy (wide, over the shoes) or slim.
 # accessories: necklace (a gold ring at the neck, a pendant in front),
 #   bracelets (gold bands at both wrists).
-# land_chance: a trick landing (or lock-on) that would stand only does with
-#   this chance, else a bail; ollies and pushing never roll (skater.c).
-# bail_drama: how wild the bail tumble is (1 = normal).
+# quirks: the rider's stats and random event, over NEUTRAL (rider_t in
+#   game/skater.h says what each is; durations and the like are in
+#   game/tuning.h, "Quirks"). QUIRKS OFF in the game gives everyone
+#   NEUTRAL. quirk: one short line for the character screen.
+NEUTRAL = dict(land_chance=1.0, ollie_chance=1.0, grind_chance=1.0,
+               trans_bail=0.0, ollie_max_pop=0.0, pop_height=1.0,
+               push_speed=1.0, pump_speed=1.0, carve=1.0, spin=1.0,
+               land_limit=1.0, bail_drama=1.0, bail_slide=1.0,
+               event='NONE', event_every=0.0, event_chance=0.0)
 CHARACTERS = [
     dict(name='ANZU', height=0.90, legs=1.0, arms=0.98, torso=0.98, width=0.90,
          hair=dict(style='long', colour=(66, 40, 26)), hat=None,
          top=dict(type='tee', colour=(30, 30, 34), front='moon', back=None),
          trousers=dict(fit='baggy', colour=(74, 74, 80)),
          shoes=((236, 234, 228), (150, 150, 150)),
-         accessories=['necklace', 'bracelets'], land_chance=1.0,
-         bail_drama=1.0),
+         accessories=['necklace', 'bracelets'], quirks=dict(pop_height=0.5),
+         quirk="POPS HALF AS HIGH"),
     dict(name='GEORGE', height=1.06, legs=1.0, arms=1.0, torso=1.0, width=1.02,
          hair=dict(style='curly', colour=(104, 66, 38)), hat=None,
          top=dict(type='hoodie', colour=(30, 38, 80), front=None, back='sunset'),
          trousers=dict(fit='slim', colour=LIGHT_JEANS),
          shoes=((40, 40, 48), WHITE_SOLE),
-         accessories=[], land_chance=0.01, bail_drama=1.5),
+         accessories=[], quirks=dict(
+             land_chance=0.25, grind_chance=0.25, ollie_chance=0.9,
+             bail_drama=1.5, event='CRASHOUT', event_every=60.0,
+             event_chance=0.5),
+         quirk="LANDS 1 IN 4 TRICKS. CRASHES OUT"),
     dict(name='STEFAN', height=1.0, legs=1.0, arms=1.0, torso=1.0, width=1.0,
          hair=dict(style='short', colour=(232, 204, 112)), hat=None,
          top=dict(type='tee', colour=(56, 156, 68), front=None, back=None),
          trousers=dict(fit='slim', colour=(36, 48, 100)),
          shoes=((60, 60, 66), WHITE_SOLE),
-         accessories=[], land_chance=1.0, bail_drama=1.0),
+         accessories=[], quirks=dict(
+             event='SLEEP', event_every=120.0, event_chance=0.5),
+         quirk="FALLS ASLEEP"),
     dict(name='ETHAN', height=1.06, legs=1.02, arms=1.0, torso=1.0, width=1.0,
          hair=dict(style='twotone', colour=(96, 62, 36),
                    colour2=(230, 200, 124)), hat=None,
          top=dict(type='hoodie', colour=(28, 28, 32), front=None, back=None),
          trousers=dict(fit='slim', colour=LIGHT_JEANS),
          shoes=((200, 60, 50), WHITE_SOLE),
-         accessories=[], land_chance=1.0, bail_drama=1.0),
+         accessories=[], quirks=dict(
+             event='FALL', event_every=45.0, bail_slide=3.0),
+         quirk="FALLS OVER. SLIDES A LONG WAY"),
     dict(name='JONNY', height=1.0, legs=1.0, arms=1.0, torso=1.0, width=1.0,
          hair=dict(style='middle_part', colour=(92, 58, 34)), hat=None,
          top=dict(type='hoodie', colour=(142, 98, 62), front=None, back=None),
          trousers=dict(fit='baggy', colour=(128, 130, 136)),
          shoes=((36, 36, 40), WHITE_SOLE),
-         accessories=[], land_chance=1.0, bail_drama=1.0),
+         accessories=[], quirks=dict(
+             push_speed=1.5, pump_speed=1.5, land_limit=1 / 1.5),
+         quirk="FAST. SKETCHY LANDINGS BAIL"),
     dict(name='ROBERT', height=0.96, legs=1.0, arms=1.0, torso=1.0, width=1.0,
          hair=dict(style='medium', colour=(122, 82, 48)), hat=None,
          top=dict(type='tee', colour=(236, 236, 232), front=None, back=None),
          trousers=dict(fit='slim', colour=(108, 108, 114)),
          shoes=((44, 44, 50), WHITE_SOLE),
-         accessories=[], land_chance=1.0, bail_drama=1.0),
+         accessories=[], quirks=dict(carve=1.5, spin=1.5, land_chance=0.75),
+         quirk="TURNS FAST. LANDS 3 IN 4 TRICKS"),
     dict(name='ANYA', height=0.95, legs=1.0, arms=0.98, torso=0.98, width=0.90,
          hair=dict(style='long', colour=(130, 88, 52)), hat=None,
          top=dict(type='hoodie', colour=(238, 238, 236), front=None, back=None,
                   long=True),
          trousers=dict(fit='slim', colour=LIGHT_JEANS),
          shoes=((236, 234, 228), (170, 170, 170)),
-         accessories=[], land_chance=1.0, bail_drama=1.0),
+         accessories=[], quirks=dict(trans_bail=0.15),
+         quirk="SHAKY ON RAMPS"),
     dict(name='EDIE', height=1.06, legs=1.02, arms=1.0, torso=1.0, width=1.0,
          hair=dict(style='medium', colour=(22, 20, 24)), hat='cone',
          top=dict(type='tee', colour=(30, 30, 34), front=None, back='bloom'),
          trousers=dict(fit='slim', colour=LIGHT_JEANS),
          shoes=((44, 44, 50), WHITE_SOLE),
-         accessories=[], land_chance=1.0, bail_drama=1.0),
+         accessories=[], quirks=dict(ollie_max_pop=0.5),
+         quirk="CAN'T OLLIE"),
+    dict(name='MCSHANE', height=1.1, legs=1.0, arms=1.0, torso=1.0, width=1.15,
+         hair=dict(style='short', colour=(98, 62, 36)), hat=None,
+         top=dict(type='tee', colour=(238, 238, 234), front=None, back=None),
+         trousers=dict(fit='slim', colour=(30, 30, 34)),
+         shoes=((44, 44, 50), WHITE_SOLE),
+         accessories=[], quirks=dict(push_speed=1.5, pump_speed=1.5),
+         quirk="FAST. NO DOWNSIDES"),
 ]
 
 HAT_STRAW = (212, 188, 126)
@@ -624,7 +650,13 @@ def main():
         c.append(f"      {fmt(b.shoulder_up)}, {fmt(b.shoulder_half)}, {fmt(b.neck_up)}}},")
         c.append(f"     {{{p}pelvis, {p}torso, {p}head, {p}thigh, {p}thigh, {p}shin, {p}shin,")
         c.append(f"      {p}foot, {p}foot, {p}upper_arm, {p}upper_arm, {p}forearm, {p}forearm}},")
-        c.append(f"     {fmt(ch['land_chance'])}, {fmt(ch['bail_drama'])}, {fmt(ch['height'])}}},")
+        q = dict(NEUTRAL, **ch['quirks'])
+        assert set(q) == set(NEUTRAL), ch['name']
+        fields = [f".{k} = QUIRK_EV_{v}" if k == 'event' else f".{k} = {fmt(v)}"
+                  for k, v in q.items()]
+        rows = [", ".join(fields[j:j + 4]) for j in range(0, len(fields), 4)]
+        c.append("     {" + ",\n      ".join(rows) + "},")
+        c.append(f"     \"{ch['quirk']}\", {fmt(ch['height'])}}},")
     c.append("};")
 
     h = ["/* Generated by tools/gen-characters.py. Do not edit by hand. */",

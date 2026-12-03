@@ -992,6 +992,46 @@
   parts). **RAM** 129,934 -> 130,126 B (946 B under the 128 KiB budget).
   **Flash** 735,844 -> 772,564 B binary (12 of 16 sectors).
 
+- 2026-12-03: **Character quirks.** Each character's `rider_t`
+  (skater.h: stat modifiers + one random event) is in the
+  gen-characters.py table; durations/grace/throw speeds are tuning.h's
+  "Quirks" section. QUIRKS ON/OFF: pause menu (above CAMCORDER) and
+  UP/DOWN on the character screen, saved as `SAVE_OPT_NO_QUIRKS` (bit 1;
+  clear = on, so old saves have them on; no version bump). OFF = everyone
+  `k_rider_neutral`. Every roll uses the seeded `skater_t.rng`, and only
+  when a quirk needs it (a neutral rider never touches it: no old replay
+  moved). Replays, recordings, unit tests and the bench force quirks off
+  (`game_set_quirks`), like the camcorder. *Riders:* ANZU pop height x0.5;
+  GEORGE tricks 25%, lock-ons 25% (fail = bail), ollies 90%, bail_drama
+  1.5, CRASHOUT (60 s of riding, 50%: stops dead, board thrown up and
+  spinning, CRASHOUT banner across the top, respawn after 2.5 s); STEFAN
+  SLEEP (120 s, 50%: POSE_SLUMP, drawn Zs over him, no control, rolls on,
+  bails on a wall or below 0.4 m/s, wakes after 3 s, each OK press -0.35
+  s); ETHAN random falls rolling, 45 s mean from a respawn, none in the
+  first 10 s, bails slide 3x (friction /3, bail lasts up to 3x as long to
+  stop); JONNY push/pump top x1.5, tilt/yaw bail limits /1.5; ROBERT
+  carve and air spin x1.5, tricks 75%; ANYA 15% bail per climb up a
+  transition/vert wall (once per climb), re-entry landing, drop-in; EDIE
+  an ollie or nollie popped >0.5 m/s (all of them) bails on landing
+  (BAIL_OLLIE; tricks and grinds are fine); new MCSHANE (scale 1.1, width
+  1.15, short brown hair, white tee, black trousers) push/pump x1.5. An
+  "ollie" landing = popped with no trick but ollie/nollie; plain airs never
+  roll. New bail reasons OLLIE, SHAKY, FALL, ASLEEP, CRASHOUT; poses SLUMP,
+  CRASHOUT. Character screen shows each rider's one-line quirk. *Tests*
+  (all seeded): rates over 300-400 tries / ~100 event rolls within ~3 sd
+  (e.g. George 103/400 kickflips, 358/400 ollies, 87/400 lock-ons; Robert
+  306/400; Anya 43/300 climbs, 35/257 re-entries; George 56 crashouts in
+  117 rolls; Stefan 48 naps in 99; Ethan 41.3 s mean over 210 falls, min
+  10.3), stat ratios (Anzu ollie x0.51 height, push top 12.73, carve/spin
+  x1.5, Jonny bails a 35-degree landing, Ethan slides x2.90), crashout and
+  nap details, rendered banner/Zs, the option (menu, screen, save), and
+  QUIRKS OFF = neutral for all nine (the challenge tests run quirks off,
+  so every challenge passes whoever is chosen). Replay `characters` now
+  goes through nine, turns quirks on, George's kickflip bails (seed 1);
+  goldens `characters`, `camcorder` (menu item) re-recorded. **RAM**
+  130,126 -> 130,230 B (842 B under budget). **Flash** 772,564 ->
+  779,092 B binary. Bench unchanged.
+
 ## Milestone 7 audit (2026-12-01) and to-dos
 
 Frame times are estimates (`tests/bench.c`, calibrated on one N0120
@@ -1288,3 +1328,27 @@ To do:
 - CI builds the `.nwa` but doesn't upload it as an artifact.
 - CI uses Arm GCC 14.2; local is 15.2. Device binaries differ slightly.
 - `LICENSE` is the sample's BSD licence. Choose a licence for the project.
+
+- **Quirks and challenges (quirks on):** no challenge is impossible for
+  any rider; some are much harder. Checked by running the challenge bots
+  with quirks on over 24 seeds per rider, plus a sweep of approach lines:
+  - ANZU: LONG RAIL and WEST RAIL need the fastest flick (pop 0.33 m vs
+    a lock window starting 0.30 m up); a sweep found thousands of
+    lock-ons near the rails' ends. COMBO STARTER: the bots' line rides a
+    rail, but a manual/nollie line works. The bots failed all three.
+  - GEORGE: PLAZA WARM-UP, PARK SESSION, BIG BOWL SESSION, COMBO STARTER
+    failed on all 24 seeds (tricks land 1 in 4). Possible through manuals,
+    which never roll (e.g. manual 3 s, nollie at 90%, nose manual 3 s =
+    2520 > 1500). Rails, BOWL GRAB and GIANT GRAB failed on 19 of 24 seeds.
+  - ROBERT: the WEST RAIL bot over-steers with 1.5x carving (24/24 fail),
+    and grind odds are normal, so it isn't impossible; BIG BOWL SESSION
+    failed on 21 of 24 seeds (tricks land 75%).
+  - ANYA: BIG BOWL SESSION failed on 20 of 24 seeds (15% per transition
+    event); others fail sometimes.
+  - ETHAN: BIG BOWL SESSION failed on 9 of 24 seeds (falls after 10 s).
+  - STEFAN, JONNY, EDIE, MCSHANE: every bot passes. Edie can clear gaps
+    with flip tricks instead of ollies.
+- Quirk caveats: a crashout or nap that comes up mid-air or mid-grind
+  waits for the ground; Edie's rule covers nollies and grind pop-offs
+  too, and her pops are all >= 2.4 m/s, so she never lands an ollie; Anya's
+  climb roll is on TRANS/VERT surfaces only (not kickers or banks).

@@ -92,6 +92,17 @@ const pose_t k_poses[POSE_COUNT] = {
      {V(0.15f, 0.30f, -0.25f), V(-0.05f, 0.38f, 0.22f)},
      {V(0.35f, 1.40f, -0.55f), V(0.20f, 1.35f, 0.60f)},
      V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
+    /* SLUMP: asleep standing on the board: knees sagging, folded over
+     * forward (the head hangs with the torso), arms dangling. */
+    {V(-0.02f, 0.70f, 0.0f), 0.95f, 0.0f, 0.0f, {FEET},
+     {V(0.34f, 0.42f, -0.20f), V(0.30f, 0.44f, 0.22f)},
+     V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
+    /* CRASHOUT: off the board, feet on the ground, leaning back with
+     * both arms flung up from throwing it away. */
+    {V(-0.03f, 0.76f, 0.0f), -0.15f, 0.0f, 0.0f,
+     {V(0.0f, 0.06f, -0.17f), V(0.0f, 0.06f, 0.17f)},
+     {V(0.22f, 1.62f, -0.36f), V(0.20f, 1.60f, 0.36f)},
+     V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
 };
 
 /* The push, regular stance (the back foot, index 1, pushes): body and feet

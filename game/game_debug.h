@@ -56,6 +56,8 @@ void game_debug_place(float x, float y, float z, float yaw);
  * saved; out of range: the first). */
 int game_character(void);
 void game_debug_character(int i);
+/* Character quirks on (the option; game_set_quirks). */
+bool game_quirks(void);
 /* Starts city challenge i at once (no menus). */
 void game_debug_challenge(int i);
 

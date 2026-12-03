@@ -57,8 +57,52 @@ typedef enum {
   BAIL_BALANCE, /* the balance meter ran out */
   BAIL_WALL,    /* hit a wall head-on */
   BAIL_FLIP,    /* landed with a body flip well short */
-  BAIL_LUCK,    /* a trick landing the rider's land_chance didn't make */
+  BAIL_LUCK,    /* a landing or lock-on the rider's chance didn't make */
+  BAIL_OLLIE,   /* an ollie popped too hard for the rider (rider_t) */
+  BAIL_SHAKY,   /* a transition the rider's trans_bail roll failed */
+  BAIL_FALL,    /* a random fall while rolling (QUIRK_EV_FALL) */
+  BAIL_ASLEEP,  /* asleep: rolled into something or to a stop */
+  BAIL_CRASHOUT, /* QUIRK_EV_CRASHOUT: stopped, threw the board */
 } bail_reason_t;
+
+/* A rider's random event (rider_t.event; tuning.h "Quirks"). */
+typedef enum {
+  QUIRK_EV_NONE,
+  QUIRK_EV_CRASHOUT, /* every event_every s of riding, event_chance of a
+                        crashout: stops, throws the board, respawns */
+  QUIRK_EV_SLEEP,    /* ... of falling asleep: no control, rolls on */
+  QUIRK_EV_FALL,     /* rolling: a fall, event_every s apart on average
+                        (counted from a respawn) */
+} quirk_event_t;
+
+/* A rider's stats (character.h; QUIRKS OFF: k_rider_neutral for all).
+ * Chances are 0..1 that something that would stand does: 1 never rolls
+ * the random state. Scales are x the tuning.h value (1: as tuned). */
+typedef struct {
+  float land_chance;  /* a landing with a trick (not an ollie) in the air */
+  float ollie_chance; /* a landing of an air that popped with no trick but
+                         the ollie (or nollie) */
+  float grind_chance; /* a lock-on onto a grind */
+  float trans_bail;   /* bail chance per transition event: riding up a
+                         ramp's wall, a re-entry landing, a drop-in */
+  float ollie_max_pop; /* > 0: an ollie popped faster (m/s) always bails
+                          on landing */
+  float pop_height;   /* x pop height (the pop speed x its square root) */
+  float push_speed;   /* x PUSH_MAX_SPEED */
+  float pump_speed;   /* x PUMP_TOP_SPEED */
+  float carve;        /* x CARVE_RATE, CARVE_RATE_FAST */
+  float spin;         /* x AIR_SPIN_RATE */
+  float land_limit;   /* x LAND_MAX_TILT, LAND_MAX_YAW (bail limits) */
+  float bail_drama;   /* 1: a normal bail; more: the board thrown higher,
+                         the rider hopping and rolling faster */
+  float bail_slide;   /* bails slide this many times as far (friction
+                         divided by it) */
+  int event;          /* quirk_event_t */
+  float event_every;  /* s (see quirk_event_t) */
+  float event_chance; /* per roll (CRASHOUT, SLEEP) */
+} rider_t;
+
+extern const rider_t k_rider_neutral;
 
 /* Balance meter for grinds and manuals (tuning.h, "Balance meter"). */
 typedef struct {
@@ -119,13 +163,17 @@ typedef struct {
   int manual;          /* grounded: +1 manual, -1 nose manual, 0 none */
   balance_t bal;       /* grinding or manualling */
   uint32_t rng;        /* balance wobble and bail scatter (seeded) */
-  /* The rider (character.h): skater_reset makes both 1, respawns keep
-   * them (skater_set_rider sets them):
-   * chance (0..1) that a trick landing (or lock-on) that would be clean
-   * or sketchy stands, else a bail (1: always; ollies and pushing never
-   * roll); and how wild the bail is (1: normal; the board thrown higher,
-   * the rider hopping and rolling faster). skater_set_rider. */
-  float land_chance, bail_drama;
+  /* The rider (character.h): skater_reset makes it k_rider_neutral,
+   * respawns keep it (skater_set_rider sets it). */
+  rider_t rider;
+  /* Quirks (rider_t.event, tuning.h "Quirks"). Respawns keep ride_t. */
+  float ride_t;        /* s of riding towards the next event roll */
+  float spawn_t;       /* s since the last reset or respawn */
+  bool event_due;      /* a roll came up: the event starts when it can */
+  float sleep_t;       /* > 0: asleep, s left */
+  bool push_was;       /* in.push last tick (pressing OK wakes) */
+  bool climbing;       /* riding up a transition (trans_bail rolled) */
+  float air_pop;       /* this air's pop speed (m/s; 0: not popped) */
 
   /* Bail: bail_t >= 0 (s) while tumbling; pos/vel are then the rider's,
    * sliding on whatever it lies on. */
@@ -157,9 +205,9 @@ typedef struct {
 /* Standing still on the ground at (x, 0, z), nose toward yaw (0 = -z,
  * positive turns left). */
 void skater_reset(skater_t *sk, float x, float z, float yaw);
-/* The rider's stats (see skater_t.land_chance); call after
- * skater_reset (respawns keep them). */
-void skater_set_rider(skater_t *sk, float land_chance, float bail_drama);
+/* The rider's stats (rider_t); call after skater_reset (respawns keep
+ * them). Ends any quirk event under way (asleep, one due). */
+void skater_set_rider(skater_t *sk, const rider_t *r);
 /* One physics tick of TICK_DT. */
 void skater_step(skater_t *sk, skater_input_t in);
 float skater_speed(const skater_t *sk);
@@ -168,5 +216,7 @@ void skater_respawn(skater_t *sk);
 /* On the ground or grinding (not airborne, not bailing). */
 bool skater_on_surface(const skater_t *sk);
 bool skater_bailing(const skater_t *sk);
+/* Asleep (QUIRK_EV_SLEEP): no control. */
+bool skater_asleep(const skater_t *sk);
 
 #endif

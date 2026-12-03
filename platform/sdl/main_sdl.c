@@ -358,6 +358,11 @@ int main(int argc, char **argv) {
    * their screenshots are the plain image; a replay can turn it on
    * through the pause menu. */
   if (o.replay_path) game_set_camcorder(false);
+  /* Replays and recordings ride with character quirks off (they default
+   * to on), so a script plays the same whoever is chosen and a recording
+   * replays as it was played; either can turn them on through the pause
+   * menu or the character screen. */
+  if (o.replay_path || o.record_path) game_set_quirks(false);
   const char *level = o.start ? o.start : replay.start[0] ? replay.start : NULL;
   if (level && !game_start_level(level)) {
     fprintf(stderr, "no level named %s\n", level);

@@ -36,6 +36,9 @@
  *   SHIFT  toggle the debug readout (ms per frame: render and display push;
  *          speed and grounded/airborne; triangles; band height; RAM)
  *   ALPHA  cycle the band height (8, 15 or 20 rows; the image is the same)
+ * The pause menu's QUIRKS item turns the characters' quirks on or off
+ * (rider_t, skater.h: odd stats, random crashouts, naps and falls; also
+ * UP/DOWN on the character screen; on by default, saved).
  * The pause menu's CAMCORDER item turns the camcorder look on or off
  * (camcorder.c: grain, vignette, grade, tracking wobble, scanlines; REC
  * and a timecode on the HUD); on by default, the choice kept in the save.
@@ -113,6 +116,8 @@ static bool s_no_pvs; /* game_debug_pvs(false) */
 typedef enum { ST_TITLE, ST_PLAY, ST_MENU, ST_CARD, ST_FLY, ST_CHARS } state_t;
 typedef enum { MENU_TITLE, MENU_PAUSE, MENU_CHALLENGES, MENU_TRAVEL } menu_t;
 typedef enum { CARD_INTRO, CARD_FAILED, CARD_FLY } card_t;
+/* Asleep (QUIRK_EV_SLEEP): the cross-fade into the slump is slow. */
+#define SLUMP_BLEND_TIME 0.5f
 /* Character select: the rider turns on the spot (rad/s) at the city's
  * PREVIEW_SPAWN, seen from PREVIEW_DIST m away (PREVIEW_ANGLE rad round
  * from the way the spawn faces: the park behind the rider), PREVIEW_EYE_H
@@ -155,8 +160,10 @@ static struct {
   save_t save;
   bool save_locked;   /* the stored save is from a newer version */
   bool camcorder;     /* the camcorder filter is on (saved option) */
+  bool quirks;        /* character quirks are on (saved option) */
   int ch;             /* the chosen character (saved option) */
   int ch_was;         /* ... when the character screen opened (BACK) */
+  bool quirks_was;    /* ... and quirks */
   uint32_t ch_t0;     /* ticks when the character screen opened */
   uint32_t rec_ticks; /* ticks of play: the camcorder's timecode */
   uint32_t respawns_seen;
@@ -178,10 +185,11 @@ static struct {
   uint32_t perf_start; /* start of this frame's first game_update */
 } s;
 
-/* The chosen character's stats on the skater (after skater_reset). */
+/* The chosen character's stats on the skater (after skater_reset):
+ * neutral with quirks off. */
 static void set_rider(void) {
-  skater_set_rider(&s.sk, k_characters[s.ch].land_chance,
-                   k_characters[s.ch].bail_drama);
+  skater_set_rider(&s.sk,
+                   s.quirks ? &k_characters[s.ch].rider : &k_rider_neutral);
 }
 
 /* Free skate from spawn i of level lv: the skater stands there, the camera
@@ -249,6 +257,7 @@ void game_init(uint32_t seed) {
    * of the game starts fresh too, and is left alone. */
   s.save_locked = save_load(&s.save) == SAVE_NEWER;
   s.camcorder = (s.save.options & SAVE_OPT_CAMCORDER) != 0;
+  s.quirks = !(s.save.options & SAVE_OPT_NO_QUIRKS);
   s.ch = (int)((s.save.options & SAVE_OPT_CHAR_MASK) >> SAVE_OPT_CHAR_SHIFT);
   if (s.ch >= CHARACTER_COUNT) s.ch = 0;
   s.rec_ticks = 0;
@@ -269,6 +278,12 @@ void game_init(uint32_t seed) {
 }
 
 void game_set_camcorder(bool on) { s.camcorder = on; }
+
+void game_set_quirks(bool on) {
+  s.quirks = on;
+  set_rider();
+}
+bool game_quirks(void) { return s.quirks; }
 
 void game_debug_character(int i) {
   s.ch = i >= 0 && i < CHARACTER_COUNT ? i : 0;
@@ -300,7 +315,8 @@ bool game_start_level(const char *name) {
 
 /* --------------------------------------------------------------- menus */
 
-/* Pause menu actions. */
+/* Pause menu actions (at most PAUSE_MAX items listed). */
+#define PAUSE_MAX 12
 enum {
   ACT_START,
   ACT_RESUME,
@@ -309,6 +325,7 @@ enum {
   ACT_CHALLENGES,
   ACT_TRAVEL,
   ACT_END,
+  ACT_QUIRKS,
   ACT_CAMCORDER,
   ACT_QUIT
 };
@@ -335,6 +352,8 @@ static int menu_items(const char *items[], int acts[], int max) {
       acts[n] = ACT_CHALLENGES, items[n++] = "CHALLENGES";
       acts[n] = ACT_TRAVEL, items[n++] = "TRAVEL";
       if (s.chal.active >= 0) acts[n] = ACT_END, items[n++] = "END CHALLENGE";
+      acts[n] = ACT_QUIRKS;
+      items[n++] = s.quirks ? "QUIRKS: ON" : "QUIRKS: OFF";
       acts[n] = ACT_CAMCORDER;
       items[n++] = s.camcorder ? "CAMCORDER: ON" : "CAMCORDER: OFF";
       acts[n] = ACT_QUIT, items[n++] = "QUIT TO TITLE";
@@ -420,6 +439,7 @@ static bool menu_select(void) {
       } else if (i == 1) {
         s.state = ST_CHARS;
         s.ch_was = s.ch;
+        s.quirks_was = s.quirks;
         s.ch_t0 = s.ticks;
         rig_reset(&s.rig);
       } else if (i == 2) {
@@ -432,9 +452,9 @@ static bool menu_select(void) {
       }
       break;
     case MENU_PAUSE: {
-      const char *items[8];
-      int acts[8];
-      menu_items(items, acts, 8);
+      const char *items[PAUSE_MAX];
+      int acts[PAUSE_MAX];
+      menu_items(items, acts, PAUSE_MAX);
       switch (acts[i]) {
         case ACT_START: /* the marker's card; BACK returns here */
           s.list_parent = MENU_PAUSE;
@@ -467,6 +487,13 @@ static bool menu_select(void) {
           chal_stop(&s.chal);
           s.state = ST_PLAY;
           break;
+        case ACT_QUIRKS: /* toggles in place, like the camcorder */
+          s.quirks = !s.quirks;
+          if (s.quirks) s.save.options &= ~SAVE_OPT_NO_QUIRKS;
+          else s.save.options |= SAVE_OPT_NO_QUIRKS;
+          set_rider();
+          store_save();
+          break;
         case ACT_CAMCORDER: /* toggles in place; the menu stays open */
           s.camcorder = !s.camcorder;
           if (s.camcorder) s.save.options |= SAVE_OPT_CAMCORDER;
@@ -494,11 +521,11 @@ static bool menu_select(void) {
 
 /* Where pause menu action `act` is listed (0 if it isn't). */
 static int pause_item(int act) {
-  const char *items[8];
-  int acts[8];
+  const char *items[PAUSE_MAX];
+  int acts[PAUSE_MAX];
   menu_t m = s.menu;
   s.menu = MENU_PAUSE;
-  int n = menu_items(items, acts, 8);
+  int n = menu_items(items, acts, PAUSE_MAX);
   s.menu = m;
   for (int i = 0; i < n; i++)
     if (acts[i] == act) return i;
@@ -574,18 +601,22 @@ static void update_card(buttons_t pressed) {
 }
 
 /* Character select: LEFT/RIGHT go through them (the rider on show
- * changes at once), OK keeps the one shown (saved), BACK goes back to the
- * one chosen before. */
+ * changes at once), UP/DOWN turn quirks on or off, OK keeps both (saved),
+ * BACK goes back to what was chosen before. */
 static void update_chars(buttons_t pressed) {
   if (pressed & BTN_RIGHT) s.ch = (s.ch + 1) % CHARACTER_COUNT;
   if (pressed & BTN_LEFT) s.ch = (s.ch + CHARACTER_COUNT - 1) % CHARACTER_COUNT;
   if (pressed & (BTN_LEFT | BTN_RIGHT)) rig_reset(&s.rig);
+  if (pressed & (BTN_UP | BTN_DOWN)) s.quirks = !s.quirks;
   if (pressed & BTN_OK) {
     s.save.options = (s.save.options & ~SAVE_OPT_CHAR_MASK) |
                      (uint32_t)s.ch << SAVE_OPT_CHAR_SHIFT;
-    if (s.ch != s.ch_was) store_save();
+    if (s.quirks) s.save.options &= ~SAVE_OPT_NO_QUIRKS;
+    else s.save.options |= SAVE_OPT_NO_QUIRKS;
+    if (s.ch != s.ch_was || s.quirks != s.quirks_was) store_save();
   } else if (pressed & BTN_BACK) {
     s.ch = s.ch_was;
+    s.quirks = s.quirks_was;
   } else {
     return;
   }
@@ -605,7 +636,10 @@ static void update_rig(void) {
   int target = POSE_RIDE, stick = tr->flick.stick;
   float blend = POSE_BLEND_TIME;
   if (skater_bailing(sk)) {
-    target = POSE_BAIL;
+    target = sk->bail_reason == BAIL_CRASHOUT ? POSE_CRASHOUT : POSE_BAIL;
+  } else if (skater_asleep(sk)) {
+    target = POSE_SLUMP;
+    blend = SLUMP_BLEND_TIME;
   } else if (tr->ride_id >= 0) {
     target = k_tricks[tr->ride_id].pose;
   } else if (sk->grind >= 0) {
@@ -733,7 +767,8 @@ static void update_play(buttons_t held, buttons_t pressed) {
   in.right = (held & BTN_RIGHT) != 0;
   in.brake = (held & BTN_DOWN) != 0;
   if (pressed & BTN_EXE) skater_respawn(&s.sk);
-  tricks_input(&s.tricks, &s.sk, held, &in);
+  /* Asleep, the trick keys do nothing (the skater ignores the rest). */
+  tricks_input(&s.tricks, &s.sk, skater_asleep(&s.sk) ? 0 : held, &in);
   skater_step(&s.sk, in);
   tricks_after_step(&s.tricks, &s.sk);
   if (s.sk.respawns != s.respawns_seen) {
@@ -1217,6 +1252,24 @@ static void find_sign_labels(const level_t *lv, vec3_t eye) {
   }
 }
 
+/* Asleep: where "ZZZ" goes this frame (over the rider's head), if in
+ * view. */
+static struct {
+  bool on;
+  int x, y;
+} s_zzz;
+
+static void find_zzz(const skater_t *sk) {
+  float sx, sy, iw;
+  s_zzz.on = skater_asleep(sk) &&
+             r_project(v3_add(sk->pos, v3(0.0f, 2.0f, 0.0f)), &sx, &sy, &iw) &&
+             sx >= 0.0f && sx < (float)FB_W && sy >= 0.0f && sy < (float)FB_H;
+  if (s_zzz.on) {
+    s_zzz.x = (int)sx;
+    s_zzz.y = (int)sy;
+  }
+}
+
 static void draw_sign_labels(const surface_t *sf) {
   for (int i = 0; i < s_n_labels; i++) {
     if (s_labels[i].shown < 0) {
@@ -1285,7 +1338,11 @@ static void render_scene(void) {
   draw_contacts(s.lv, cam.eye, cam.fog_end);
   draw_decals(s.lv, cam.eye, cam.fog_end);
   s_n_labels = 0;
-  if (s.state == ST_PLAY) find_sign_labels(s.lv, cam.eye);
+  s_zzz.on = false;
+  if (s.state == ST_PLAY) {
+    find_sign_labels(s.lv, cam.eye);
+    find_zzz(&s.sk);
+  }
   if (s.state != ST_CHARS) draw_markers(s.lv);
   if (skater) draw_skater(&s.sk, &s.tricks, &s.rig);
   if (s.state == ST_CHARS) draw_preview(preview_at);
@@ -1847,8 +1904,44 @@ static void draw_title(const surface_t *sf) {
   draw_menu(sf);
 }
 
+/* A "Z" n pixels square, top left at (x, y) (bigger and clearer than
+ * the 3x5 font's, which reads as a 2). */
+static void draw_z(const surface_t *sf, int x, int y, int n, color_t c) {
+  fill_rect(sf, x, y, n, 1, c);
+  fill_rect(sf, x, y + n - 1, n, 1, c);
+  for (int i = 1; i < n - 1; i++) fill_rect(sf, x + n - 1 - i, y + i, 1, 1, c);
+}
+
+/* Asleep: "ZZZ" drifting up over the rider, growing, and how to wake. */
+static void draw_sleep(const surface_t *sf) {
+  if (s_zzz.on) {
+    const int k = (int)(s.ticks / 12u % 3u); /* they climb a step at a time */
+    for (int i = 0; i < 3; i++) {
+      const int j = (i + k) % 3, n = 4 + j;
+      const int x = s_zzz.x - 5 + j * 5, y = s_zzz.y - j * 7;
+      draw_z(sf, x + 1, y + 1, n, UI_BG);
+      draw_z(sf, x, y, n, RGB565(240, 240, 255));
+    }
+  }
+  centred_text(sf, FB_H - 20, "ASLEEP! MASH OK TO WAKE UP", UI_HI);
+}
+
+/* CRASHOUT: a banner right across the screen. */
+static void draw_crashout(const surface_t *sf) {
+  static const char *const word = "CRASHOUT";
+  const int scale = 4;
+  int w = text_width(word) * scale, h = 5 * scale;
+  int y = 8; /* at the top, clear of the rider (the middle) */
+  fill_rect(sf, 0, y - 5, FB_W, h + 10, RGB565(20, 12, 14));
+  fill_rect(sf, 0, y - 5, FB_W, 1, RGB565(230, 40, 30));
+  fill_rect(sf, 0, y + h + 4, FB_W, 1, RGB565(230, 40, 30));
+  int x = (FB_W - w) / 2 + (s.ticks / 2u % 2u ? 1 : -1); /* shaking */
+  text_draw_scaled(sf, x + 2, y + 2, word, RGB565(90, 10, 10), scale);
+  text_draw_scaled(sf, x, y, word, RGB565(255, 60, 40), scale);
+}
+
 /* Character select: the name big at the top with arrows either side,
- * which one of how many, a note on any odd stat, the keys. */
+ * which one of how many, its quirk (or QUIRKS OFF), the keys. */
 static void draw_chars(const surface_t *sf) {
   const character_t *c = &k_characters[s.ch];
   centred_text(sf, 4, "CHOOSE YOUR SKATER", UI_TEXT);
@@ -1864,13 +1957,11 @@ static void draw_chars(const surface_t *sf) {
   p = put_uint(p, CHARACTER_COUNT);
   *p = '\0';
   centred_text(sf, y + 5 * scale + 3, buf, UI_DIM);
-  if (c->land_chance < 1.0f) {
-    p = put_str(buf, "LANDS ");
-    p = put_uint(p, (uint32_t)(c->land_chance * 100.0f + 0.5f));
-    p = put_str(p, "% OF TRICKS");
-    *p = '\0';
-    centred_text(sf, FB_H - 19, buf, UI_BAD);
-  }
+  if (s.quirks)
+    centred_text(sf, FB_H - 29, c->quirk, UI_BAD);
+  centred_text(sf, FB_H - 19,
+               s.quirks ? "UP/DOWN: QUIRKS ON" : "UP/DOWN: QUIRKS OFF",
+               s.quirks ? UI_TEXT : UI_DIM);
   centred_text(sf, FB_H - 9, "LEFT/RIGHT  OK: CHOOSE  BACK: CANCEL", UI_DIM);
 }
 
@@ -2019,6 +2110,9 @@ static void emit_band(const surface_t *band_in, void *ctx) {
       draw_gap_popup(band);
       if (s.banner_t > 0.0f) draw_banner(band);
       if (s.lift >= 0) centred_text(band, FB_H - 20, "GOING UP...", UI_HI);
+      if (skater_asleep(&s.sk)) draw_sleep(band);
+      if (skater_bailing(&s.sk) && s.sk.bail_reason == BAIL_CRASHOUT)
+        draw_crashout(band);
       break;
   }
   /* REC in play, STBY in the pause menu and the menus under it. */

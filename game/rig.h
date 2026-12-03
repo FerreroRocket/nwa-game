@@ -54,6 +54,8 @@ enum {
   POSE_MANUAL,
   POSE_NOSE_MANUAL,
   POSE_BAIL,
+  POSE_SLUMP,    /* asleep on the board (QUIRK_EV_SLEEP) */
+  POSE_CRASHOUT, /* off the board, standing, having thrown it */
   POSE_COUNT,
   RIG_PUSH = POSE_COUNT /* rig target: the push cycle */
 };

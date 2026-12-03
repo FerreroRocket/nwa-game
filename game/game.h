@@ -23,6 +23,13 @@ bool game_start_level(const char *name);
  * the replay turns it on through the pause menu. */
 void game_set_camcorder(bool on);
 
+/* Turns character quirks (rider_t, skater.h) on or off for this run
+ * without saving it (the saved option, on by default, applies at
+ * game_init). Desktop replays and recordings turn them off, so physics
+ * replays ride the same whoever is chosen, unless the replay turns them on
+ * through the pause menu or the character screen. */
+void game_set_quirks(bool on);
+
 /* Advance one physics tick (1/TICK_HZ s) with the buttons currently held.
  * Called TICKS_PER_FRAME times per rendered frame (see platform.h).
  * Return false to quit. Must not allocate memory. */

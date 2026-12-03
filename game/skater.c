@@ -8,6 +8,13 @@
 
 static const vec3_t k_gravity = {0.0f, -GRAVITY, 0.0f};
 
+const rider_t k_rider_neutral = {
+    .land_chance = 1.0f, .ollie_chance = 1.0f, .grind_chance = 1.0f,
+    .trans_bail = 0.0f, .ollie_max_pop = 0.0f, .pop_height = 1.0f,
+    .push_speed = 1.0f, .pump_speed = 1.0f, .carve = 1.0f, .spin = 1.0f,
+    .land_limit = 1.0f, .bail_drama = 1.0f, .bail_slide = 1.0f,
+    .event = QUIRK_EV_NONE, .event_every = 0.0f, .event_chance = 0.0f};
+
 /* Per-tick blend factor for a lag (time constant) in seconds. */
 static float lag_k(float lag) { return TICK_DT / (lag + TICK_DT); }
 
@@ -80,8 +87,7 @@ void skater_reset(skater_t *sk, float x, float z, float yaw) {
   uint32_t rng = sk->rng;
   *sk = zero;
   sk->rng = rng;
-  sk->land_chance = 1.0f; /* any rider: skater_set_rider after this */
-  sk->bail_drama = 1.0f;
+  sk->rider = k_rider_neutral; /* any rider: skater_set_rider after this */
   sk->pos = v3(x, 0.0f, z);
   sk->vel = v3(0.0f, 0.0f, 0.0f);
   sk->up = v3(0.0f, 1.0f, 0.0f);
@@ -127,14 +133,21 @@ void skater_respawn(skater_t *sk) {
   sk->airs_out = keep.airs_out;
   sk->respawns = keep.respawns + 1;
   sk->land_quality = keep.land_quality;
-  sk->land_chance = keep.land_chance;
-  sk->bail_drama = keep.bail_drama;
+  sk->rider = keep.rider;
+  sk->ride_t = keep.ride_t;
+  sk->event_due = keep.event_due;
 }
 
-void skater_set_rider(skater_t *sk, float land_chance, float bail_drama) {
-  sk->land_chance = land_chance;
-  sk->bail_drama = bail_drama > 0.0f ? bail_drama : 1.0f;
+void skater_set_rider(skater_t *sk, const rider_t *r) {
+  sk->rider = *r;
+  if (!(sk->rider.bail_drama > 0.0f)) sk->rider.bail_drama = 1.0f;
+  if (!(sk->rider.bail_slide >= 1.0f)) sk->rider.bail_slide = 1.0f;
+  sk->sleep_t = 0.0f;
+  sk->event_due = false;
+  sk->climbing = false;
 }
+
+bool skater_asleep(const skater_t *sk) { return sk->sleep_t > 0.0f; }
 
 bool skater_on_surface(const skater_t *sk) {
   return sk->bail_t < 0.0f && (sk->grounded || sk->grind >= 0);
@@ -160,6 +173,7 @@ static void air_begin(skater_t *sk) {
   sk->body_flip = sk->body_flip_to = 0.0f;
   sk->flip_dir = sk->flip_turns = 0;
   sk->aired_out = false;
+  sk->air_pop = 0.0f;
 }
 
 /* Signed angle (rad) from unit a to unit b about the unit axis n. */
@@ -182,12 +196,26 @@ static float rng_signed(skater_t *sk) {
   return (float)(rng_next(sk) >> 8) * (2.0f / 16777215.0f) - 1.0f;
 }
 
-/* A trick landing that would stand: does the rider make it? Rolls only
- * for a rider whose land_chance is under 1 (the random state of everyone
- * else is untouched), and never for an ollie or a plain air. */
-static bool luck_fails(skater_t *sk, const skater_input_t *in) {
-  if (!in->air_trick || sk->land_chance >= 1.0f) return false;
-  return (float)(rng_next(sk) >> 8) * (1.0f / 16777216.0f) >= sk->land_chance;
+/* True with chance p. Rolls only for 0 < p < 1, so a rider without the
+ * quirk leaves the random state untouched. */
+static bool happens(skater_t *sk, float p) {
+  if (p <= 0.0f) return false;
+  if (p >= 1.0f) return true;
+  return (float)(rng_next(sk) >> 8) * (1.0f / 16777216.0f) < p;
+}
+
+/* A landing that would stand: does the rider make it (rider_t)? A trick
+ * in the air rolls land_chance; an ollie (popped, no other trick) bails
+ * if popped harder than ollie_max_pop, else rolls ollie_chance; a plain
+ * air (rolled off something) always stands. */
+static bail_reason_t landing_luck(skater_t *sk, const skater_input_t *in) {
+  const rider_t *r = &sk->rider;
+  if (in->air_trick)
+    return happens(sk, 1.0f - r->land_chance) ? BAIL_LUCK : BAIL_NONE;
+  if (sk->air_pop <= 0.0f) return BAIL_NONE;
+  if (r->ollie_max_pop > 0.0f && sk->air_pop > r->ollie_max_pop)
+    return BAIL_OLLIE;
+  return happens(sk, 1.0f - r->ollie_chance) ? BAIL_LUCK : BAIL_NONE;
 }
 
 static void bal_start(skater_t *sk) {
@@ -259,10 +287,12 @@ static void start_bail(skater_t *sk, bail_reason_t why) {
   sk->air_time = 0.0f;
   sk->body_flip = sk->body_flip_to = 0.0f;
   sk->pump_ref_t = -1.0f;
+  sk->sleep_t = 0.0f;
+  sk->climbing = false;
   /* The board: from where it is, up and off to a random side, spinning
    * about its long axis and up. */
   sk->board_pos = v3_add(sk->pos, v3_scale(sk->up, 0.06f));
-  const float drama = sk->bail_drama;
+  const float drama = sk->rider.bail_drama;
   sk->board_vel = v3_add(
       v3_add(v3_scale(sk->vel, 0.8f), v3_scale(up, BAIL_BOARD_UP * drama)),
       v3_scale(side,
@@ -280,6 +310,21 @@ static void start_bail(skater_t *sk, bail_reason_t why) {
   sk->bail_axis = v3_normalize(v3_cross(up, dir));
   sk->tumble = 0.0f;
   sk->lean = 0.0f;
+}
+
+/* CRASHOUT (QUIRK_EV_CRASHOUT): a bail where the rider stops dead,
+ * standing, and throws the board ahead, high and spinning. */
+static void start_crashout(skater_t *sk) {
+  const vec3_t up = {0.0f, 1.0f, 0.0f};
+  vec3_t dir = flat_dir(sk->fakie ? v3_scale(sk->fwd, -1.0f) : sk->fwd,
+                        sk->vel);
+  start_bail(sk, BAIL_CRASHOUT);
+  sk->vel = v3(0.0f, 0.0f, 0.0f);
+  sk->board_pos = v3_add(sk->pos, v3_scale(up, 1.2f)); /* from the hands */
+  sk->board_vel = v3_add(v3_scale(dir, CRASHOUT_THROW),
+                         v3_scale(up, CRASHOUT_THROW_UP));
+  sk->board_spin = v3_add(v3_scale(sk->board_fwd, CRASHOUT_SPIN),
+                          v3_scale(up, 0.4f * CRASHOUT_SPIN));
 }
 
 /* A loose point (the tumbling rider, or the board's centre held `lift`
@@ -323,12 +368,16 @@ static bool loose_step(vec3_t *p, vec3_t *v, float lift, float bounce,
 static void bail_step(skater_t *sk) {
   const float dt = TICK_DT;
   sk->bail_t += dt;
-  loose_step(&sk->pos, &sk->vel, 0.0f, 0.0f, BAIL_FRICTION);
+  const bool crashout = sk->bail_reason == BAIL_CRASHOUT;
+  loose_step(&sk->pos, &sk->vel, 0.0f, 0.0f,
+             BAIL_FRICTION / sk->rider.bail_slide);
   /* Roll over at the sliding speed; once slow, settle lying flat (a
-   * quarter turn, or three, ... : the nearest). */
+   * quarter turn, or three, ... : the nearest). A crashout stands. */
   float speed = v3_length(sk->vel);
-  if (speed > 1.0f) {
-    const float drama = sk->bail_drama;
+  if (crashout) {
+    /* standing where he stopped: no roll */
+  } else if (speed > 1.0f) {
+    const float drama = sk->rider.bail_drama;
     float rate = speed / BAIL_ROLL_RADIUS * drama, cap = 12.0f * drama;
     sk->tumble += (rate < cap ? rate : cap) * dt;
   } else {
@@ -357,7 +406,13 @@ static void bail_step(skater_t *sk) {
     sk->board_fwd = ortho_dir(sk->board_up, sk->board_fwd,
                               v3(0.0f, 0.0f, -1.0f), v3(1.0f, 0.0f, 0.0f));
   }
-  if (sk->bail_t >= BAIL_TIME) skater_respawn(sk);
+  /* Over after BAIL_TIME; a long slide (bail_slide > 1) gets up to
+   * bail_slide times that to come to a stop. */
+  bool over = crashout ? sk->bail_t >= CRASHOUT_TIME
+                       : sk->bail_t >= BAIL_TIME &&
+                             (speed < 0.5f ||
+                              sk->bail_t >= BAIL_TIME * sk->rider.bail_slide);
+  if (over) skater_respawn(sk);
 }
 
 /* In the air: lock onto the best grind segment for the board at p moving
@@ -454,6 +509,7 @@ static void leave_grind(skater_t *sk, float pop, bool to_side) {
   sk->air_time = 0.0f;
   sk->takeoff_speed = v3_length(sk->vel);
   air_begin(sk);
+  sk->air_pop = pop;
 }
 
 static void grind_step(skater_t *sk, skater_input_t in, float steer) {
@@ -545,7 +601,8 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     sk->fwd = v3_rotate(sk->fwd, n, clampf(a, -step, step));
   } else if (steer != 0.0f) {
     float t = clampf(speed / CARVE_FAST_SPEED, 0.0f, 1.0f);
-    float rate = CARVE_RATE + (CARVE_RATE_FAST - CARVE_RATE) * t;
+    float rate = (CARVE_RATE + (CARVE_RATE_FAST - CARVE_RATE) * t) *
+                 sk->rider.carve;
     sk->fwd = v3_rotate(sk->fwd, n, steer * rate * dt);
   }
   sk->fwd = ortho_dir(n, sk->fwd, v, sk->fwd);
@@ -569,10 +626,11 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     if (sk->push_t >= PUSH_CYCLE - 1e-4f) sk->push_t = -1.0f;
   }
   if (kicking) {
+    const float top = PUSH_MAX_SPEED * sk->rider.push_speed;
     float along = v3_dot(v, roll_dir);
-    if (along < PUSH_MAX_SPEED) {
+    if (along < top) {
       float dv = PUSH_ACCEL * dt;
-      if (dv > PUSH_MAX_SPEED - along) dv = PUSH_MAX_SPEED - along;
+      if (dv > top - along) dv = top - along;
       v = v3_add(v, v3_scale(roll_dir, dv));
     }
   }
@@ -632,6 +690,7 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   /* Move, then walls, then back onto the surface. */
   vec3_t p = v3_add(sk->pos, v3_scale(v, dt));
   bool crash = hit_walls(sk, &p, &v);
+  bool shaky = false; /* a transition roll failed (rider_t.trans_bail) */
   park_hit_t h;
   if (!pop && find_ground(p, n, &h)) {
     /* Follow the surface: velocity turned into its plane, speed kept. */
@@ -642,6 +701,16 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     sk->up = h.normal;
     sk->fwd = ortho_dir(h.normal, sk->fwd, v, n);
     sk->surface = h.id;
+    /* Riding up a wall: once a climb, roll the rider's trans_bail. */
+    if (sk->rider.trans_bail > 0.0f) {
+      surf_kind_t k = park_surface_kind(h.id);
+      if ((k != SURFK_TRANS && k != SURFK_VERT) || sk->vel.y < 0.0f) {
+        sk->climbing = false;
+      } else if (!sk->climbing && sk->vel.y > QUIRK_CLIMB_VY) {
+        sk->climbing = true;
+        shaky = happens(sk, sk->rider.trans_bail);
+      }
+    }
     /* Auto-pump: through a pass the energy is held (no friction
      * losses); braking ends that. */
     if (in.brake) sk->pump_ref_t = -1.0f;
@@ -672,6 +741,7 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     /* the auto-pump's reference: a pass is measured from here */
     sk->pump_ref_e = energy(v3_length(v), h.point.y);
     sk->pump_ref_t = 0.0f;
+    shaky = happens(sk, sk->rider.trans_bail);
   } else {
     /* Popped, or nothing in reach: airborne, as we are. */
     sk->lip_id = 0;
@@ -688,8 +758,10 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     sk->push_t = -1.0f;
     sk->manual = 0;
     sk->takeoff_speed = v3_length(v);
+    if (pop) sk->air_pop = in.pop;
   }
   if (crash) start_bail(sk, BAIL_WALL);
+  else if (shaky) start_bail(sk, BAIL_SHAKY);
 }
 
 /* The surface below p (the highest one under it), if any within reach. */
@@ -771,8 +843,9 @@ static vec3_t flipped_up(const skater_t *sk) {
 static void air_step(skater_t *sk, skater_input_t in, float steer) {
   const float dt = TICK_DT;
   if (steer != 0.0f) {
-    sk->fwd = v3_rotate(sk->fwd, sk->up, steer * AIR_SPIN_RATE * dt);
-    sk->air_spin += steer * AIR_SPIN_RATE * dt;
+    const float rate = AIR_SPIN_RATE * sk->rider.spin;
+    sk->fwd = v3_rotate(sk->fwd, sk->up, steer * rate * dt);
+    sk->air_spin += steer * rate * dt;
   }
   if (sk->lip_id && in.air_out && sk->air_time < AIR_OUT_WINDOW)
     air_out(sk);
@@ -832,6 +905,7 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
 
   /* A grind segment in reach: lock on. Like a landing, it's a bail if the
    * board isn't caught or is tilted too far. */
+  const float max_tilt = LAND_MAX_TILT * sk->rider.land_limit;
   int seg = find_grind(sk, p, v);
   if (seg >= 0) {
     float cos_tilt = flipped_up(sk).y;
@@ -842,9 +916,9 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
       start_bail(sk, BAIL_LOOSE);
     else if (rem > LAND_FLIP_SLACK || rem < -LAND_FLIP_SLACK)
       start_bail(sk, BAIL_FLIP);
-    else if (cos_tilt < m_cosf(LAND_MAX_TILT))
+    else if (cos_tilt < m_cosf(max_tilt))
       start_bail(sk, BAIL_TILT);
-    else if (luck_fails(sk, &in))
+    else if (happens(sk, 1.0f - sk->rider.grind_chance))
       start_bail(sk, BAIL_LUCK);
     return;
   }
@@ -872,20 +946,22 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
       float fl = v3_length(f);
       float c = fl > 1e-6f ? v3_dot(f, vt) / (fl * vts) : 0.0f;
       c = c < 0.0f ? -c : c;
-      yaw_off = c < m_cosf(LAND_MAX_YAW);
+      yaw_off = c < m_cosf(LAND_MAX_YAW * sk->rider.land_limit);
       yaw_sketchy = c < m_cosf(LAND_CLEAN_YAW);
     }
     bail_reason_t bail = BAIL_NONE;
     if (flip_rem > LAND_FLIP_SLACK)
       bail = BAIL_FLIP;
-    else if (cos_tilt < m_cosf(LAND_MAX_TILT))
+    else if (cos_tilt < m_cosf(max_tilt))
       bail = BAIL_TILT;
     else if (in.board_free)
       bail = BAIL_LOOSE;
     else if (yaw_off)
       bail = BAIL_YAW;
-    else if (luck_fails(sk, &in))
-      bail = BAIL_LUCK;
+    else if ((bail = landing_luck(sk, &in)) != BAIL_NONE)
+      ;
+    else if (reentry && happens(sk, sk->rider.trans_bail))
+      bail = BAIL_SHAKY;
     sk->landings++;
     sk->air_time = 0.0f;
     if (bail != BAIL_NONE) {
@@ -918,7 +994,8 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
             (PUMP_GAIN + PUMP_SCORE_GAIN * (sc < 1.0f ? sc : 1.0f));
       }
       sp *= 1.0f + b;
-      float cap = s_in > PUMP_TOP_SPEED ? s_in : PUMP_TOP_SPEED;
+      const float top = PUMP_TOP_SPEED * sk->rider.pump_speed;
+      float cap = s_in > top ? s_in : top;
       if (sp > cap) sp = cap;
       if (sketchy) sp *= LAND_SKETCHY_KEEP;
       vt = with_speed(vt, sp);
@@ -950,11 +1027,67 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
   if (crash) start_bail(sk, BAIL_WALL);
 }
 
+/* The rider's random event (rider_t.event; tuning.h "Quirks"), and
+ * asleep: no input. True if it started a bail (the tick is done). */
+static bool quirk_step(skater_t *sk, skater_input_t *in) {
+  const rider_t *r = &sk->rider;
+  const float dt = TICK_DT;
+  const skater_input_t none = {0};
+  const bool press = in->push && !sk->push_was;
+  sk->push_was = in->push;
+  sk->spawn_t += dt;
+  if (sk->sleep_t > 0.0f) {
+    sk->sleep_t -= dt + (press ? SLEEP_MASH : 0.0f);
+    if (sk->sleep_t < 0.0f) sk->sleep_t = 0.0f;
+    *in = none;
+  }
+  const float speed = v3_length(sk->vel);
+  const bool on_ground = sk->grounded && sk->grind < 0 && !sk->manual;
+  if (r->event == QUIRK_EV_CRASHOUT || r->event == QUIRK_EV_SLEEP) {
+    if (sk->sleep_t <= 0.0f && (speed >= QUIRK_RIDE_SPEED || !sk->grounded)) {
+      sk->ride_t += dt;
+      if (sk->ride_t >= r->event_every && r->event_every > 0.0f) {
+        sk->ride_t -= r->event_every;
+        if (happens(sk, r->event_chance)) sk->event_due = true;
+      }
+    }
+    if (sk->event_due && on_ground) {
+      if (r->event == QUIRK_EV_CRASHOUT) {
+        sk->event_due = false;
+        start_crashout(sk);
+        return true;
+      }
+      if (speed >= QUIRK_RIDE_SPEED) {
+        sk->event_due = false;
+        sk->sleep_t = SLEEP_TIME;
+        sk->push_t = -1.0f;
+        *in = none;
+      }
+    }
+  } else if (r->event == QUIRK_EV_FALL) {
+    if (on_ground && speed >= QUIRK_RIDE_SPEED &&
+        sk->spawn_t >= QUIRK_FALL_GRACE) {
+      /* A constant chance a tick: on average mean s after the grace. */
+      float mean = r->event_every - QUIRK_FALL_GRACE;
+      if (mean < dt) mean = dt;
+      if (happens(sk, dt / mean)) {
+        start_bail(sk, BAIL_FALL);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 void skater_step(skater_t *sk, skater_input_t in) {
   if (sk->bail_t >= 0.0f) {
     bail_step(sk);
     return;
   }
+  if (quirk_step(sk, &in)) return;
+  if (in.pop > 0.0f && sk->rider.pop_height != 1.0f)
+    in.pop *= m_sqrtf(sk->rider.pop_height);
+  const uint32_t hits0 = sk->wall_hits;
   float steer = (in.left ? 1.0f : 0.0f) - (in.right ? 1.0f : 0.0f);
   if (sk->pump_ref_t >= 0.0f) {
     sk->pump_ref_t += TICK_DT;
@@ -978,6 +1111,11 @@ void skater_step(skater_t *sk, skater_input_t in) {
   } else {
     air_step(sk, in, steer);
   }
+  /* Asleep: rolling into anything, or to a stop, bails. */
+  if (sk->sleep_t > 0.0f && sk->bail_t < 0.0f &&
+      (sk->wall_hits != hits0 ||
+       (sk->grounded && v3_length(sk->vel) < SLEEP_STOP_SPEED)))
+    start_bail(sk, BAIL_ASLEEP);
 
   /* Safe spots: rolling normally on flat ground. */
   if (sk->grounded && sk->bail_t < 0.0f && !sk->manual && sk->up.y > 0.99f) {

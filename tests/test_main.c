@@ -40,8 +40,16 @@
  * it. (game_init)(seed) is the real thing, starting at the title. */
 /* Tests start in the lab with the camcorder filter off (its default is
  * on), so their images are the plain renderer's. */
-#define game_init(seed) \
-  ((game_init)(seed), game_set_camcorder(false), (void)game_start_level("lab"))
+/* Character quirks are off too (they default to on), as in desktop
+ * replays: the scripted riders and replays ride neutral stats.
+ * title_init(seed) is the real game_init, at the title, quirks off. */
+#define game_init(seed)                                                  \
+  ((game_init)(seed), game_set_camcorder(false), game_set_quirks(false), \
+   (void)game_start_level("lab"))
+static void title_init(uint32_t seed) {
+  (game_init)(seed);
+  game_set_quirks(false);
+}
 
 static int s_failures, s_checks;
 
@@ -1303,7 +1311,7 @@ static uint32_t run_replay(const char *path) {
     fprintf(stderr, "%s: %s\n", path, err);
     return 0;
   }
-  (game_init)(r.seed);
+  title_init(r.seed);
   if (r.start[0]) game_start_level(r.start);
   uint32_t n = r.total_frames < MAX_REPLAY_FRAMES ? r.total_frames
                                                  : MAX_REPLAY_FRAMES;
@@ -2424,7 +2432,7 @@ static void test_save(void) {
   CHECK(save_load(&b) == SAVE_OK && b.done == 0x5u && b.best[0] == 3120);
   /* The game starts fine on a corrupt save. */
   s_save_store[10] ^= 1;
-  (game_init)(0);
+  title_init(0);
   CHECK(game_save()->done == 0 && game_state() == 0);
   s_save_len = 0;
 }
@@ -2435,10 +2443,10 @@ static void test_title_and_pause(void) {
   s_save_len = 0;
   /* The key that launched the app, still held at startup, selects
    * nothing on the title (it used to start free skate). */
-  (game_init)(0);
+  title_init(0);
   for (int i = 0; i < 10; i++) CHECK(game_update(BTN_OK | BTN_EXE));
   CHECK(game_state() == 0);
-  (game_init)(0);
+  title_init(0);
   CHECK(game_state() == 0); /* title */
   CHECK(game_update(0));
   CHECK(game_update(BTN_OK));          /* SKATE */
@@ -2464,7 +2472,7 @@ static void test_title_and_pause(void) {
   CHECK(!game_update(BTN_BACK));
   /* The fly-through runs to its end without input. It advances a frame's
    * worth per rendered frame, so render. */
-  (game_init)(0);
+  title_init(0);
   game_debug_fly("city");
   int frames = 0;
   while (!game_debug_fly_done() && frames < 12000) {
@@ -2502,7 +2510,7 @@ static void test_pvs_conservative(void) {
   const level_t *lv = &k_level_city;
   CHECK(lv->pvs != NULL);
   if (!lv->pvs) return;
-  (game_init)(0);
+  title_init(0);
   game_set_camcorder(false);
   game_debug_fly("city");
   park_set_level(lv);
@@ -2587,7 +2595,7 @@ static void test_fog_thresholds(void) {
  * zone's (the same image as before). */
 static void test_adaptive_reach(void) {
   static color_t ref[FB_H][FB_W], fb[FB_H][FB_W];
-  (game_init)(0);
+  title_init(0);
   game_set_camcorder(false);
   game_debug_fly("city");
   for (int f = 0; f < 600; f++) {
@@ -2755,7 +2763,7 @@ static void test_camcorder_option(void) {
   static color_t off[FB_H][FB_W], on[FB_H][FB_W];
   save_t sv;
   s_save_len = 0;
-  (game_init)(0); /* fresh: on */
+  title_init(0); /* fresh: on */
   CHECK(game_save()->options & SAVE_OPT_CAMCORDER);
   CHECK(game_update(0));
   CHECK(game_update(BTN_OK)); /* SKATE */
@@ -2773,7 +2781,7 @@ static void test_camcorder_option(void) {
   CHECK(render_game(off) && presented_scan() == 0);
   CHECK(memcmp(off, on, sizeof on) != 0);
   /* Saved off stays off at the next start. */
-  (game_init)(0);
+  title_init(0);
   CHECK(!(game_save()->options & SAVE_OPT_CAMCORDER));
   game_update(0);
   game_update(BTN_OK);
@@ -2782,7 +2790,7 @@ static void test_camcorder_option(void) {
   toggle_camcorder(); /* on again, saved */
   CHECK(save_load(&sv) == SAVE_OK && (sv.options & SAVE_OPT_CAMCORDER));
   CHECK(render_game(on) && presented_scan() == VHS_SCANLINE);
-  (game_init)(0);
+  title_init(0);
   CHECK(game_save()->options & SAVE_OPT_CAMCORDER);
   /* game_set_camcorder (desktop replays): off for the run, not saved. */
   game_set_camcorder(false);
@@ -2815,7 +2823,7 @@ static void test_markers(void) {
   CHECK(ch >= 0);
   const lvl_challenge_t *c = &k_level_city.challenges[ch];
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_start_level("city");
   /* 12 m west of the marker, heading east (yaw -90 degrees), pushing. */
   game_debug_place(c->mx - 12.0f, c->my, c->mz, -M_PI_F * 0.5f);
@@ -2854,7 +2862,7 @@ static void test_markers(void) {
   game_frame(BTN_OK);
   CHECK(game_state() == 1 && game_chal()->active == ch);
   /* Outside a marker the pause menu starts with RESUME. */
-  (game_init)(0);
+  title_init(0);
   game_start_level("city");
   game_frame(0);
   CHECK(game_marker() == -1);
@@ -3058,7 +3066,7 @@ typedef struct {
 
 static int drive_challenge(const drive_t *d) {
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_debug_challenge(d->ch);
   int flick = -1, done_at = -1;
   for (int f = 0; f < d->frames; f++) {
@@ -3098,7 +3106,7 @@ static int big_jump_run(int pushes, float *land_x, int *bails) {
   int ch = city_challenge("BIG JUMP");
   CHECK(ch >= 0);
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_debug_challenge(ch);
   int started = 0, done_at = -1;
   bool was_pushing = false, flying = false;
@@ -3256,7 +3264,7 @@ static buttons_t line_bot(bot_t *b, const skater_t *sk, int links,
 static int run_bowl_bot(int ch, float cx, float cz, int frames,
                         uint32_t *result, int *airs, int *bails) {
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_debug_challenge(ch);
   int done_at = -1, air_t = 0;
   *result = 0;
@@ -3303,7 +3311,7 @@ static int run_bowl_bot(int ch, float cx, float cz, int frames,
 static int run_rail_bot(int ch, float rx, float pop_z, int frames,
                         int *bails) {
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_debug_challenge(ch);
   int done_at = -1, flick = -1;
   for (int f = 0; f < frames && done_at < 0; f++) {
@@ -3337,7 +3345,7 @@ static int run_line_bot(int ch, float ax, float az, float bx, float bz,
                         int links, int manual_frames, int frames,
                         uint32_t *result, int *bails) {
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_debug_challenge(ch);
   bot_t b = {0};
   b.ax = ax, b.az = az, b.bx = bx, b.bz = bz;
@@ -3392,7 +3400,7 @@ static void test_park_challenges(void) {
   int ch = city_challenge("BOWL GRAB");
   CHECK(ch >= 0);
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_debug_challenge(ch);
   f = -1;
   float max_y = 0.0f;
@@ -3446,7 +3454,7 @@ static ride_t ride_line(float x, float y, float z, float yaw, int pushes,
                         where_fn push, where_fn done, int frames, int gap) {
   ride_t r = {0};
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_start_level("city");
   game_debug_place(x, y, z, yaw);
   int started = 0;
@@ -3510,7 +3518,7 @@ static void road_drop(float x, float y, float z, float yaw, int pushes,
                       float end_x, float *land_x, float *air_s, bool *past,
                       int *bails, const char **gap) {
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_start_level("city");
   game_debug_place(x, y, z, yaw);
   int air_t = 0, best = 0;
@@ -3581,7 +3589,7 @@ static void test_road_drops(void) {
     /* from 20 m or 55 m up the pipe: the second fast enough to air */
     float x0 = run ? -185.0f : -150.0f;
     s_save_len = 0;
-    (game_init)(0);
+    title_init(0);
     game_start_level("city");
     game_debug_place(x0, 4.0f * (-130.0f - x0) / 60.0f, 37.5f,
                      -0.5f * M_PI_F);
@@ -3679,7 +3687,7 @@ static buttons_t air_grab(const skater_t *sk) {
 static void big_bowl_session(float seconds, float peak[3], float *top_speed,
                              int *bails, uint32_t *pumps) {
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_start_level("city");
   game_debug_place(-215.0f, 0.0f, 6.0f, M_PI_F); /* facing the bowl */
   peak[0] = peak[1] = peak[2] = -99.0f;
@@ -3722,7 +3730,7 @@ static void test_big_ramps_session(void) {
   CHECK(top_sp != NULL);
   if (!top_sp) return;
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_start_level("city");
   game_debug_place(top_sp->x, top_sp->y, top_sp->z, M_PI_F);
   int pushes = 0, walls = 0, f;
@@ -3782,7 +3790,7 @@ static void test_mega_challenges(void) {
   int ch = city_challenge("GIANT GRAB");
   CHECK(ch >= 0);
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_debug_challenge(ch);
   f = -1;
   float top = 0.0f;
@@ -3821,7 +3829,7 @@ static void test_mega_challenges(void) {
 static void mega_rollback(int pushes, float seconds,
                           float *min_back_x, int *bails, float *max_back_y) {
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_start_level("city");
   const lvl_spawn_t *top = &k_level_city.spawns[k_level_city.lifts[0].spawn];
   game_debug_place(top->x, top->y, top->z, top->yaw);
@@ -3937,7 +3945,7 @@ static void test_lift_and_teleport(void) {
     const lvl_lift_t *l = &lv->lifts[li];
     const lvl_spawn_t *top = &lv->spawns[l->spawn];
     s_save_len = 0;
-    (game_init)(0);
+    title_init(0);
     game_start_level("city");
     game_debug_place((l->x0 + l->x1) * 0.5f, 0.0f, (l->z0 + l->z1) * 0.5f, 0);
     game_frame(0);
@@ -3961,7 +3969,7 @@ static void test_lift_and_teleport(void) {
   printf("\n");
   const lvl_spawn_t *top = &lv->spawns[lv->lifts[0].spawn];
   /* Teleport: from the plaza, pause, down to TELEPORT TO TOP. */
-  (game_init)(0);
+  title_init(0);
   game_start_level("city");
   game_frame(0);
   game_frame(BTN_BACK);
@@ -4047,7 +4055,7 @@ static void test_sunken_bowls(void) {
       float x = k_bowls[b][0] + k_bowls[b][2] * m_sinf(a);
       float z = k_bowls[b][1] + k_bowls[b][2] * m_cosf(a);
       if (z > 44.5f) z = 44.5f; /* inside the park's south fence */
-      (game_init)(0);
+      title_init(0);
       game_start_level("city");
       game_debug_place(x, 0.0f, z, a); /* facing the bowl */
       for (int f = 0; f < 30; f++) game_frame(0);
@@ -4071,7 +4079,7 @@ static void test_sunken_bowls(void) {
 static void test_city_no_cracks(void) {
   static color_t fb[FB_H][FB_W];
   int cracks = 0, frames = 0;
-  (game_init)(0);
+  title_init(0);
   game_debug_fly("city");
   while (!game_debug_fly_done() && frames < 12000) {
     game_frame(0);
@@ -4278,7 +4286,7 @@ typedef buttons_t (*air_keys_fn)(int t, const skater_t *sk);
 static int jump_run(const char *spawn, int pushes, air_keys_fn air_keys,
                     char *combo, size_t combo_len) {
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   CHECK(game_start_level(spawn));
   int air_t = 0, f;
   for (f = 0; f < 30 * 12; f++) {
@@ -4362,7 +4370,7 @@ static buttons_t keys_multi_backflip(int t, const skater_t *sk) {
  * (0: none) with an indy. Returns the frames in the air. */
 static int steep_lip_run(int pushes, int flips, char *combo, size_t len) {
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   CHECK(game_start_level("city:megatop"));
   int air_t = 0, f;
   for (f = 0; f < 30 * 14; f++) {
@@ -4477,7 +4485,7 @@ static void test_spins_and_flips(void) {
   /* No limit: dropped from 60 m over the plaza, five turns held: named a
    * quad, scored one more turn on top. */
   s_save_len = 0;
-  (game_init)(0);
+  title_init(0);
   game_start_level("city");
   game_debug_place(-14.0f, 60.0f, 22.0f, 0.0f);
   for (int f = 0; f < 30 * 6 && !game_skater()->landings; f++) {
@@ -4783,7 +4791,7 @@ static int trace_replay(const char *path) {
     fprintf(stderr, "%s: %s\n", path, err);
     return 1;
   }
-  (game_init)(r.seed);
+  title_init(r.seed);
   if (r.start[0] && !game_start_level(r.start)) return 1;
   for (uint32_t f = 0; f < r.total_frames; f++) {
     buttons_t held = replay_buttons_at(&r, f);
@@ -4802,60 +4810,587 @@ static int trace_replay(const char *path) {
   return 0;
 }
 
-/* Characters: the table's data, George's landing roll (tricks bail,
- * ollies don't), the choice through the title screen and the save. */
-static void test_characters(void) {
-  int odd = 0;
+/* ------------------------------------------------ characters, quirks ---- */
+
+static int character_named(const char *name) {
+  for (int c = 0; c < CHARACTER_COUNT; c++)
+    if (!strcmp(k_characters[c].name, name)) return c;
+  return -1;
+}
+
+static const rider_t *rider_of(const char *name) {
+  int c = character_named(name);
+  CHECK(c >= 0);
+  return &k_characters[c < 0 ? 0 : c].rider;
+}
+
+/* A trick_sim skater with rider r and its own seed. */
+static void quirk_sim(trick_sim_t *m, const rider_t *r, uint32_t seed,
+                      float speed) {
+  trick_sim_reset(m, speed, false);
+  m->sk.rng = 0x51ED270Bu ^ (seed * 2654435761u);
+  skater_set_rider(&m->sk, r);
+}
+
+/* Of n seeded flicks from -> to at 4 m/s by rider r, how many land (the
+ * rest bail; *why: the reason of the last bail). */
+static int flicks_landed(const rider_t *r, int from, int to, int n,
+                         bail_reason_t *why) {
+  int landed = 0;
+  for (int i = 0; i < n; i++) {
+    trick_sim_t m;
+    quirk_sim(&m, r, (uint32_t)i, 4.0f);
+    trick_sim_flick(&m, from, to, 0);
+    if (m.sk.bails == 0 && m.sk.landings == 1) landed++;
+    else if (why) *why = m.sk.bail_reason;
+  }
+  return landed;
+}
+
+/* Rides rider r on endless flat ground for `seconds` (the lab's open
+ * ground, the board put back each tick so it never meets anything),
+ * holding OK (push) unless `coast`; after each bail's respawn it is moving
+ * again. Counts bails by reason into bails[]; *ride: s on the board and
+ * moving (riding time). For a FALL rider, *gap_sum / *gaps sum the time
+ * from each respawn (or the start) to the fall. */
+typedef struct {
+  int bails[BAIL_CRASHOUT + 1];
+  float ride, gap_sum, gap_min;
+  int gaps, sleeps;
+  float sleep_s;   /* s asleep in all */
+} flat_ride_t;
+
+static void flat_ride(const rider_t *r, uint32_t seed, float seconds,
+                      bool coast, flat_ride_t *out) {
+  memset(out, 0, sizeof *out);
+  out->gap_min = 1e9f;
+  park_set_level(&k_level_lab);
+  skater_t sk;
+  memset(&sk, 0, sizeof sk);
+  sk.rng = 0x1234567u ^ (seed * 2654435761u);
+  const vec3_t home = v3(12.0f, 0.0f, 20.0f);
+  skater_reset(&sk, home.x, home.z, 0.0f);
+  skater_set_rider(&sk, r);
+  sk.vel = v3(0.0f, 0.0f, -5.0f);
+  uint32_t bails = 0, respawns = 0;
+  bool asleep = false;
+  int n = (int)(seconds * TICK_HZ);
+  for (int i = 0; i < n; i++) {
+    skater_input_t in = inp(!coast, false, false, false);
+    float spawn_t = sk.spawn_t;
+    skater_step(&sk, in);
+    if (sk.bails != bails) {
+      bails = sk.bails;
+      out->bails[sk.bail_reason]++;
+      if (sk.bail_reason == BAIL_FALL) {
+        out->gap_sum += spawn_t;
+        out->gaps++;
+        if (spawn_t < out->gap_min) out->gap_min = spawn_t;
+      }
+    }
+    if (sk.respawns != respawns) { /* rolling again from home */
+      respawns = sk.respawns;
+      sk.vel = v3(0.0f, 0.0f, -5.0f);
+    }
+    if (!skater_bailing(&sk)) {
+      sk.pos = home;
+      for (int k = 0; k < 2; k++) sk.safe_pos[k] = home;
+      if (!skater_asleep(&sk)) out->ride += TICK_DT;
+    }
+    if (skater_asleep(&sk)) out->sleep_s += TICK_DT;
+    if (skater_asleep(&sk) && !asleep) out->sleeps++;
+    asleep = skater_asleep(&sk);
+  }
+}
+
+/* Riding across the city half pipe from its flat at 8.5 m/s with rider r
+ * (no input): *climb_bail if the first climb up a wall bailed (BAIL_SHAKY),
+ * else *reentry_bail if the re-entry landing after it did. */
+static void halfpipe_pass(const rider_t *r, uint32_t seed, bool *climb_bail,
+                          bool *reentry_bail) {
+  skater_t sk;
+  memset(&sk, 0, sizeof sk);
+  park_set_level(&k_level_city);
+  sk.rng = 0xA5A5F00Du ^ (seed * 2654435761u);
+  skater_reset(&sk, 126.0f, -37.7f, 0.0f);
+  skater_set_rider(&sk, r);
+  sk.vel = v3(0.0f, 0.0f, -8.5f);
+  *climb_bail = *reentry_bail = false;
+  bool climbed = false;
+  for (int i = 0; i < 6 * TICK_HZ; i++) {
+    skater_step(&sk, inp(false, false, false, false));
+    if (skater_bailing(&sk)) {
+      CHECK(sk.bail_reason == BAIL_SHAKY);
+      if (climbed) *reentry_bail = true;
+      else *climb_bail = climbed = true;
+      break;
+    }
+    if (sk.climbing) climbed = true;
+    if (sk.landings) break; /* the re-entry stood */
+  }
+  CHECK(climbed || r->trans_bail <= 0.0f); /* (only tracked for those) */
+  park_set_level(&k_level_lab);
+}
+
+/* The table: nine riders, each with a quirk line; their stats as asked. */
+static void test_character_data(void) {
+  CHECK(CHARACTER_COUNT == 9);
   for (int c = 0; c < CHARACTER_COUNT; c++) {
     const character_t *ch = &k_characters[c];
-    CHECK(ch->name && ch->name[0]);
+    CHECK(ch->name && ch->name[0] && ch->quirk && ch->quirk[0]);
+    CHECK(text_width(ch->quirk) <= FB_W - 8);
     for (int i = 0; i < RIG_PARTS; i++)
       CHECK(ch->part[i] && ch->part[i]->n_verts <= R_MAX_VERTS);
-    CHECK(ch->land_chance > 0.0f && ch->land_chance <= 1.0f);
-    if (ch->land_chance < 1.0f) {
-      odd++;
-      CHECK(!strcmp(ch->name, "GEORGE") && ch->bail_drama > 1.0f);
+    const rider_t *r = &ch->rider;
+    CHECK(r->land_chance > 0.0f && r->land_chance <= 1.0f);
+    CHECK(r->bail_drama >= 1.0f && r->bail_slide >= 1.0f);
+    CHECK(memcmp(r, &k_rider_neutral, sizeof *r) != 0); /* all have one */
+  }
+  const rider_t *r;
+  r = rider_of("ANZU");
+  CHECK(r->pop_height == 0.5f);
+  r = rider_of("GEORGE");
+  CHECK(r->land_chance == 0.25f && r->grind_chance == 0.25f &&
+        r->ollie_chance == 0.9f && r->bail_drama > 1.0f &&
+        r->event == QUIRK_EV_CRASHOUT && r->event_every == 60.0f &&
+        r->event_chance == 0.5f);
+  r = rider_of("STEFAN");
+  CHECK(r->event == QUIRK_EV_SLEEP && r->event_every == 120.0f &&
+        r->event_chance == 0.5f);
+  r = rider_of("ETHAN");
+  CHECK(r->event == QUIRK_EV_FALL && r->event_every == 45.0f &&
+        r->bail_slide == 3.0f);
+  r = rider_of("JONNY");
+  CHECK(r->push_speed == 1.5f && r->pump_speed == 1.5f &&
+        near_eq(r->land_limit, 1.0f / 1.5f, 1e-6f));
+  r = rider_of("ROBERT");
+  CHECK(r->carve == 1.5f && r->spin == 1.5f && r->land_chance == 0.75f);
+  r = rider_of("ANYA");
+  CHECK(r->trans_bail == 0.15f);
+  r = rider_of("EDIE");
+  CHECK(r->ollie_max_pop == 0.5f);
+  r = rider_of("MCSHANE");
+  CHECK(r->push_speed == 1.5f && r->pump_speed == 1.5f);
+  CHECK(k_characters[character_named("MCSHANE")].height > 1.05f);
+  /* McShane is otherwise neutral: no downsides. */
+  rider_t mc = *r;
+  mc.push_speed = mc.pump_speed = 1.0f;
+  CHECK(!memcmp(&mc, &k_rider_neutral, sizeof mc));
+}
+
+/* Landing rolls over many seeded tries: George lands 1 in 4 tricks, 9 in
+ * 10 ollies and 1 in 4 lock-ons; Robert 3 in 4 tricks; Edie's ollies all
+ * bail, her kickflips don't; a neutral rider lands all and never touches
+ * the random state. */
+static void test_quirk_landings(void) {
+  const int n = 400;
+  bail_reason_t why = BAIL_NONE;
+  const rider_t *george = rider_of("GEORGE"), *robert = rider_of("ROBERT");
+  const rider_t *edie = rider_of("EDIE");
+  int g_flip = flicks_landed(george, 2, 7, n, &why);
+  CHECK(why == BAIL_LUCK);
+  int g_ollie = flicks_landed(george, 2, 8, n, &why);
+  CHECK(why == BAIL_LUCK);
+  int r_flip = flicks_landed(robert, 2, 7, n, &why);
+  int r_ollie = flicks_landed(robert, 2, 8, n, NULL);
+  int e_ollie = flicks_landed(edie, 2, 8, n, &why);
+  CHECK(why == BAIL_OLLIE);
+  int e_nollie = flicks_landed(edie, 8, 2, 50, NULL);
+  int e_flip = flicks_landed(edie, 2, 7, n, NULL);
+  int neutral = flicks_landed(&k_rider_neutral, 2, 7, 50, NULL);
+  /* lock-ons onto the lab rail */
+  int g_grind = 0;
+  for (int i = 0; i < n; i++) {
+    trick_sim_t m;
+    grind_sim_reset(&m, 4.1f, 0.66f, v3(0.0f, 0.0f, -5.0f), 0.0f, false);
+    m.sk.rng = 77u + (uint32_t)i * 2654435761u;
+    skater_set_rider(&m.sk, george);
+    grind_sim_lock(&m, 0);
+    CHECK(m.sk.grinds == 1);
+    if (!skater_bailing(&m.sk)) g_grind++;
+    else CHECK(m.sk.bail_reason == BAIL_LUCK);
+  }
+  printf("quirks: of %d, George lands %d kickflips (25%%), %d ollies (90%%), "
+         "%d lock-ons (25%%); Robert %d kickflips (75%%), %d ollies; Edie %d "
+         "ollies, %d/50 nollies, %d kickflips\n",
+         n, g_flip, g_ollie, g_grind, r_flip, r_ollie, e_ollie, e_nollie,
+         e_flip);
+  /* within about 3 standard deviations of the chance */
+  CHECK(g_flip > 72 && g_flip < 128);
+  CHECK(g_ollie > 342 && g_ollie < 378);
+  CHECK(g_grind > 72 && g_grind < 128);
+  CHECK(r_flip > 272 && r_flip < 328);
+  CHECK(r_ollie == n);
+  CHECK(e_ollie == 0 && e_nollie == 0 && e_flip == n);
+  CHECK(neutral == 50);
+  /* Edie's limit is a pop speed: one under it stands. */
+  rider_t soft = *edie;
+  soft.ollie_max_pop = 5.0f;
+  CHECK(flicks_landed(&soft, 2, 8, 20, NULL) == 20);
+  /* The neutral rider rolls nothing: the random state is as it was. */
+  trick_sim_t m;
+  quirk_sim(&m, &k_rider_neutral, 3, 4.0f);
+  uint32_t rng = m.sk.rng;
+  CHECK(trick_sim_flick(&m, 2, 7, 0) == TRICK_KICKFLIP);
+  CHECK(m.sk.bails == 0 && m.sk.rng == rng);
+}
+
+/* Stat modifiers: Anzu pops half as high; Jonny and McShane push to 1.5x
+ * the top speed; Robert carves and spins 1.5x as fast; Jonny bails a
+ * landing tilted 35 degrees (inside the normal 45); Ethan's bails slide 3x
+ * as far. */
+static void test_quirk_stats(void) {
+  trick_sim_t m;
+  quirk_sim(&m, &k_rider_neutral, 1, 4.0f);
+  trick_sim_flick(&m, 2, 8, 0);
+  float h_neutral = m.max_y;
+  quirk_sim(&m, rider_of("ANZU"), 1, 4.0f);
+  trick_sim_flick(&m, 2, 8, 0);
+  float h_anzu = m.max_y;
+  printf("quirks: ollie height %.3f m, Anzu %.3f m (x%.2f)\n", h_neutral,
+         h_anzu, h_anzu / h_neutral);
+  CHECK(m.sk.bails == 0 && h_anzu / h_neutral > 0.45f &&
+        h_anzu / h_neutral < 0.55f);
+
+  /* Top pushing speed on endless flat. */
+  const char *fast[] = {"JONNY", "MCSHANE", NULL};
+  for (int k = 0; k < 3; k++) {
+    const rider_t *r = k < 2 ? rider_of(fast[k]) : &k_rider_neutral;
+    skater_t sk;
+    memset(&sk, 0, sizeof sk);
+    skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+    skater_set_rider(&sk, r);
+    float top = 0.0f;
+    for (int i = 0; i < 20 * TICK_HZ; i++) {
+      skater_step(&sk, inp(true, false, false, false));
+      sk.pos = v3(12.0f, 0.0f, 20.0f);
+      if (skater_speed(&sk) > top) top = skater_speed(&sk);
+    }
+    printf("quirks: %s pushes to %.2f m/s\n", k < 2 ? fast[k] : "neutral",
+           top);
+    CHECK(near_eq(top, PUSH_MAX_SPEED * r->push_speed, 0.02f));
+  }
+
+  /* Carving (on the flat at 3 m/s) and air spins, 10 ticks of LEFT. */
+  float turned[2], spun[2];
+  for (int k = 0; k < 2; k++) {
+    const rider_t *r = k ? rider_of("ROBERT") : &k_rider_neutral;
+    skater_t sk;
+    memset(&sk, 0, sizeof sk);
+    skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+    skater_set_rider(&sk, r);
+    sk.vel = v3(0.0f, 0.0f, -3.0f);
+    vec3_t f0 = sk.fwd;
+    for (int i = 0; i < 10; i++)
+      skater_step(&sk, inp(false, true, false, false));
+    turned[k] = m_atan2f(v3_length(v3_cross(f0, sk.fwd)), v3_dot(f0, sk.fwd));
+    skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+    skater_set_rider(&sk, r);
+    sk.pos.y = 5.0f;
+    sk.grounded = false;
+    for (int i = 0; i < 10; i++)
+      skater_step(&sk, inp(false, true, false, false));
+    spun[k] = sk.air_spin;
+  }
+  printf("quirks: 10 ticks carving %.3f rad, Robert %.3f; spinning %.3f, "
+         "Robert %.3f\n", turned[0], turned[1], spun[0], spun[1]);
+  CHECK(near_eq(turned[1] / turned[0], 1.5f, 0.01f));
+  CHECK(near_eq(spun[1] / spun[0], 1.5f, 0.001f));
+
+  /* A landing tilted 35 degrees (rolled toward the toe edge). */
+  for (int k = 0; k < 2; k++) {
+    skater_t sk;
+    memset(&sk, 0, sizeof sk);
+    skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+    skater_set_rider(&sk, k ? rider_of("JONNY") : &k_rider_neutral);
+    sk.pos.y = 0.02f;
+    sk.vel = v3(0.0f, -2.0f, -4.0f);
+    sk.grounded = false;
+    sk.up = v3_rotate(sk.up, sk.fwd, DEG2RAD(35.0f));
+    for (int i = 0; i < 10 && !sk.landings; i++)
+      skater_step(&sk, inp(false, false, false, false));
+    CHECK(sk.landings == 1);
+    CHECK(k ? sk.bails == 1 && sk.bail_reason == BAIL_TILT : sk.bails == 0);
+  }
+
+  /* Bail slide: a kickflip bailed (chance 0) at 6 m/s. */
+  float slide[2];
+  for (int k = 0; k < 2; k++) {
+    rider_t r = k ? *rider_of("ETHAN") : k_rider_neutral;
+    r.land_chance = 0.0f;
+    r.event = QUIRK_EV_NONE;
+    quirk_sim(&m, &r, 5, 6.0f);
+    trick_sim_frames(&m, BTN_NUM(2), 2);
+    trick_sim_frames(&m, BTN_NUM(7), 2);
+    for (int i = 0; i < 90 && !skater_bailing(&m.sk); i++)
+      trick_sim_frames(&m, 0, 1);
+    CHECK(skater_bailing(&m.sk) && m.sk.bail_reason == BAIL_LUCK);
+    vec3_t p0 = m.sk.pos;
+    vec3_t last = p0;
+    while (skater_bailing(&m.sk)) {
+      last = m.sk.pos;
+      trick_sim_frames(&m, 0, 1);
+    }
+    slide[k] = v3_length(v3_sub(last, p0));
+  }
+  printf("quirks: bail slides %.2f m, Ethan %.2f m (x%.2f)\n", slide[0],
+         slide[1], slide[1] / slide[0]);
+  CHECK(slide[1] / slide[0] > 2.7f && slide[1] / slide[0] < 3.3f);
+}
+
+/* Anya: an extra 15% bail on each transition event: the first climb up the
+ * city half pipe's wall, then the re-entry landing after it. */
+static void test_quirk_transitions(void) {
+  const int n = 300;
+  int climb = 0, reentry = 0, reached = 0;
+  for (int i = 0; i < n; i++) {
+    bool c, r;
+    halfpipe_pass(rider_of("ANYA"), (uint32_t)i, &c, &r);
+    climb += c;
+    if (!c) {
+      reached++;
+      reentry += r;
     }
   }
-  CHECK(odd == 1);
+  bool c, r;
+  halfpipe_pass(&k_rider_neutral, 0, &c, &r);
+  CHECK(!c && !r);
+  printf("quirks: Anya bails %d of %d climbs (15%%), %d of %d re-entries "
+         "(15%%)\n", climb, n, reentry, reached);
+  CHECK(climb > 26 && climb < 64);
+  CHECK(reentry > (int)(0.15f * reached) - 19 &&
+        reentry < (int)(0.15f * reached) + 19);
+}
 
-  /* 1% to land a trick: kickflips bail (BAIL_LUCK) nearly always,
-   * ollies never; with 100% the kickflip lands. */
-  int flip_bails = 0, ollie_bails = 0;
-  for (int i = 0; i < 20; i++) {
-    trick_sim_t m;
-    trick_sim_reset(&m, 4.0f, false);
-    m.sk.rng = 1234u + (uint32_t)i * 7919u;
-    skater_set_rider(&m.sk, 0.01f, 1.5f);
-    CHECK(trick_sim_flick(&m, 2, 7, 0) == TRICK_KICKFLIP);
-    if (m.sk.bails) {
-      flip_bails++;
-      CHECK(m.sk.bail_reason == BAIL_LUCK);
+/* The random events over long seeded rides: George crashes out on half of
+ * his 60 s rolls, Stefan falls asleep on half of his 120 s ones, Ethan
+ * falls 45 s after a respawn on average and never within 10 s. */
+static void test_quirk_events(void) {
+  flat_ride_t f;
+  /* George: 120 rolls. */
+  flat_ride(rider_of("GEORGE"), 1, 120.0f * 60.0f, false, &f);
+  float rolls = f.ride / 60.0f;
+  printf("quirks: George %d crashouts in %.0f rolls (50%%), %d other bails\n",
+         f.bails[BAIL_CRASHOUT], rolls, f.bails[BAIL_LUCK]);
+  CHECK(f.bails[BAIL_CRASHOUT] > (int)(0.5f * rolls) - 17 &&
+        f.bails[BAIL_CRASHOUT] < (int)(0.5f * rolls) + 17);
+  /* Stefan: 100 rolls. Rolling on, he wakes; never stopped, never hit. */
+  flat_ride(rider_of("STEFAN"), 2, 100.0f * 120.0f, false, &f);
+  rolls = f.ride / 120.0f;
+  printf("quirks: Stefan fell asleep %d times in %.0f rolls (50%%), %.1f s "
+         "each\n", f.sleeps, rolls, f.sleep_s / (f.sleeps ? f.sleeps : 1));
+  CHECK(f.sleeps > (int)(0.5f * rolls) - 15 &&
+        f.sleeps < (int)(0.5f * rolls) + 15);
+  CHECK(near_eq(f.sleep_s / f.sleeps, SLEEP_TIME, 0.05f));
+  CHECK(f.bails[BAIL_ASLEEP] == 0);
+  /* Ethan: 200 falls or so. */
+  flat_ride(rider_of("ETHAN"), 3, 200.0f * 47.0f, false, &f);
+  float mean = f.gap_sum / (float)(f.gaps ? f.gaps : 1);
+  printf("quirks: Ethan fell %d times, %.1f s after a respawn on average "
+         "(45), %.1f s the soonest\n", f.gaps, mean, f.gap_min);
+  CHECK(f.gaps > 150 && mean > 39.0f && mean < 51.0f);
+  CHECK(f.gap_min >= QUIRK_FALL_GRACE);
+  /* Neutral riders have no events. */
+  flat_ride(&k_rider_neutral, 4, 600.0f, false, &f);
+  int any = 0;
+  for (int i = 0; i <= BAIL_CRASHOUT; i++) any += f.bails[i];
+  CHECK(any == 0 && f.sleeps == 0);
+}
+
+/* A crashout and a nap in detail: the crashout stops the rider dead,
+ * standing, the board thrown high, and respawns after CRASHOUT_TIME;
+ * asleep, keys do nothing, mashing OK wakes sooner, and slowing to a
+ * stop (or a wall) bails. */
+static void test_quirk_event_details(void) {
+  park_set_level(&k_level_lab);
+  rider_t crash = k_rider_neutral;
+  crash.event = QUIRK_EV_CRASHOUT;
+  crash.event_every = 1.0f;
+  crash.event_chance = 1.0f;
+  skater_t sk;
+  memset(&sk, 0, sizeof sk);
+  skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+  skater_set_rider(&sk, &crash);
+  sk.vel = v3(0.0f, 0.0f, -5.0f);
+  int t = 0;
+  while (!skater_bailing(&sk) && t++ < 2 * TICK_HZ)
+    skater_step(&sk, inp(false, false, false, false));
+  CHECK(skater_bailing(&sk) && sk.bail_reason == BAIL_CRASHOUT);
+  CHECK(t >= TICK_HZ - 1 && t <= TICK_HZ + 1); /* after 1 s of riding */
+  CHECK(skater_speed(&sk) == 0.0f && sk.board_vel.y > 5.0f &&
+        v3_length(sk.board_spin) > 10.0f);
+  uint32_t respawns = sk.respawns;
+  float top = 0.0f;
+  for (t = 0; sk.respawns == respawns && t < 5 * TICK_HZ; t++) {
+    skater_step(&sk, inp(false, false, false, false));
+    CHECK(sk.respawns != respawns || sk.tumble == 0.0f); /* standing */
+    if (sk.board_pos.y > top) top = sk.board_pos.y;
+  }
+  CHECK(near_eq((float)t * TICK_DT, CRASHOUT_TIME, 2.0f * TICK_DT));
+  CHECK(top > 2.5f); /* thrown well up */
+
+  rider_t nap = k_rider_neutral;
+  nap.event = QUIRK_EV_SLEEP;
+  nap.event_every = 0.5f;
+  nap.event_chance = 1.0f;
+  for (int mash = 0; mash < 2; mash++) {
+    skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+    skater_set_rider(&sk, &nap);
+    sk.vel = v3(0.0f, 0.0f, -6.0f);
+    while (!skater_asleep(&sk)) skater_step(&sk, inp(!mash, false, false, false));
+    vec3_t f0 = sk.fwd;
+    float v0 = skater_speed(&sk);
+    int asleep = 0;
+    for (t = 0; skater_asleep(&sk) && t < 5 * TICK_HZ; t++) {
+      /* pushing and carving do nothing; OK pressed every 4 ticks wakes */
+      bool push = mash ? t % 4 < 2 : true;
+      skater_step(&sk, inp(push, true, false, false));
+      sk.pos = v3(12.0f, 0.0f, 20.0f);
+      asleep++;
     }
-    trick_sim_reset(&m, 4.0f, false);
-    m.sk.rng = 1234u + (uint32_t)i * 7919u;
-    skater_set_rider(&m.sk, 0.01f, 1.5f);
-    CHECK(trick_sim_flick(&m, 2, 8, 0) == TRICK_OLLIE);
-    ollie_bails += (int)m.sk.bails;
+    CHECK(!skater_bailing(&sk));
+    CHECK(v3_dot(f0, sk.fwd) > 0.9999f && skater_speed(&sk) < v0);
+    printf("quirks: asleep %.2f s %s\n", asleep * TICK_DT,
+           mash ? "mashing OK" : "holding OK");
+    CHECK(mash ? asleep * TICK_DT < 1.0f
+               : near_eq(asleep * TICK_DT, SLEEP_TIME, 2.0f * TICK_DT));
   }
-  printf("characters: 1%% rider, kickflips bailed %d of 20, ollies %d of 20\n",
-         flip_bails, ollie_bails);
-  CHECK(flip_bails >= 18 && ollie_bails == 0);
-  {
-    trick_sim_t m;
-    trick_sim_reset(&m, 4.0f, false);
-    CHECK(trick_sim_flick(&m, 2, 7, 0) == TRICK_KICKFLIP && m.sk.bails == 0);
-    /* Kept through a respawn, back to 1 on a reset. */
-    skater_set_rider(&m.sk, 0.5f, 1.2f);
-    skater_respawn(&m.sk);
-    CHECK(m.sk.land_chance == 0.5f && m.sk.bail_drama == 1.2f);
-    skater_reset(&m.sk, 0.0f, 0.0f, 0.0f);
-    CHECK(m.sk.land_chance == 1.0f && m.sk.bail_drama == 1.0f);
-  }
+  /* Slowing to a stop asleep: a bail. */
+  skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+  nap.event_every = 0.05f;
+  skater_set_rider(&sk, &nap);
+  sk.vel = v3(0.0f, 0.0f, -1.05f);
+  for (t = 0; !skater_bailing(&sk) && t < 5 * TICK_HZ; t++)
+    skater_step(&sk, inp(false, false, false, false));
+  CHECK(skater_bailing(&sk) && sk.bail_reason == BAIL_ASLEEP);
+  /* Rolling asleep into the side of the lab's ledge (x -5.1 .. -3.9). */
+  skater_reset(&sk, -8.0f, 1.0f, -0.5f * M_PI_F);
+  skater_set_rider(&sk, &nap);
+  sk.vel = v3(2.5f, 0.0f, 0.0f); /* (faster, head-on is BAIL_WALL) */
+  for (t = 0; !skater_bailing(&sk) && t < 5 * TICK_HZ; t++)
+    skater_step(&sk, inp(false, false, false, false));
+  CHECK(skater_bailing(&sk) && sk.bail_reason == BAIL_ASLEEP &&
+        sk.wall_hits > 0);
+}
 
+/* QUIRKS OFF: every character rides the neutral rider, so whoever is
+ * chosen every challenge plays as the challenge tests (run with quirks
+ * off) proved. ON: the table's. The option: on by default, saved from
+ * the pause menu and the character screen; game_set_quirks isn't saved. */
+static void test_quirks_option(void) {
+  s_save_len = 0;
+  (game_init)(0); /* the real one: fresh save, quirks on */
+  CHECK(game_quirks() && !(game_save()->options & SAVE_OPT_NO_QUIRKS));
+  CHECK(!memcmp(&game_skater()->rider, &k_characters[0].rider,
+                sizeof(rider_t)));
+  for (int c = 0; c < CHARACTER_COUNT; c++) {
+    game_debug_character(c);
+    game_set_quirks(false);
+    CHECK(!memcmp(&game_skater()->rider, &k_rider_neutral, sizeof(rider_t)));
+    game_set_quirks(true);
+    CHECK(!memcmp(&game_skater()->rider, &k_characters[c].rider,
+                  sizeof(rider_t)));
+  }
+  game_debug_character(0);
+  CHECK(s_save_len == 0); /* none of that saved */
+  /* Pause menu: BACK, UP UP UP to QUIRKS (above CAMCORDER, QUIT), OK. */
+  game_update(0);
+  game_update(BTN_OK); /* SKATE */
+  CHECK(game_state() == 1 && game_quirks());
+  game_frame(BTN_BACK);
+  for (int i = 0; i < 3; i++) {
+    game_frame(0);
+    game_frame(BTN_UP);
+  }
+  game_frame(0);
+  game_frame(BTN_OK);
+  CHECK(game_state() == 2 && !game_quirks());
+  CHECK(!memcmp(&game_skater()->rider, &k_rider_neutral, sizeof(rider_t)));
+  save_t sv;
+  CHECK(save_load(&sv) == SAVE_OK && (sv.options & SAVE_OPT_NO_QUIRKS));
+  (game_init)(0); /* saved off stays off */
+  CHECK(!game_quirks());
+  /* The character screen: UP toggles, BACK undoes, OK keeps (saved). */
+  game_update(0);
+  game_update(BTN_DOWN);
+  game_update(0);
+  game_update(BTN_OK);
+  game_update(0);
+  CHECK(game_state() == 5);
+  game_update(BTN_UP);
+  game_update(0);
+  CHECK(game_quirks());
+  game_update(BTN_BACK);
+  game_update(0);
+  CHECK(game_state() == 0 && !game_quirks());
+  game_update(BTN_OK);
+  game_update(0);
+  game_update(BTN_DOWN);
+  game_update(0);
+  game_update(BTN_OK);
+  game_update(0);
+  CHECK(game_state() == 0 && game_quirks());
+  CHECK(save_load(&sv) == SAVE_OK && !(sv.options & SAVE_OPT_NO_QUIRKS));
+  s_save_len = 0;
+  park_set_level(&k_level_lab);
+}
+
+/* In the game: George's crashout fills the screen with its banner and
+ * passes; Stefan asleep shows ZZZ and how to wake. */
+static void test_quirk_screens(void) {
+  static color_t fb[FB_H][FB_W];
+  s_save_len = 0;
+  for (int who = 0; who < 2; who++) {
+    title_init(0);
+    game_set_quirks(true);
+    game_debug_character(character_named(who ? "STEFAN" : "GEORGE"));
+    CHECK(game_start_level("city"));
+    skater_t *sk = (skater_t *)game_skater(); /* (a test may) */
+    for (int i = 0; i < 30; i++) game_frame(BTN_OK); /* rolling */
+    CHECK(skater_speed(sk) > 2.0f);
+    const float every = sk->rider.event_every;
+    int tries = 0;
+    while (!skater_asleep(sk) && !skater_bailing(sk) && tries++ < 60) {
+      sk->ride_t = every - TICK_DT; /* the next tick rolls */
+      game_frame(0);
+    }
+    CHECK(who ? skater_asleep(sk)
+              : skater_bailing(sk) && sk->bail_reason == BAIL_CRASHOUT);
+    game_frame(0);
+    CHECK(render_game(fb));
+    int banner = 0, zs = 0, hint = 0;
+    for (int y = 0; y < FB_H; y++)
+      for (int x = 0; x < FB_W; x++) {
+        banner += fb[y][x] == RGB565(255, 60, 40);
+        zs += fb[y][x] == RGB565(240, 240, 255);
+        hint += y > FB_H - 24 && fb[y][x] == RGB565(255, 210, 80);
+      }
+    printf("quirks: %s: banner %d px, Z %d px, hint %d px\n",
+           who ? "asleep" : "crashout", banner, zs, hint);
+    if (who)
+      CHECK(zs > 10 && hint > 20 && banner == 0);
+    else
+      CHECK(banner > 200 && zs == 0);
+    if (!who) {
+      for (int i = 0; i < 80; i++) game_frame(0);
+      CHECK(!skater_bailing(sk) && sk->respawns == 1);
+      CHECK(render_game(fb));
+      banner = 0;
+      for (int y = 0; y < FB_H; y++)
+        for (int x = 0; x < FB_W; x++) banner += fb[y][x] == RGB565(255, 60, 40);
+      CHECK(banner == 0);
+    }
+  }
+  game_debug_character(0);
+  park_set_level(&k_level_lab);
+}
+
+/* Characters: the choice through the title screen and the save. */
+static void test_characters(void) {
   /* Title -> CHARACTERS (second item), RIGHT twice, OK: chosen, saved;
    * then RIGHT and BACK: unchanged. */
-  (game_init)(0); /* the real one: at the title */
+  s_save_len = 0;
+  title_init(0); /* the real one: at the title */
   game_set_camcorder(false);
   const buttons_t keys[] = {0, BTN_DOWN, BTN_OK};
   for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
@@ -4881,14 +5416,27 @@ static void test_characters(void) {
   game_update(BTN_BACK);
   game_update(0);
   CHECK(game_state() == 0 && game_character() == 2);
+  /* LEFT from the first wraps to the last (McShane). */
+  game_debug_character(0);
+  game_update(BTN_OK);
+  game_update(0);
+  game_update(BTN_LEFT);
+  game_update(0);
+  CHECK(game_character() == CHARACTER_COUNT - 1);
+  CHECK(!strcmp(k_characters[CHARACTER_COUNT - 1].name, "MCSHANE"));
+  game_update(BTN_BACK);
+  game_update(0);
   /* The choice round-trips through the save record. */
   save_t sv, back;
   save_clear(&sv);
-  sv.options = (sv.options & ~SAVE_OPT_CHAR_MASK) | 7u << SAVE_OPT_CHAR_SHIFT;
+  sv.options = (sv.options & ~SAVE_OPT_CHAR_MASK) | 8u << SAVE_OPT_CHAR_SHIFT;
+  sv.options |= SAVE_OPT_NO_QUIRKS;
   uint8_t buf[SAVE_BYTES];
   save_encode(&sv, buf);
   CHECK(save_decode(&back, buf, SAVE_BYTES) && back.options == sv.options);
   game_debug_character(0);
+  s_save_len = 0;
+  park_set_level(&k_level_lab);
 }
 
 int main(int argc, char **argv) {
@@ -4896,6 +5444,14 @@ int main(int argc, char **argv) {
   s_only = argc > 1 ? argv[1] : NULL;
   RUN(test_upscale);
   RUN(test_characters);
+  RUN(test_character_data);
+  RUN(test_quirks_option);
+  RUN(test_quirk_landings);
+  RUN(test_quirk_stats);
+  RUN(test_quirk_transitions);
+  RUN(test_quirk_events);
+  RUN(test_quirk_event_details);
+  RUN(test_quirk_screens);
   RUN(test_pvs_conservative);
   RUN(test_adaptive_reach);
   RUN(test_fog_thresholds);

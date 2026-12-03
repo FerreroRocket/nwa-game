@@ -290,6 +290,40 @@
 #define BAIL_DRAMA_HOP 4.0f
 #define SAFE_SPOT_EVERY 0.5f
 
+/* Quirks: each character's odd stats and random event (rider_t in
+ * skater.h; the values per character are in tools/gen-characters.py's
+ * table). QUIRKS OFF (pause menu, character select; saved) gives everyone
+ * the neutral rider. Every roll draws on the skater's seeded rng, and
+ * only for a rider whose quirk needs it.
+ * Riding time (the CRASHOUT and SLEEP clocks): on the board, not bailing
+ * or asleep, and moving at QUIRK_RIDE_SPEED or more (or in the air or
+ * grinding). Each event_every s of it rolls event_chance; one that comes
+ * up waits until the rider is rolling on the ground (no grind or manual).
+ * CRASHOUT: the rider stops dead and throws the board (up
+ * CRASHOUT_THROW_UP, forward CRASHOUT_THROW m/s, spinning CRASHOUT_SPIN
+ * rad/s), a banner fills the screen, and after CRASHOUT_TIME s the
+ * rider respawns on the board.
+ * SLEEP: for SLEEP_TIME s no input works and the board rolls on; hitting
+ * anything (a wall) or slowing below SLEEP_STOP_SPEED bails. Each press
+ * of OK takes SLEEP_MASH s off the time left.
+ * FALL: rolling on the ground at QUIRK_RIDE_SPEED or more, never in the
+ * first QUIRK_FALL_GRACE s after a respawn (or start), a fall comes at
+ * random (a constant chance a tick) so that it takes event_every s from
+ * a respawn on average.
+ * Transitions (trans_bail): riding up a quarter pipe or bowl wall
+ * (transition or vert, moving up faster than QUIRK_CLIMB_VY; once per
+ * climb), a re-entry landing, a drop-in. */
+#define QUIRK_RIDE_SPEED 1.0f
+#define CRASHOUT_TIME 2.5f
+#define CRASHOUT_THROW 4.0f
+#define CRASHOUT_THROW_UP 6.5f
+#define CRASHOUT_SPIN 14.0f
+#define SLEEP_TIME 3.0f
+#define SLEEP_STOP_SPEED 0.4f
+#define SLEEP_MASH 0.35f
+#define QUIRK_FALL_GRACE 10.0f
+#define QUIRK_CLIMB_VY 0.5f
+
 /* Rider poses (rig.c): cross-fade times into a new pose. */
 #define POSE_BLEND_TIME 0.1f
 #define POSE_GRAB_BLEND_TIME 0.08f

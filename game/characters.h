@@ -5,7 +5,7 @@
 #include "character.h"
 #include "render/raster.h"
 
-#define CHARACTER_COUNT 8
+#define CHARACTER_COUNT 9
 /* Shirt art and the face: surface textures registered after the
  * level's (texcache.c), indices TEX_COUNT + k. In flash. */
 #define CHAR_TEX_COUNT 4

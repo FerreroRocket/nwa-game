@@ -602,6 +602,7 @@ static int shot(const char *level, const char *eye, const char *look,
       sscanf(look, "%f,%f,%f", &l[0], &l[1], &l[2]) != 3)
     return 2;
   game_init(0);
+  game_set_quirks(false); /* neutral riders, as replays */
   game_set_camcorder(s_camcorder);
   game_debug_fly(level);
   game_debug_textures(s_shim_tex);
@@ -614,6 +615,7 @@ static int shot(const char *level, const char *eye, const char *look,
 
 static int shimmer(const char *level, const char *dump) {
   game_init(0);
+  game_set_quirks(false); /* neutral riders, as replays */
   game_debug_textures(s_shim_tex);
   game_set_camcorder(false);
   game_debug_fly(level);
@@ -708,6 +710,7 @@ int main(int argc, char **argv) {
   /* The device scale: the lab's start view on the calculator (measured
    * without the camcorder filter, which defaults to on). */
   game_init(0);
+  game_set_quirks(false); /* neutral riders, as replays */
   game_set_camcorder(false);
   if (!game_start_level("lab")) return 2;
   work_t lab = frame(0);
@@ -720,6 +723,7 @@ int main(int argc, char **argv) {
   double scale = LAB_REN_MS * 1e6 / lab_cycles; /* ns per cycle */
 
   game_init(0);
+  game_set_quirks(false); /* neutral riders, as replays */
   game_debug_fly(level);
   if (!pvs) game_debug_pvs(false);
   if (!tex) game_debug_textures(false);

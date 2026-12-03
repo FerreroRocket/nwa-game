@@ -3,19 +3,20 @@
  * table, holds them all as static const (flash). The game draws the
  * chosen one through the same skeleton (rig.c) with its bone lengths and
  * part meshes (colours and sizes baked in), and gives the skater its
- * stats. */
+ * stats (its quirks: rider_t, skater.h; neutral with QUIRKS OFF). */
 #ifndef GAME_CHARACTER_H
 #define GAME_CHARACTER_H
 
 #include "render/mesh.h"
 #include "rig.h"
+#include "skater.h"
 
 typedef struct {
   const char *name;
   rig_body_t body;                  /* skeleton sizes */
   const mesh_t *part[RIG_PARTS];    /* by RIG_* part */
-  float land_chance;  /* skater_t.land_chance: 1 lands what it should */
-  float bail_drama;   /* skater_t.bail_drama: 1 = a normal bail */
+  rider_t rider;      /* stats and random event (QUIRKS ON) */
+  const char *quirk;  /* one short line for the character screen */
   float height;       /* overall size (1 = the base rider) */
 } character_t;
 
