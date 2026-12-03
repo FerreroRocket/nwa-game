@@ -85,7 +85,8 @@ game/            all game code; platform-independent C11
                  tex_far: cut into slabs by constant-depth planes, u/v
                  perspective-correct at row ends and affine along rows,
                  a mip level per row from its texel density, a texel +
-                 palette load a pixel, never fogged; decals:
+                 palette load a pixel, never fogged; lens flares
+                 (r_flare) added per band last; decals:
                  textured quads, affine, filled after each band's
                  triangles, no z write),
                  mesh.h, surface.h (a band of the screen), text (3x5

@@ -1096,6 +1096,31 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod,
   }
 }
 
+/* Lens flare: when the sun is on screen and showed last frame
+ * (r_sun_visible), discs along the line from it through the screen's
+ * middle (FLARES: where along it, 0 the sun and 1 the middle; radius;
+ * light), by how much of it showed, fading out within FLARE_EDGE px of
+ * the screen's edges. */
+static void draw_flares(void) {
+  static const float k_flares[][5] = FLARES;
+  float sx, sy;
+  if (!r_sun_screen(&sx, &sy)) return;
+  float k = r_sun_visible();
+  float edge = sx < FB_W - sx ? sx : FB_W - sx;
+  if (sy < edge) edge = sy;
+  if (FB_H - sy < edge) edge = FB_H - sy;
+  if (edge <= 0.0f || k <= 0.0f) return;
+  if (edge < FLARE_EDGE) k *= edge / FLARE_EDGE;
+  const float dx = 0.5f * FB_W - sx, dy = 0.5f * FB_H - sy;
+  for (unsigned i = 0; i < sizeof k_flares / sizeof k_flares[0]; i++) {
+    const float *f = k_flares[i];
+    const int r = (int)(f[2] * k), g = (int)(f[3] * k), b = (int)(f[4] * k);
+    if (r <= 0 && g <= 0 && b <= 0) continue;
+    r_flare(sx + dx * f[0], sy + dy * f[0], f[1],
+            (color_t)((r << 11) | (g << 5) | b));
+  }
+}
+
 /* Light shafts (level.h lvl_shaft_t) near enough (SHAFT_DIST) and in
  * view: a strip along each, turned to face the eye, in SHAFT_SEGS pieces
  * that fade toward the ground, a narrow core over a wide glow; fading
@@ -1608,6 +1633,7 @@ static void render_scene(void) {
   draw_contacts(s.lv, cam.eye, cam.fog_end);
   draw_decals(s.lv, cam.eye, cam.fog_end);
   draw_shafts(s.lv, cam.eye);
+  draw_flares();
   s_n_labels = 0;
   s_zzz.on = false;
   if (s.state == ST_PLAY) {

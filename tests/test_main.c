@@ -1198,6 +1198,46 @@ static void test_puddle(void) {
   }
 }
 
+/* Lens flare: r_sun_visible goes by the last frame's z (1 with the sun in
+ * clear sky, 0 behind a wall), and r_flare adds light, saturating. */
+static void test_sun_flare(void) {
+  static color_t fb[FB_H][FB_W];
+  static const vec3_t wv[] = {{-20, -5, -20}, {20, -5, -20}, {20, 30, -20},
+                              {-20, 30, -20}};
+  static const mesh_tri_t wt[] = {{{0, 1, 2}, RGB565(40, 40, 40)},
+                                  {{0, 2, 3}, RGB565(40, 40, 40)}};
+  const mesh_t wall = {wv, wt, 4, 2, {0, 12, -20}, 30.0f, NULL, 0, NULL, NULL};
+  const mat4_t id = m4_identity();
+  for (int blocked = 0; blocked < 2; blocked++) {
+    r_camera_t cam = test_camera();
+    game_sun_camera(&cam);
+    cam.light_dir = v3(0, -0.3f, 1.0f);
+    cam.eye = v3(0, 1.5f, 4);
+    cam.target = v3(0, 1.5f + 3.0f, 4 - 10.0f);
+    cam.fog_start = 60;
+    cam.fog_end = 80;
+    for (int frame = 0; frame < 2; frame++) {
+      r_begin(&cam);
+      if (blocked) r_draw(&wall, &id);
+      flush(fb);
+    }
+    float sx, sy;
+    CHECK(r_sun_screen(&sx, &sy));
+    CHECK(sx > 40 && sx < FB_W - 40 && sy > 20 && sy < FB_H - 20);
+    CHECK(blocked ? r_sun_visible() == 0.0f : r_sun_visible() == 1.0f);
+  }
+  /* a flare on the dark wall: its inner half adds in full, outer half */
+  r_camera_t cam = test_camera();
+  r_begin(&cam);
+  r_draw(&wall, &id);
+  r_flare(80, 60, 8, RGB565(64, 64, 64));
+  flush(fb);
+  const color_t base = fb[60][20], mid = fb[60][80], rim = fb[60][86];
+  CHECK(mid != base && rim != base && mid != rim);
+  CHECK((mid & 31) == (base & 31) + 8 && (rim & 31) == (base & 31) + 4);
+  CHECK(fb[60][95] == base);
+}
+
 static void test_decals(void) {
   static color_t ref[FB_H][FB_W], fb[FB_H][FB_W], bare[FB_H][FB_W];
   static const vec3_t gv[] = {
@@ -2716,6 +2756,9 @@ static void test_pvs_conservative(void) {
                         eye.z + m_cosf(yaw) * m_cosf(pitch)};
     game_debug_view(e, l);
     game_debug_pvs(true);
+    /* once to settle the sun's visibility (lens flares go by the last
+     * frame's), so both images below see the same */
+    CHECK(render_game(with));
     CHECK(render_game(with));
     const uint32_t tw = r_stats()->tris_queued;
     game_debug_pvs(false);
@@ -6549,6 +6592,7 @@ int main(int argc, char **argv) {
   RUN(test_cast_shadow);
   RUN(test_glow_and_haze);
   RUN(test_puddle);
+  RUN(test_sun_flare);
   RUN(test_textured_surfaces);
   RUN(test_tex_mips);
   RUN(test_level_decals);

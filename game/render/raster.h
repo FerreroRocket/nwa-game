@@ -303,6 +303,15 @@ color_t r_sky_at(int x, int y);
 /* Where the sun is on screen (the camera of the last r_begin); false if
  * it's behind the camera. */
 bool r_sun_screen(float *sx, float *sy);
+/* How much of the sun's disc showed (0..1: its middle and 4 points on
+ * its rim that were sky, not hidden by anything drawn) in the last
+ * frame rendered. 0 when it was off screen or behind. */
+float r_sun_visible(void);
+/* A lens flare: a disc of radius r px at screen (x, y) adding `add`
+ * (RGB565 channels, saturating; the outer half at half), over everything
+ * (after r_begin; R_MAX_FLARES a frame). */
+#define R_MAX_FLARES 8
+void r_flare(float x, float y, float r, color_t add);
 
 /* Inside an r_emit_fn: true if what's drawn at (x, y) of this band is
  * nearer than inverse depth iw (from r_project). False off the band. */

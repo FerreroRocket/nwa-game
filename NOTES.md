@@ -1221,6 +1221,18 @@
   ahead, none behind). Bench unchanged (worst 32.5 ms camcorder on; the
   fly path passes no puddle up close). RAM 130,756 B (+16), flash
   914,728 B binary (+1.9 KB). Goldens unchanged but the city's.
+- 2026-12-03: **Golden hour, part 5: lens flare** (game.c draw_flares,
+  raster.c `r_flare`/`r_sun_visible`). Six discs (tuning.h `FLARES`: a
+  bloom on the sun, then along the line from it through the screen's
+  middle), light added per channel, saturating, the outer half at half;
+  scaled by how much of the sun showed last frame (its middle and 4 rim
+  points tested against the band z: sky or not, so a building hides it),
+  faded out within 24 px of the screen's edges. Drawn per band after
+  the decals. Unit test `test_sun_flare`; `bench --shot` renders twice
+  (the flare goes by the last frame). The PVS image test warms each
+  view once for the same reason. Bench (camcorder on): worst 32.5 ms,
+  average 25.6 (DE stage +0.01); RAM 130,836 B (+80), flash 916,088 B
+  binary (+1.4 KB). Goldens: spin360 and mega_drop frames facing the sun.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -1335,6 +1347,11 @@ To do:
   only the already-tracked .pyc still shows).
 
 ## Known issues / open questions
+
+- Lens flare: riding on flat ground the chase camera pitches ~10 deg
+  down with a 30 deg half FOV, and the sun is 22 deg up, so it sits just
+  above the frame; the flare shows on airs, ramps and slopes, not while
+  cruising. Lowering the sun would re-bake the city (longer shadows).
 
 - ALI STRIKE (2026-12-03): the outline is a 32x32 decal over 2.2 m, so
   from the low chase camera at 5+ m it's foreshortened to scribbles; it

@@ -623,6 +623,7 @@ static int shot(const char *level, const char *eye, const char *look,
   game_debug_textures(s_shim_tex);
   game_debug_frame_time(0);
   game_debug_view(e, l);
+  game_render(); /* twice: lens flares go by the last frame's sun */
   game_render();
   write_ppm(out, s_fb);
   return 0;

@@ -502,6 +502,15 @@
 #define SHAFT_B 2
 #define SHAFT_SEGS 4
 #define SHAFT_PROFILE {0.7f, 1.0f, 0.9f, 0.6f, 0.15f}
+/* Lens flare (game.c draw_flares): per disc {where along the line from
+ * the sun (0) through the screen's middle (1), radius px, light added
+ * r (of 31), g (of 63), b (of 31)}; faded out within FLARE_EDGE px of
+ * the screen's edges. */
+#define FLARES                                                              \
+  {{0.0f, 9.0f, 5, 8, 1},  /* bloom round the sun */                     \
+   {0.45f, 4.0f, 9, 14, 2}, {0.8f, 2.5f, 6, 14, 8}, {1.25f, 7.0f, 4, 9, 6}, \
+   {1.6f, 3.5f, 9, 13, 2},  {2.1f, 12.0f, 4, 6, 2}}
+#define FLARE_EDGE 24.0f
 /* Puddles (reflect decals): the water's own colour, seen straight down
  * (the sky mirrored takes over toward a glancing view). */
 #define PUDDLE_WATER_RGB 34, 36, 44

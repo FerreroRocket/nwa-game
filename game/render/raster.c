@@ -1092,6 +1092,21 @@ static int32_t snap(float v) { return (int32_t)floorf(v * SUBPIX + 0.5f); }
 static bool s_queue_shade, s_queue_add;
 
 static void sky_begin(void);
+static void flares_band(int y0, int y1);
+/* Lens flares (r_flare) for this frame, added after everything else. */
+typedef struct {
+  int16_t x, y, r;
+  color_t add;
+} flare_t;
+static flare_t s_flares[R_MAX_FLARES];
+static int s_n_flares;
+/* The sun's disc seen this frame: of s_sun_samples points (its middle
+ * and 4 round its rim) s_sun_seen were sky; r_sun_visible: the last
+ * whole frame's share. */
+static int s_sun_seen, s_sun_samples;
+static float s_sun_vis_last;
+
+static void sun_sample_band(int y0, int y1);
 static color_t mix565(color_t a, color_t b, int w /* 0..256 */);
 
 /* Queue a screen triangle for r_render. Triangles that would fill nothing
@@ -1502,6 +1517,9 @@ static void draw_textured(const tvert_t tri[3], uint8_t tex, uint8_t shade,
 void r_begin(const r_camera_t *cam) {
   s_begun = true;
   s_cam = *cam;
+  s_n_flares = 0;
+  s_sun_seen = 0;
+  s_sun_samples = 0;
   s_n_tris = 0;
   s_n_decals = 0;
   s_n_dtris = 0;
@@ -1683,6 +1701,69 @@ color_t r_sky_at(int x, int y) {
   i = i < 0 ? 0 : i >= FOG_SEGS ? FOG_SEGS - 1 : i;
   return mix565(s_fog_seg[i], s_cam.sky_top, sky_row_w(y));
 }
+
+void r_flare(float x, float y, float r, color_t add) {
+  if (s_n_flares >= R_MAX_FLARES || r < 1.0f || !add) return;
+  if (x + r < 0.0f || x - r >= FB_W || y + r < 0.0f || y - r >= FB_H) return;
+  flare_t *f = &s_flares[s_n_flares++];
+  f->x = (int16_t)x;
+  f->y = (int16_t)y;
+  f->r = (int16_t)(r + 0.5f);
+  f->add = add;
+}
+
+/* Each flare on rows y0 .. y1: its light added, saturating, the inner
+ * half at full strength and the outer half at half. */
+static void flares_band(int y0, int y1) {
+  for (int i = 0; i < s_n_flares; i++) {
+    const flare_t *f = &s_flares[i];
+    int r0 = f->y - f->r, r1 = f->y + f->r;
+    if (r0 < y0) r0 = y0;
+    if (r1 > y1) r1 = y1;
+    int ar, ag, ab;
+    unpack(f->add, &ar, &ag, &ab);
+    const int R2 = f->r * f->r, H2 = R2 / 4;
+    for (int y = r0; y <= r1; y++) {
+      const int dy = y - f->y;
+      if (dy * dy > R2) continue;
+      const int hw = (int)m_sqrtf((float)(R2 - dy * dy));
+      int x0 = f->x - hw, x1 = f->x + hw;
+      if (x0 < 0) x0 = 0;
+      if (x1 > FB_W - 1) x1 = FB_W - 1;
+      color_t *row = &s_band_px[(y - y0) * FB_W];
+      for (int x = x0; x <= x1; x++) {
+        const int dx = x - f->x;
+        const int sh = dx * dx + dy * dy <= H2 ? 0 : 1;
+        const uint32_t c = row[x];
+        uint32_t r = (c >> 11) + (uint32_t)(ar >> sh),
+                 g = ((c >> 5) & 63u) + (uint32_t)(ag >> sh),
+                 b = (c & 31u) + (uint32_t)(ab >> sh);
+        row[x] = (color_t)(((r > 31u ? 31u : r) << 11) |
+                           ((g > 63u ? 63u : g) << 5) | (b > 31u ? 31u : b));
+      }
+      s_stats.s_rows++;
+      s_stats.s_written += (uint32_t)(x1 - x0 + 1);
+    }
+  }
+}
+
+/* The sun's disc against what's drawn in rows y0 .. y1 (z 0: sky). */
+static void sun_sample_band(int y0, int y1) {
+  const float R = s_cam.sun_disc_px;
+  static const float k_off[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+  for (int i = 0; s_sun_on && i < 5; i++) {
+    const int x = (int)(s_sun_x + k_off[i][0] * R),
+              y = (int)(s_sun_y + k_off[i][1] * R);
+    if (y < y0 || y > y1) continue;
+    s_sun_samples++;
+    if (x < 0 || x >= FB_W) continue; /* off screen: counts as hidden */
+    s_sun_seen += s_band_z[(y - y0) * FB_W + x] == 0;
+  }
+  if (y1 == FB_H - 1)
+    s_sun_vis_last = s_sun_samples ? (float)s_sun_seen / 5.0f : 0.0f;
+}
+
+float r_sun_visible(void) { return s_sun_vis_last; }
 
 bool r_sun_screen(float *sx, float *sy) {
   *sx = s_sun_x;
@@ -2159,6 +2240,9 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
                             .shade = !pass, .add = pass != 0};
         fill_triangle(X, Y, t->iw, &sh, y0, y1);
       }
+
+    flares_band(y0, y1);
+    sun_sample_band(y0, y1);
 
     const uint32_t t2 = platform_perf_micros();
     s_stats.us_decals += t2 - t1;
