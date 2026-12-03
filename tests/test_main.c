@@ -19,6 +19,7 @@
 #include "../game/meshes.h"
 #include "../game/park.h"
 #include "../game/skater.h"
+#include "../game/strike.h"
 #include "../game/tricks.h"
 #include "../game/tuning.h"
 #include "../game/render/math3d.h"
@@ -43,12 +44,15 @@
 /* Character quirks are off too (they default to on), as in desktop
  * replays: the scripted riders and replays ride neutral stats.
  * title_init(seed) is the real game_init, at the title, quirks off. */
+/* ALI STRIKE's clock is off too (it defaults to on): nothing falls on a
+ * test unless it asks (game_ali_strike_now, game_set_ali_strike). */
 #define game_init(seed)                                                  \
   ((game_init)(seed), game_set_camcorder(false), game_set_quirks(false), \
-   (void)game_start_level("lab"))
+   game_set_ali_strike(false), (void)game_start_level("lab"))
 static void title_init(uint32_t seed) {
   (game_init)(seed);
   game_set_quirks(false);
+  game_set_ali_strike(false);
 }
 
 static int s_failures, s_checks;
@@ -5957,6 +5961,398 @@ static void test_characters(void) {
   park_set_level(&k_level_lab);
 }
 
+/* ------------------------------------------------------------ ALI STRIKE */
+
+/* ALI STRIKE's waits: 2 to 5 minutes, 3 on average, over seeds; and in
+ * the game, a rider standing about in free skate (the lab, the clock on)
+ * gets one about every 3 minutes, never sooner than 2 apart. */
+static void test_strike_rate(void) {
+  double sum = 0.0;
+  float lo = 1e9f, hi = 0.0f;
+  int n = 0, under3 = 0;
+  for (uint32_t seed = 0; seed < 2000; seed++) {
+    strike_init(seed);
+    for (int k = 0; k < 5; k++) {
+      const float w = k ? strike_draw_wait() : strike_state()->wait;
+      sum += w;
+      lo = w < lo ? w : lo;
+      hi = w > hi ? w : hi;
+      under3 += w < 180.0f;
+      n++;
+    }
+  }
+  const double mean = sum / n;
+  CHECK(lo >= STRIKE_EVERY_MIN && hi <= STRIKE_EVERY_MAX);
+  CHECK(mean > 176.0 && mean < 184.0);
+  /* min of two uniforms: P(under a third of the range) = 5/9 */
+  CHECK(fabs((double)under3 / n - 5.0 / 9.0) < 0.02);
+  printf("waits %.0f..%.0f s, mean %.1f s; ", lo, hi, mean);
+
+  /* The game: 30 minutes of standing about, four seeds. */
+  int impacts = 0;
+  float gap_lo = 1e9f, gap_hi = 0.0f;
+  for (uint32_t seed = 0; seed < 4; seed++) {
+    game_init(seed);
+    game_set_ali_strike(true);
+    uint32_t seen = strike_state()->strikes;
+    float last = 0.0f;
+    const int ticks = 30 * 60 * TICK_HZ;
+    for (int t = 1; t <= ticks; t++) {
+      game_update(0);
+      if (strike_state()->strikes != seen) {
+        seen = strike_state()->strikes;
+        const float at = (float)t / TICK_HZ, gap = at - last;
+        gap_lo = gap < gap_lo ? gap : gap_lo;
+        gap_hi = gap > gap_hi ? gap : gap_hi;
+        last = at;
+        impacts++;
+      }
+    }
+  }
+  /* Impacts come a fall (1.5 s) and the odd retry after the wait. */
+  CHECK(gap_lo >= STRIKE_EVERY_MIN && gap_hi <= STRIKE_EVERY_MAX + 3.0f);
+  CHECK(impacts >= 32 && impacts <= 48); /* 40 expected */
+  printf("%d strikes in 2 h of standing about, %.0f..%.0f s apart\n",
+         impacts, gap_lo, gap_hi);
+  /* Off: nothing in 10 minutes. */
+  game_init(0);
+  for (int t = 0; t < 10 * 60 * TICK_HZ; t++) game_update(0);
+  CHECK(strike_state()->strikes == 0 && strike_state()->phase == STRIKE_NONE);
+}
+
+/* What excludes a strike now (strike.h): the game's own rule, checked
+ * from outside. */
+static bool strike_excluded(const skater_t *sk) {
+  return game_chal()->active >= 0 || game_on_lift() || skater_bailing(sk) ||
+         skater_asleep(sk) || sk->event_due || sk->aura_t > 0.0f ||
+         !sk->grounded || sk->grind >= 0;
+}
+
+/* A strike never starts in a challenge, on a lift, in a bail or a quirk
+ * event (asleep, one due, AURA), or with the rider off the ground: city
+ * free skate with quirk riders (crashouts, naps, AURA) and random riding,
+ * one called every 2 s with the clock on as well; and a challenge and a
+ * lift ride with one due all the way. Each excluded state must have come
+ * up with one due. */
+static void test_strike_excluded(void) {
+  int starts = 0, due_bail = 0, due_asleep = 0, due_aura = 0, due_air = 0;
+  static const char *const riders[] = {"GEORGE", "STEFAN", "RYAN", "ETHAN"};
+  for (int r = 0; r < 4; r++) {
+    int ch = -1;
+    for (int i = 0; i < CHARACTER_COUNT; i++)
+      if (!strcmp(k_characters[i].name, riders[r])) ch = i;
+    CHECK(ch >= 0);
+    for (uint32_t seed = 0; seed < 3; seed++) {
+      game_init(seed);
+      game_debug_character(ch);
+      game_set_quirks(true);
+      game_set_ali_strike(true);
+      CHECK(game_start_level("city"));
+      s_lcg = seed * 977u + (uint32_t)r;
+      buttons_t held = 0;
+      int phase = strike_state()->phase;
+      for (int t = 0; t < 4 * 60 * TICK_HZ; t++) {
+        if (t % TICK_HZ == 0) { /* new keys each second */
+          const uint32_t k = lcg();
+          held = (k & 3) ? BTN_OK : 0;
+          if (k & 4) held |= (k & 8) ? BTN_LEFT : BTN_RIGHT;
+          if ((k & 0x70) == 0x10) held |= BTN_DOWN;
+          if ((k & 0x380) == 0x80) held |= BTN_NUM(2); /* pop next tick */
+          if ((k & 0x3C00) == 0x400) held |= BTN_EXE;
+        } else if (held & BTN_NUM(2)) {
+          held = (held & ~BTN_NUM(2)) | BTN_NUM(8);
+        } else if (t % TICK_HZ == 4) {
+          held &= ~(BTN_NUM(8) | BTN_EXE);
+        }
+        if (t % (2 * TICK_HZ) == 0) game_ali_strike_now();
+        const skater_t *sk = game_skater();
+        const bool due = strike_state()->due;
+        game_update(held);
+        if (game_state() != 1) game_frame(BTN_BACK); /* a card: skate on */
+        const int now = strike_state()->phase;
+        if (phase == STRIKE_NONE && now == STRIKE_FALL) {
+          starts++;
+          CHECK(!strike_excluded(sk));
+        }
+        if (due && now == STRIKE_NONE) {
+          due_bail += skater_bailing(sk);
+          due_asleep += skater_asleep(sk);
+          due_aura += sk->aura_t > 0.0f;
+          due_air += !sk->grounded && !skater_bailing(sk);
+        }
+        phase = now;
+      }
+    }
+  }
+  CHECK(starts > 50 && due_bail > 0 && due_asleep > 0 && due_air > 0);
+  printf("%d strikes started; due but held back: %d ticks bailing, %d "
+         "asleep, %d AURA, %d in the air\n",
+         starts, due_bail, due_asleep, due_aura, due_air);
+
+  /* Quirk events held on the skater (AURA rarely comes up riding at
+   * random): none falls while one lasts, one falls once it's over. */
+  for (int ev = 0; ev < 2; ev++) {
+    game_init(0);
+    game_set_ali_strike(true);
+    skater_t *sk = (skater_t *)game_skater(); /* (the game's, to set) */
+    game_ali_strike_now();
+    for (int t = 0; t < 2 * TICK_HZ; t++) {
+      if (ev == 0) sk->aura_t = 1.0f;
+      if (ev == 1) sk->event_due = true;
+      game_update(0);
+      CHECK(strike_state()->phase == STRIKE_NONE);
+    }
+    sk->aura_t = 0.0f;
+    sk->event_due = false;
+    for (int t = 0; t < TICK_HZ; t++) game_update(0);
+    CHECK(strike_state()->phase == STRIKE_FALL);
+  }
+
+  /* A challenge: due all through, never falls, the clock stopped. */
+  game_init(0);
+  game_set_ali_strike(true);
+  game_debug_challenge(0);
+  game_ali_strike_now();
+  float wait = strike_state()->wait;
+  for (int t = 0; t < 10 * TICK_HZ; t++) {
+    game_update(0);
+    CHECK(strike_state()->phase == STRIKE_NONE);
+  }
+  CHECK(game_chal()->active == 0 && strike_state()->due &&
+        strike_state()->wait == wait);
+  /* A lift ride: the same. */
+  const lvl_lift_t *l = &k_level_city.lifts[0];
+  game_init(0);
+  game_set_ali_strike(true);
+  CHECK(game_start_level("city"));
+  game_debug_place((l->x0 + l->x1) * 0.5f, 0.0f, (l->z0 + l->z1) * 0.5f, 0);
+  game_frame(0);
+  CHECK(game_on_lift());
+  game_ali_strike_now();
+  wait = strike_state()->wait;
+  int ticks = 0;
+  while (game_on_lift() && ticks < 1000) {
+    game_update(0);
+    CHECK(game_on_lift() || strike_state()->phase == STRIKE_NONE);
+    ticks++;
+  }
+  CHECK(ticks > 60 && strike_state()->wait == wait);
+  park_set_level(&k_level_lab);
+}
+
+/* The topmost surface over (x, z) seen from y_from down: its height and
+ * whether it's flat ground or a flat top facing up (not a ramp, rail,
+ * step), not a hole. */
+static bool test_flat(float x, float z, float y_from, float *y) {
+  const vec3_t p = v3(x, y_from, z);
+  if (park_in_hole(p)) return false;
+  park_hit_t h[PARK_MAX_HITS];
+  const int n = park_surfaces(p, h, PARK_MAX_HITS);
+  int top = -1;
+  for (int i = 0; i < n; i++)
+    if (top < 0 || h[i].point.y > h[top].point.y) top = i;
+  if (top < 0 || h[top].normal.y < 0.99f) return false;
+  const surf_kind_t k = park_surface_kind(h[top].id);
+  *y = h[top].point.y;
+  return k == SURFK_GROUND || k == SURFK_FLAT;
+}
+
+/* On screen, k of the half-size in from the edges (0: anywhere). */
+static bool test_on_screen(vec3_t p, float k) {
+  float sx, sy, iw;
+  if (!r_project(p, &sx, &sy, &iw)) return false;
+  const float mx = FB_W * 0.5f * k, my = FB_H * 0.5f * k;
+  return sx >= mx && sx <= FB_W - mx && sy >= my && sy <= FB_H - my;
+}
+
+/* Landing spots, all over the city and the lab (random places, headings,
+ * standing or riding off): flat (every point within the body's reach the
+ * same flat surface, nothing above), on screen when the shadow starts and
+ * at impact, nothing hiding it, 3-6 m from where the rider is at impact
+ * (standing: from the rider), clear of the rider's way. */
+static void test_strike_spots(void) {
+  int placed = 0, spots = 0, moving = 0;
+  static color_t fb[FB_H][FB_W];
+  s_lcg = 4242;
+  for (int i = 0; i < 160; i++) {
+    const level_t *lv = i % 4 == 3 ? &k_level_lab : &k_level_city;
+    game_init((uint32_t)i);
+    CHECK(game_start_level(lv == &k_level_lab ? "lab" : "city"));
+    /* A flat place near a random spawn. */
+    const lvl_spawn_t *sp = &lv->spawns[lcg() % lv->n_spawns];
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool ok = false;
+    for (int k = 0; k < 50 && !ok; k++) {
+      x = sp->x + (lcg_unit() - 0.5f) * 30.0f;
+      z = sp->z + (lcg_unit() - 0.5f) * 30.0f;
+      ok = test_flat(x, z, sp->y + 2.0f, &y) && y < sp->y + 0.5f &&
+           !park_solid(v3(x, y + 0.6f, z), 0.5f);
+    }
+    if (!ok) continue;
+    placed++;
+    const bool ride = i % 2 == 1;
+    game_debug_place(x, y, z, lcg_unit() * 6.2831853f);
+    for (int f = 0; f < (ride ? 20 : 3); f++) game_frame(ride ? BTN_OK : 0);
+    game_ali_strike_now();
+    int t = 0;
+    while (strike_state()->phase == STRIKE_NONE && t < 3 * TICK_HZ) {
+      game_update(ride ? BTN_OK : 0);
+      t++;
+    }
+    if (strike_state()->phase != STRIKE_FALL) continue;
+    spots++;
+    const skater_t *sk = game_skater();
+    const strike_t *st = strike_state();
+    const vec3_t c = st->spot;
+    moving += skater_speed(sk) > 1.0f;
+    /* Flat all round, at one height, nothing above (probing from high
+     * up: an overhang would be the top). */
+    bool flat = true;
+    for (float dz = -1.0f; dz <= 1.0f; dz += 0.25f)
+      for (float dx = -1.0f; dx <= 1.0f; dx += 0.25f) {
+        if (dx * dx + dz * dz > 1.0f) continue;
+        float yy;
+        flat = flat && test_flat(c.x + dx, c.z + dz, c.y + 20.0f, &yy) &&
+               fabsf(yy - c.y) < 0.02f;
+      }
+    CHECK(flat);
+    /* Away from the rider: 3-6 m from where it'll be at impact, and not
+     * on its way. */
+    const float px = sk->pos.x + sk->vel.x * STRIKE_FALL_TIME,
+                pz = sk->pos.z + sk->vel.z * STRIKE_FALL_TIME;
+    const float d = sqrtf((c.x - px) * (c.x - px) + (c.z - pz) * (c.z - pz));
+    CHECK(d >= STRIKE_DIST_MIN - 0.01f && d <= STRIKE_DIST_MAX + 0.01f);
+    CHECK(fabsf(c.y - sk->pos.y) < 0.31f);
+    /* On screen now, nothing in front of it (the screen's depth at the
+     * point is the ground's, not nearer). */
+    CHECK(render_game(fb));
+    CHECK(test_on_screen(v3(c.x, c.y + 0.2f, c.z), 0.0f) &&
+          test_on_screen(v3(c.x, c.y + 1.0f, c.z), 0.0f));
+    /* ... and at impact, the rider clear of it. */
+    while (strike_state()->phase == STRIKE_FALL) game_update(ride ? BTN_OK : 0);
+    CHECK(render_game(fb));
+    CHECK(test_on_screen(v3(c.x, c.y + 0.2f, c.z), 0.0f));
+    const float rx = sk->pos.x - c.x, rz = sk->pos.z - c.z;
+    CHECK(rx * rx + rz * rz > 1.5f * 1.5f);
+  }
+  CHECK(placed > 100 && spots > placed * 6 / 10 && moving > 10);
+  printf("%d of %d places found a spot (%d riding)\n", spots, placed, moving);
+  park_set_level(&k_level_lab);
+}
+
+/* The whole thing in the lab (tests/replays/ali_strike.txt): the shadow,
+ * the fall, the impact (HUD, shake, the camcorder glitch), lying, up,
+ * walking off and gone; an ollie over the outline is an ALI GAP (+500);
+ * the outline lasts a minute, fading; one at a time; a new session
+ * clears it. And the option: the pause menu's ALI STRIKE, saved. */
+static void test_strike_sequence(void) {
+  replay_t r;
+  char err[256];
+  CHECK(replay_load("tests/replays/ali_strike.txt", &r, err, sizeof err));
+  game_init(r.seed);
+  int seen[5] = {0};
+  bool shook = false, glitched = false, gap = false;
+  int prev = STRIKE_NONE;
+  for (uint32_t f = 0; f < r.total_frames; f++) {
+    if (replay_strike_at(&r, f)) game_ali_strike_now();
+    const uint32_t before = game_tricks()->total;
+    game_frame(replay_buttons_at(&r, f));
+    const strike_t *st = strike_state();
+    seen[st->phase]++;
+    CHECK(st->phase == prev || st->phase == prev + 1 ||
+          (prev == STRIKE_WALK && st->phase == STRIKE_NONE));
+    if (prev == STRIKE_FALL && st->phase == STRIKE_DOWN) {
+      CHECK(st->hud_t > 0.0f && st->outline_t >= 0.0f && st->strikes == 1);
+      const vec3_t d = strike_shake(1234);
+      shook = d.x != 0.0f || d.y != 0.0f;
+      glitched = strike_glitch() > 0.5f;
+    }
+    if (st->gaps && !gap) {
+      gap = true;
+      CHECK(game_tricks()->total == before + STRIKE_GAP_POINTS + 50u);
+      CHECK(st->gap_popup_t > 0.0f);
+    }
+    prev = st->phase;
+  }
+  replay_free(&r);
+  for (int p = 0; p < 5; p++) CHECK(seen[p] > 0);
+  CHECK(seen[STRIKE_FALL] == 45 || seen[STRIKE_FALL] == 46); /* 1.5 s */
+  CHECK(shook && glitched && gap && strike_state()->gaps == 1);
+  CHECK(strike_state()->phase == STRIKE_NONE); /* walked off */
+  CHECK(strike_state()->hud_t <= 0.0f);
+  /* The outline: there for a minute from impact, then gone. */
+  int t = 0;
+  while (strike_state()->outline_t >= 0.0f && t < 70 * TICK_HZ) {
+    game_update(0);
+    t++;
+  }
+  const float left = (float)t / TICK_HZ;
+  CHECK(strike_state()->outline_t < 0.0f && left > 40.0f && left < 60.0f);
+  /* One at a time: two in a row, the second's outline is the only one. */
+  game_ali_strike_now();
+  while (strike_state()->phase != STRIKE_DOWN && t < 80 * TICK_HZ) game_update(0), t++;
+  const vec3_t a = strike_state()->outline_at;
+  game_ali_strike_now();
+  while (strike_state()->phase != STRIKE_NONE) game_update(0); /* walks off */
+  while (strike_state()->phase != STRIKE_DOWN) game_update(0);
+  CHECK(strike_state()->outline_t < 0.1f && strike_state()->strikes == 3);
+  CHECK(a.x != strike_state()->outline_at.x || a.z != strike_state()->outline_at.z);
+  /* RESTART: a new session, nothing left. */
+  game_frame(0);
+  game_frame(BTN_BACK);
+  game_frame(0);
+  game_frame(BTN_DOWN);
+  game_frame(0);
+  game_frame(BTN_OK); /* RESUME, RESTART */
+  CHECK(game_state() == 1 && strike_state()->phase == STRIKE_NONE &&
+        strike_state()->outline_t < 0.0f);
+
+  /* The option: on by default, ALI STRIKE in the pause menu (RESUME,
+   * RESTART, CHALLENGES, TRAVEL, ALI STRIKE in the lab) turns it off,
+   * saved, and off it stays at the next start. */
+  save_t sv;
+  s_save_len = 0;
+  (game_init)(0);
+  game_start_level("lab");
+  CHECK(!(game_save()->options & SAVE_OPT_NO_ALI_STRIKE));
+  game_frame(0);
+  game_frame(BTN_BACK);
+  for (int k = 0; k < 4; k++) {
+    game_frame(0);
+    game_frame(BTN_DOWN);
+  }
+  game_frame(0);
+  game_frame(BTN_OK);
+  CHECK(game_state() == 2);
+  CHECK(save_load(&sv) == SAVE_OK && (sv.options & SAVE_OPT_NO_ALI_STRIKE));
+  (game_init)(0);
+  game_start_level("lab");
+  CHECK(game_save()->options & SAVE_OPT_NO_ALI_STRIKE);
+  const uint32_t w0 = (uint32_t)strike_state()->wait;
+  for (int k = 0; k < 6 * 60 * TICK_HZ; k++) game_update(0);
+  CHECK(strike_state()->strikes == 0 && (uint32_t)strike_state()->wait == w0);
+  /* ... and called anyway (F8, replays), it falls. */
+  game_ali_strike_now();
+  for (int k = 0; k < 3 * TICK_HZ; k++) game_update(0);
+  CHECK(strike_state()->strikes == 1);
+  s_save_len = 0;
+}
+
+/* Replays' `strike` lines (and F8 while recording). */
+static void test_replay_strike_lines(void) {
+  replay_t r;
+  char err[128];
+  CHECK(replay_parse("start lab\n10 OK down\n12 strike\n20 OK up\n", &r, err,
+                     sizeof err));
+  CHECK(!replay_strike_at(&r, 11) && replay_strike_at(&r, 12) &&
+        !replay_strike_at(&r, 13));
+  CHECK(replay_buttons_at(&r, 12) == BTN_OK && replay_buttons_at(&r, 19) == BTN_OK &&
+        replay_buttons_at(&r, 20) == 0);
+  CHECK(r.total_frames == 21);
+  replay_free(&r);
+  CHECK(!replay_parse("12 strike\n10 OK down\n", &r, err, sizeof err));
+}
+
 int main(int argc, char **argv) {
   if (argc > 2 && !strcmp(argv[1], "--trace")) return trace_replay(argv[2]);
   s_only = argc > 1 ? argv[1] : NULL;
@@ -6055,6 +6451,11 @@ int main(int argc, char **argv) {
   RUN(test_replay_air_control);
   RUN(test_cam_flip_swing);
   RUN(test_lift_and_teleport);
+  RUN(test_replay_strike_lines);
+  RUN(test_strike_rate);
+  RUN(test_strike_excluded);
+  RUN(test_strike_spots);
+  RUN(test_strike_sequence);
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

@@ -11,6 +11,8 @@
 #define CHAR_TEX_COUNT 5
 
 extern const character_t k_characters[CHARACTER_COUNT];
+/* Not a rider you can pick: the ALI STRIKE skydiver (strike.c). */
+extern const character_t k_skydiver;
 extern const r_surftex_t k_char_tex[CHAR_TEX_COUNT];
 
 #endif

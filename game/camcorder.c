@@ -42,6 +42,9 @@ static struct {
   bool wobble;
   float centre; /* row at the middle of the rolling band */
   float phase;
+  float half;   /* half the band's rows */
+  float amp;    /* its biggest shift, pixels */
+  bool glitch;  /* camfx_glitch: snow at the band's edges too */
 } s_fr;
 static camfx_stats_t s_stats;
 
@@ -146,6 +149,9 @@ void camfx_frame(uint32_t t) {
   const uint32_t dur = (uint32_t)(VHS_WOBBLE_TIME * (float)TICK_HZ);
   const uint32_t w = t / win, h = hash32(w * 0x9E3779B9u + 0x5EEDu);
   s_fr.wobble = false;
+  s_fr.glitch = false;
+  s_fr.half = 0.5f * (float)VHS_WOBBLE_ROWS;
+  s_fr.amp = (float)VHS_WOBBLE_PX;
   if ((float)(h & 0xFFFF) < VHS_WOBBLE_CHANCE * 65536.0f && win > dur) {
     uint32_t start = w * win + (h >> 16) % (win - dur);
     if (t >= start && t < start + dur) {
@@ -159,15 +165,29 @@ void camfx_frame(uint32_t t) {
   }
 }
 
+void camfx_glitch(float k) {
+  if (k <= 0.0f) return;
+  if (k > 1.0f) k = 1.0f;
+  /* A band up to three times as tall rolling up the screen four times
+   * a second, shifted up to four times as far. */
+  s_fr.wobble = true;
+  s_fr.glitch = true;
+  s_fr.half = 0.5f * (float)VHS_WOBBLE_ROWS * (1.0f + 2.0f * k);
+  s_fr.amp = (float)VHS_WOBBLE_PX * (1.0f + 3.0f * k);
+  const uint32_t period = TICK_HZ / 4;
+  const float p = (float)(s_fr.t % period) / (float)period;
+  s_fr.centre = (float)FB_H + s_fr.half - p * ((float)FB_H + 2.0f * s_fr.half);
+  s_fr.phase = (float)s_fr.t * 1.7f;
+}
+
 int camfx_wobble_row(int y) {
   if (!s_fr.wobble) return 0;
-  const float half = 0.5f * (float)VHS_WOBBLE_ROWS;
+  const float half = s_fr.half;
   float d = (float)y + 0.5f - s_fr.centre;
   if (d < 0.0f) d = -d;
   if (d >= half) return 0;
   float env = 1.0f - d / half;
-  return round_i((float)VHS_WOBBLE_PX * env *
-                 m_sinf(0.7f * (float)y + s_fr.phase));
+  return round_i(s_fr.amp * env * m_sinf(0.7f * (float)y + s_fr.phase));
 }
 
 #define EDGE_FILL RGB565(12, 10, 14)
@@ -311,6 +331,10 @@ void camfx_prepare(const surface_t *band) {
     if (sh) s_stats.rows_shifted++;
     /* A line of snow through the band's middle. */
     float d = (float)y + 0.5f - s_fr.centre;
+    if (s_fr.glitch) { /* snow at the band's edges too */
+      const float e = d < 0.0f ? -d : d;
+      if (e > s_fr.half - 2.0f && e < s_fr.half) d = 0.0f;
+    }
     if (d > -1.0f && d < 1.0f) {
       uint32_t rnd = hash32(s_fr.t * 0x85EBCA6Bu ^ (uint32_t)y);
       for (int x = 0; x < FB_W; x++) {

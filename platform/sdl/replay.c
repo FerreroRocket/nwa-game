@@ -119,6 +119,20 @@ bool replay_parse(const char *text, replay_t *out, char *err, size_t err_len) {
       continue;
     }
 
+    if (n == 2 && ieq(tok[1], "strike")) {
+      if (out->n_events == cap) {
+        cap = cap ? cap * 2 : 32;
+        replay_event_t *ev = realloc(out->events, cap * sizeof *ev);
+        if (!ev) {
+          snprintf(err, err_len, "out of memory");
+          goto fail;
+        }
+        out->events = ev;
+      }
+      out->events[out->n_events++] = (replay_event_t){frame, 0, true};
+      continue;
+    }
+
     if (n != 3) {
       snprintf(err, err_len, "line %d: expected '<frame> <KEY> down|up'",
                line_no);
@@ -202,6 +216,12 @@ void replay_free(replay_t *r) {
   memset(r, 0, sizeof *r);
 }
 
+bool replay_strike_at(const replay_t *r, uint32_t frame) {
+  for (size_t i = 0; i < r->n_events && r->events[i].frame <= frame; i++)
+    if (r->events[i].frame == frame && !r->events[i].button) return true;
+  return false;
+}
+
 buttons_t replay_buttons_at(const replay_t *r, uint32_t frame) {
   buttons_t held = 0;
   for (size_t i = 0; i < r->n_events && r->events[i].frame <= frame; i++) {
@@ -234,6 +254,10 @@ void replay_writer_push(replay_writer_t *w, buttons_t held) {
   }
   w->held = held;
   w->frame++;
+}
+
+void replay_writer_strike(replay_writer_t *w) {
+  if (w->f) fprintf(w->f, "%lu strike\n", (unsigned long)w->frame);
 }
 
 void replay_writer_close(replay_writer_t *w) {

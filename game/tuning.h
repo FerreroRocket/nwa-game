@@ -561,4 +561,54 @@
 #define VHS_WOBBLE_ROWS 26
 #define VHS_WOBBLE_PX 5
 
+/* ---- ALI STRIKE (strike.c): a skydiver without a parachute. ----
+ * After each STRIKE_EVERY_MIN + (STRIKE_EVERY_MAX - STRIKE_EVERY_MIN) x
+ * the smaller of two uniform randoms s of free skating (2 to 5 min,
+ * 3 on average), one falls next to the rider as soon as one may: the
+ * rider rolling on the ground, no challenge, lift, bail or quirk event.
+ * The landing spot: STRIKE_DIST_MIN .. STRIKE_DIST_MAX m from where the
+ * rider will be at impact (rolling on as now), within STRIKE_SPREAD rad
+ * of the camera's heading, at least STRIKE_PATH_CLEAR m from the rider's
+ * way through the fall and as long again after, flat (every surface over
+ * STRIKE_FLAT_R round it the same flat one, and nothing above it), seen
+ * by the camera now and at impact (inside STRIKE_VIEW_K of the screen,
+ * nothing in between). STRIKE_TRIES spots a go, a go every STRIKE_RETRY
+ * s until one fits. */
+#define STRIKE_EVERY_MIN 120.0f
+#define STRIKE_EVERY_MAX 300.0f
+#define STRIKE_DIST_MIN 3.0f
+#define STRIKE_DIST_MAX 6.0f
+#define STRIKE_SPREAD 0.6f
+#define STRIKE_PATH_CLEAR 2.0f
+#define STRIKE_FLAT_R 1.1f
+#define STRIKE_VIEW_K 0.8f
+#define STRIKE_TRIES 12
+#define STRIKE_RETRY 0.25f
+/* The fall: a shadow on the spot for STRIKE_FALL_TIME s before impact,
+ * growing, the skydiver coming down at STRIKE_FALL_SPEED m/s (in view
+ * for the last few tenths). Then face down for STRIKE_DOWN_TIME s, up in
+ * STRIKE_RISE_TIME s, walking off at STRIKE_WALK_SPEED m/s until out
+ * of view (or STRIKE_WALK_MAX s, or 30 m from the camera). */
+#define STRIKE_FALL_TIME 1.5f
+#define STRIKE_FALL_SPEED 18.0f
+#define STRIKE_DOWN_TIME 2.0f
+#define STRIKE_RISE_TIME 0.4f
+#define STRIKE_WALK_SPEED 1.6f
+#define STRIKE_WALK_MAX 30.0f
+/* Impact: the camera shakes up to STRIKE_SHAKE m for STRIKE_SHAKE_TIME
+ * s; "ALI STRIKE" for STRIKE_HUD_TIME s, the camcorder glitching for
+ * the first STRIKE_GLITCH_TIME s; the outline stays STRIKE_OUTLINE_TIME
+ * s, fading over the last STRIKE_OUTLINE_FADE. */
+#define STRIKE_SHAKE 0.14f
+#define STRIKE_SHAKE_TIME 0.6f
+#define STRIKE_HUD_TIME 2.0f
+#define STRIKE_GLITCH_TIME 0.7f
+#define STRIKE_OUTLINE_TIME 60.0f
+#define STRIKE_OUTLINE_FADE 10.0f
+/* ALI GAP: an air that popped (an ollie or any flick) passing over the
+ * outline (within STRIKE_GAP_R m of its middle) and landing: +STRIKE_GAP_POINTS. */
+#define STRIKE_GAP_R 0.9f
+#define STRIKE_GAP_POINTS 500u
+#define STRIKE_GAP_POPUP_TIME 1.5f
+
 #endif

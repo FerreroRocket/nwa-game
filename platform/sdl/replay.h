@@ -11,6 +11,8 @@
  *   60 RIGHT up         ... until frame 60 (frames 30..59)
  *   61 OK down
  *   62 OK up
+ *   90 strike           calls an ALI STRIKE at frame 90 (game_ali_strike_now,
+ *                       before that frame's updates; desktop key F8)
  *   120 end             optional: replay length in frames
  *
  * Frame N is the (N+1)th rendered frame (frames count from 0); each frame
@@ -32,7 +34,7 @@
 
 typedef struct {
   uint32_t frame;
-  buttons_t button; /* exactly one bit */
+  buttons_t button; /* exactly one bit; 0: a `strike` line */
   bool down;
 } replay_event_t;
 
@@ -54,6 +56,9 @@ void replay_free(replay_t *r);
  * left. */
 buttons_t replay_buttons_at(const replay_t *r, uint32_t frame);
 
+/* True if the replay calls an ALI STRIKE at this frame. */
+bool replay_strike_at(const replay_t *r, uint32_t frame);
+
 /* Key name for a single button bit ("RIGHT"), or NULL. */
 const char *replay_key_name(buttons_t button);
 
@@ -69,6 +74,8 @@ typedef struct {
 bool replay_writer_open(replay_writer_t *w, const char *path, uint32_t seed,
                         const char *start);
 void replay_writer_push(replay_writer_t *w, buttons_t held);
+/* A `strike` line at the frame about to be pushed. */
+void replay_writer_strike(replay_writer_t *w);
 /* Writes "<frames> end" so the replay is as long as the recording. */
 void replay_writer_close(replay_writer_t *w);
 

@@ -20,5 +20,9 @@ extern const mesh_t mesh_board;
  * the ground. */
 extern const mesh_t mesh_marker_open;
 extern const mesh_t mesh_marker_done;
+/* Dust puffs (ALI STRIKE, strike.c): octahedra 0.13 / 0.24 m in radius
+ * about the origin. */
+extern const mesh_t mesh_dust_small;
+extern const mesh_t mesh_dust_big;
 
 #endif

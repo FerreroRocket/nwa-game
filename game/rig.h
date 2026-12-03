@@ -136,6 +136,12 @@ void rig_update(rig_t *r, int target, bool mirror, float push_t,
 /* Solves the current pose for a skeleton: part transforms, board
  * offset, hands. */
 void rig_build(const rig_t *r, const rig_body_t *body, rig_out_t *out);
+/* Solves a pose (rig_build does it for the rig's current one). */
+void rig_build_pose(const rig_pose_t *p, const rig_body_t *body,
+                    rig_out_t *out);
+/* Pose a, moved t (0..1, linear) of the way to pose b: for figures that
+ * aren't the rider (strike.c), posed straight from their own timeline. */
+rig_pose_t rig_pose_mix(const pose_t *a, const pose_t *b, float t);
 /* The push cycle's pose at phase t (s), mirrored or not (for tests). */
 rig_pose_t rig_push_pose(float t, bool mirror);
 

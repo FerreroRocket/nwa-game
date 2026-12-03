@@ -30,6 +30,17 @@ void game_set_camcorder(bool on);
  * through the pause menu or the character screen. */
 void game_set_quirks(bool on);
 
+/* ALI STRIKE (game/strike.h): turns its clock on or off for this run
+ * without saving it (the saved option, on by default, applies at
+ * game_init). Desktop replays and recordings turn it off, so nothing
+ * falls out of the sky unless they ask (game_ali_strike_now, the pause
+ * menu). */
+void game_set_ali_strike(bool on);
+/* Calls an ALI STRIKE in free skate: it falls as soon as it may (the
+ * rider rolling, a spot found), the option on or off. The desktop's F8
+ * and replays' `<frame> strike` lines. */
+void game_ali_strike_now(void);
+
 /* Advance one physics tick (1/TICK_HZ s) with the buttons currently held.
  * Called TICKS_PER_FRAME times per rendered frame (see platform.h).
  * Return false to quit. Must not allocate memory. */

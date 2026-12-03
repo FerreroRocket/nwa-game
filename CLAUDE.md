@@ -41,6 +41,11 @@ game/            all game code; platform-independent C11
   perf.c         frame time by stage (readout, fly-through report)
   challenge.c    gaps and challenge goals, checked each tick (lifts and
                  teleports are in game.c)
+  strike.c       ALI STRIKE easter egg: a skydiver (k_skydiver, on the
+                 rig) falls next to the rider every 2-5 min of free
+                 skate (own seeded rng); flat in-view spot, shadow,
+                 impact (shake, camfx_glitch, HUD), outline decal for
+                 60 s, ALI GAP; pause-menu option, saved
   save.c         save record (versioned, CRC) via platform_save_read/write
   tuning.h       every physics and camera tuning constant
   skater.c       board physics: push, carve, powerslide, friction, riding
@@ -195,11 +200,14 @@ run with the camcorder filter off, though the game defaults to it on
 tests and the bench ride with character quirks off (`game_set_quirks`;
 the game defaults to on); a replay turns them on with UP on the
 character screen or the pause menu's QUIRKS (`tests/replays/characters.txt`).
+ALI STRIKE's clock is off in all of them too (`game_set_ali_strike`);
+`strike` lines call one anyway (`tests/replays/ali_strike.txt`).
 All physics replays use the lab.
 Replay format (documented in `platform/sdl/replay.h`): one event per line,
 `<frame> <KEY> down|up` (keys `LEFT UP DOWN RIGHT OK BACK SHIFT ALPHA EXE`
 and `0`-`9`),
-plus optional `seed N` and `<frame> end`. A frame is a rendered frame (2 physics
+plus optional `seed N`, `<frame> strike` (an ALI STRIKE now; F8 on the
+desktop) and `<frame> end`. A frame is a rendered frame (2 physics
 ticks, 1/30 s). An event at frame N affects that frame's updates, so it
 first shows in screenshot N+1. A replay always runs identically (default
 seed 0). `--window` watches a replay instead. Commit replays that test
@@ -247,9 +255,9 @@ template) and Epsilon master `ea4d93b`
   puts `.data`, `.bss` and `.heap` in that window and reserves no stack;
   nothing links `malloc`/`_sbrk`, so static data is all the RAM the app
   uses. The check measures `_heap_start - _data_section_start_ram` (padding
-  and unnamed sections included). Static use is 130.1 KB (2026-12-03:
-  the triangle queue 45 KB, the texture cache 25 KB; 0.9 KB under the
-  budget, so find RAM before adding any). The 128 KiB budget
+  and unnamed sections included). Static use is 130.5 KB (130,508 B,
+  2026-12-03: the triangle queue 45 KB, the texture cache 25 KB; 564 B
+  under the budget, so find RAM before adding any). The 128 KiB budget
   is deliberately below the measured window (~21 KiB margin) for other
   firmware versions. **To get the real window,** run the app
   on the calculator with the readout on (SHIFT): its `RAM a/b KB` line shows

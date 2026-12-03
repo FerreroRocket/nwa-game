@@ -45,6 +45,10 @@
  * The pause menu's QUIRKS item turns the characters' quirks on or off
  * (rider_t, skater.h: odd stats, random crashouts, naps and falls; also
  * UP/DOWN on the character screen; on by default, saved).
+ * ALI STRIKE (strike.h): every few minutes of free skate a skydiver
+ * without a parachute lands face first next to the rider and leaves an
+ * outline; an ollie over it is an ALI GAP (+500). The pause menu's ALI
+ * STRIKE item turns it on or off (on by default, saved).
  * The pause menu's PUMP FADE item: ON (default, saved), pumping (2)
  * gains less the higher above the coping it would carry the rider; OFF,
  * only drag and the landings' losses hold it back.
@@ -83,6 +87,7 @@
 #include "rig.h"
 #include "save.h"
 #include "skater.h"
+#include "strike.h"
 #include "tricks.h"
 #include "tuning.h"
 
@@ -171,6 +176,7 @@ static struct {
   bool camcorder;     /* the camcorder filter is on (saved option) */
   bool quirks;        /* character quirks are on (saved option) */
   bool pump_fade;     /* pumping's gain fades (saved option, PUMP FADE) */
+  bool ali_strike;    /* ALI STRIKE's clock runs (saved option) */
   int ch;             /* the chosen character (saved option) */
   int ch_was;         /* ... when the character screen opened (BACK) */
   bool quirks_was;    /* ... and quirks */
@@ -221,6 +227,7 @@ static void start_session(const level_t *lv, int spawn) {
   tricks_reset(&s.tricks, &s.sk);
   rig_reset(&s.rig);
   chal_reset(&s.chal, lv, &s.sk, &s.tricks);
+  strike_clear();
   s.airs_seen = s.tricks.airs_landed;
   s.marker_block = -1;
   s.marker_in = -1;
@@ -252,6 +259,7 @@ static void move_to_spawn(int spawn) {
   tricks_reset(&s.tricks, &s.sk);
   s.tricks.total = total;
   rig_reset(&s.rig);
+  strike_cancel(); /* the skydiver was by the old place */
   s.airs_seen = s.tricks.airs_landed;
   s.marker_block = -1;
   s.marker_in = -1;
@@ -276,6 +284,8 @@ void game_init(uint32_t seed) {
   s.camcorder = (s.save.options & SAVE_OPT_CAMCORDER) != 0;
   s.quirks = !(s.save.options & SAVE_OPT_NO_QUIRKS);
   s.pump_fade = !(s.save.options & SAVE_OPT_NO_PUMP_FADE);
+  s.ali_strike = !(s.save.options & SAVE_OPT_NO_ALI_STRIKE);
+  strike_init(seed);
   s.ch = (int)((s.save.options & SAVE_OPT_CHAR_MASK) >> SAVE_OPT_CHAR_SHIFT);
   if (s.ch >= CHARACTER_COUNT) s.ch = 0;
   s.rec_ticks = 0;
@@ -296,6 +306,9 @@ void game_init(uint32_t seed) {
 }
 
 void game_set_camcorder(bool on) { s.camcorder = on; }
+
+void game_set_ali_strike(bool on) { s.ali_strike = on; }
+void game_ali_strike_now(void) { strike_call(); }
 
 void game_set_quirks(bool on) {
   s.quirks = on;
@@ -344,6 +357,7 @@ enum {
   ACT_TRAVEL,
   ACT_END,
   ACT_QUIRKS,
+  ACT_ALI_STRIKE,
   ACT_PUMP_FADE,
   ACT_CAMCORDER,
   ACT_QUIT
@@ -371,6 +385,8 @@ static int menu_items(const char *items[], int acts[], int max) {
       acts[n] = ACT_CHALLENGES, items[n++] = "CHALLENGES";
       acts[n] = ACT_TRAVEL, items[n++] = "TRAVEL";
       if (s.chal.active >= 0) acts[n] = ACT_END, items[n++] = "END CHALLENGE";
+      acts[n] = ACT_ALI_STRIKE;
+      items[n++] = s.ali_strike ? "ALI STRIKE: ON" : "ALI STRIKE: OFF";
       acts[n] = ACT_PUMP_FADE;
       items[n++] = s.pump_fade ? "PUMP FADE: ON" : "PUMP FADE: OFF";
       acts[n] = ACT_QUIRKS;
@@ -423,6 +439,7 @@ static void start_challenge(int i) {
   move_to_spawn(s.lv->challenges[i].spawn);
   chal_reset(&s.chal, s.lv, &s.sk, &s.tricks);
   chal_start(&s.chal, i, &s.sk, &s.tricks);
+  strike_clear(); /* nothing of it in a challenge */
   s.marker_block = i; /* its card is done with until rearmed */
   s.state = ST_PLAY;
 }
@@ -513,6 +530,12 @@ static bool menu_select(void) {
           if (s.quirks) s.save.options &= ~SAVE_OPT_NO_QUIRKS;
           else s.save.options |= SAVE_OPT_NO_QUIRKS;
           set_rider();
+          store_save();
+          break;
+        case ACT_ALI_STRIKE: /* toggles in place */
+          s.ali_strike = !s.ali_strike;
+          if (s.ali_strike) s.save.options &= ~SAVE_OPT_NO_ALI_STRIKE;
+          else s.save.options |= SAVE_OPT_NO_ALI_STRIKE;
           store_save();
           break;
         case ACT_PUMP_FADE: /* toggles in place */
@@ -750,6 +773,25 @@ static void check_lifts(void) {
   }
 }
 
+/* ALI STRIKE's tick (strike.h): its clock runs in free skate only; one
+ * falls only with the rider rolling on the ground, and never in a
+ * challenge, on a lift, in a bail or a quirk event (asleep, one due,
+ * AURA). An ALI GAP scores. */
+static void step_strike(void) {
+  const skater_t *sk = &s.sk;
+  const bool free_skate = s.chal.active < 0 && s.lift < 0;
+  strike_in_t in;
+  in.sk = sk;
+  in.eye = s.cam.eye;
+  in.look = s.cam.focus;
+  in.timer = s.ali_strike && free_skate;
+  in.may = free_skate && sk->grounded && sk->grind < 0 &&
+           !skater_bailing(sk) && !skater_asleep(sk) && !sk->event_due &&
+           sk->aura_t <= 0.0f;
+  in.gaps = free_skate;
+  if (strike_step(&in) & STRIKE_EV_GAP) s.tricks.total += STRIKE_GAP_POINTS;
+}
+
 /* Riding a lift: up to its spawn's height, then off at the spawn. */
 static void update_lift(void) {
   const lvl_spawn_t *sp = &s.lv->spawns[s.lv->lifts[s.lift].spawn];
@@ -774,6 +816,7 @@ static void update_lift(void) {
   s.sk.safe_pos[0] = s.sk.safe_pos[1] = s.sk.pos;
   update_rig();
   cam_update(&s.cam, &s.sk);
+  step_strike();
   if (s.chal.active >= 0) {
     s.chal.time_left -= TICK_DT;
     if (s.chal.time_left <= 0.0f) {
@@ -811,6 +854,7 @@ static void update_play(buttons_t held, buttons_t pressed) {
   }
   update_rig();
   cam_update(&s.cam, &s.sk);
+  step_strike();
   if (s.tricks.airs_landed != s.airs_seen) {
     s.airs_seen = s.tricks.airs_landed;
     if (s.tricks.last_award > s.save.best_combo) {
@@ -1350,6 +1394,11 @@ static void render_scene(void) {
   } else {
     cam.eye = s.cam.eye;
     cam.target = s.cam.focus;
+    if (s.state == ST_PLAY) { /* ALI STRIKE's impact shakes it */
+      const vec3_t d = strike_shake(s.ticks);
+      cam.eye = v3_add(cam.eye, d);
+      cam.target = v3_add(cam.target, d);
+    }
   }
   float lod;
   zone_fog(s.lv, cam.eye, &cam.fog_start, &cam.fog_end, &lod);
@@ -1375,7 +1424,10 @@ static void render_scene(void) {
     find_zzz(&s.sk);
   }
   if (s.state != ST_CHARS) draw_markers(s.lv);
-  if (skater) draw_skater(&s.sk, &s.tricks, &s.rig);
+  if (skater) {
+    strike_draw(&s_pose);
+    draw_skater(&s.sk, &s.tricks, &s.rig);
+  }
   if (s.state == ST_CHARS) draw_preview(preview_at);
 }
 
@@ -1975,6 +2027,22 @@ static void draw_crashout(const surface_t *sf) {
   text_draw_scaled(sf, x, y, word, RGB565(255, 60, 40), scale);
 }
 
+/* ALI STRIKE: the words big across the top, flashing, on a banner. */
+static void draw_ali_strike(const surface_t *sf) {
+  static const char *const word = "ALI STRIKE";
+  const int scale = 3;
+  const int w = text_width(word) * scale, h = 5 * scale, y = 12;
+  static const color_t flash[4] = {RGB565(255, 230, 60), RGB565(255, 80, 40),
+                                   RGB565(255, 255, 255), RGB565(255, 80, 40)};
+  const color_t c = flash[s.ticks / 4u % 4u];
+  fill_rect(sf, 0, y - 4, FB_W, h + 8, RGB565(16, 20, 28));
+  fill_rect(sf, 0, y - 4, FB_W, 1, c);
+  fill_rect(sf, 0, y + h + 3, FB_W, 1, c);
+  const int x = (FB_W - w) / 2;
+  text_draw_scaled(sf, x + 2, y + 2, word, RGB565(110, 20, 20), scale);
+  text_draw_scaled(sf, x, y, word, c, scale);
+}
+
 /* AURA: the word, big, glowing, across the top (its colour pulses). */
 static void draw_aura(const surface_t *sf) {
   static const char *const word = "AURA";
@@ -2163,6 +2231,9 @@ static void emit_band(const surface_t *band_in, void *ctx) {
       if (skater_aura(&s.sk)) draw_aura(band);
       if (skater_bailing(&s.sk) && s.sk.bail_reason == BAIL_CRASHOUT)
         draw_crashout(band);
+      if (strike_state()->hud_t > 0.0f) draw_ali_strike(band);
+      if (strike_state()->gap_popup_t > 0.0f)
+        centred_text(band, HUD_POPUP_Y - 17, "ALI GAP! +500", UI_GOOD);
       break;
   }
   /* REC in play, STBY in the pause menu and the menus under it. */
@@ -2200,7 +2271,10 @@ void game_render(void) {
   render_scene();
   perf_add(PS_SCENE, platform_perf_micros() - t0);
   present_frame();
-  if (s.camcorder) camfx_frame(s.ticks);
+  if (s.camcorder) {
+    camfx_frame(s.ticks);
+    if (s.state == ST_PLAY) camfx_glitch(strike_glitch());
+  }
   r_render(s.band_h, emit_band, NULL);
   perf_add(PS_RASTER, r_stats()->us_raster);
   perf_add(PS_DECALS, r_stats()->us_decals);

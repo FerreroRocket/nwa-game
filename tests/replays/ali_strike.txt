@@ -1,0 +1,17 @@
+# ALI STRIKE in the lab (game/strike.h): called at frame 30, the shadow
+# grows ahead-left of the standing rider, the skydiver lands face down by
+# the ledge (frame ~75: banner, dust), gets up and walks off; the rider
+# turns left, pushes and ollies over the outline: ALI GAP! +500.
+start lab
+30 strike
+170 LEFT down
+170 OK down
+176 LEFT up
+214 OK up
+214 2 down
+216 2 up
+216 8 down
+218 8 up
+236 DOWN down
+270 DOWN up
+330 end

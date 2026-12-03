@@ -1097,6 +1097,43 @@
   (the sweet spot is 3 ticks, 1.5 frames), and whether perfect pumping
   is too strong.
 
+- 2026-12-03: **ALI STRIKE** (easter egg; `game/strike.[ch]`, tuning.h
+  "ALI STRIKE"). After 2-5 min of free skate (120 + 180 x min of two
+  uniforms: 3 min on average; own xorshift from the seed, apart from the
+  skater's) a skydiver falls once the rider is rolling on the ground with
+  no challenge, lift, bail or quirk event (asleep, one due, AURA); the
+  clock runs only in free skate. The spot: 3-6 m from where the rider will
+  be at impact, within 0.6 rad of the camera's heading, 2 m off the
+  rider's way (3 s ahead), 1.8 m off the line of sight through the rider,
+  flat (17 samples over 1.1 m: the same flat top or ground, nothing above
+  or standing within reach), in view now and at impact with clear lines
+  of sight; 12 tries every 0.25 s. 1.5 s of growing shadow (new darken
+  decal `blob`), the skydiver drops in at 18 m/s in a star pose, face
+  down; dust (two new octahedron meshes), camera shake, "ALI STRIKE"
+  banner 2 s, camcorder glitch 0.7 s (`camfx_glitch`: a taller, faster,
+  wider tracking band, snow at its edges); 2 s down, 0.4 s up (pivoting
+  on the feet), walks off sideways (away from the rider, flat path
+  checked) until out of view (or 30 s / 30 m). The outline (new 32x32
+  darken decal `outline`, drawn from the pose's numbers) stays 60 s,
+  fading the last 10; one at a time; a new session or challenge clears
+  it. ALI GAP: an air that popped passing within 0.9 m of the outline's
+  middle and landing: +500 and "ALI GAP! +500" (not in challenges). The
+  skydiver is `k_skydiver` (gen-characters.py SKYDIVER: orange jumpsuit,
+  yellow chest band, goggles; not pickable). Pause menu ALI STRIKE: ON/OFF
+  (above PUMP FADE; saved, `SAVE_OPT_NO_ALI_STRIKE`). Replays, recordings
+  and tests run with its clock off; replays' `<frame> strike` and F8 on
+  the desktop call one (option on or off). Tests: `test_strike_rate`
+  (waits 120-299 s, mean 180.0 over 10000; 37 in 2 h standing about,
+  129-289 s apart), `test_strike_excluded` (quirk-rider fuzz in the city:
+  462 starts, none in an excluded state; challenge and lift rides held
+  back), `test_strike_spots` (119 of 153 random city/lab places, 58 riding:
+  flat, on screen at the shadow and at impact, 3-6 m, clear of the rider),
+  `test_strike_sequence` (phases, HUD, shake, glitch, ALI GAP, outline
+  life, one at a time, option saved), `test_replay_strike_lines`; replay
+  `ali_strike` (lab: strike, ollie over the outline). Goldens: camcorder
+  (menu item) re-recorded, the rest unchanged. RAM +126 B (130,508; 564 B
+  under budget), flash 798,460 B binary. Untested on the calculator.
+
 ## Milestone 7 audit (2026-12-01) and to-dos
 
 Frame times are estimates (`tests/bench.c`, calibrated on one N0120
@@ -1210,6 +1247,15 @@ To do:
   only the already-tracked .pyc still shows).
 
 ## Known issues / open questions
+
+- ALI STRIKE (2026-12-03): the outline is a 32x32 decal over 2.2 m, so
+  from the low chase camera at 5+ m it's foreshortened to scribbles; it
+  reads as a body from nearer or higher. The skydiver has no collider
+  (the rider rides through it) and walks through anything past the 4.5 m
+  of path it checked; if the camera keeps following it, it stays until
+  30 s or 30 m. A spot search costs up to ~2300 collider tests in one
+  tick (~0.75 ms by the bench's 40 cycles a test), every 0.25 s while one
+  is due and nothing fits.
 
 - Textures (10): mip level per row, so a wall row running away from the
   camera takes one level along its length (slabs bound that to ~1.6

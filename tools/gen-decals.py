@@ -493,6 +493,67 @@ def contact():
     return cv
 
 
+def blob():
+    """A soft round shadow (the ALI STRIKE skydiver's, growing as he
+    falls): index 1 at the centre to 8 at the rim; the strength is in the
+    palette (blob), which the game scales (strike.c)."""
+    cv = Canvas(16, 16)
+    for y in range(16):
+        for x in range(16):
+            r = math.hypot(x + 0.5 - 8, y + 0.5 - 8) / 8
+            if r < 1:
+                cv.px[y][x] = 1 + int(r * 8)
+    return cv
+
+
+# The skydiver's star pose (game/strike.c k_star, on the skydiver's
+# skeleton, tools/gen-characters.py), seen from the front, in its own
+# units: y up from the soles, z across (m). The outline's quad is
+# OUTLINE_SIZE m square, centred OUTLINE_MID up the body (strike.c
+# STRIKE_OUTLINE_SIZE, STRIKE_OUTLINE_MID).
+OUTLINE_SIZE, OUTLINE_MID = 2.2, 1.02
+
+
+def outline():
+    """A cartoon outline of a body face down in a star (ALI STRIKE): the
+    silhouette of the pose (head, torso, arms and legs spread), and a
+    line two texels wide round it; inside and outside are clear."""
+    n = 32
+    caps = [  # (y0, z0, y1, z1, half thickness): limbs, both sides
+        (1.43, 0.25, 1.83, 0.66, 0.065), (0.90, 0.105, 0.26, 0.40, 0.075),
+        (0.26, 0.40, 0.16, 0.44, 0.07)]
+    def inside(y, z):
+        if 0.85 <= y <= 1.47 and abs(z) <= 0.20:
+            return True  # torso
+        if math.hypot((y - 1.59) / 0.13, z / 0.12) <= 1:
+            return True  # head
+        if math.hypot(y - 1.86, abs(z) - 0.68) <= 0.075:
+            return True  # hands
+        for y0, z0, y1, z1, r in caps:
+            az = abs(z)
+            dy, dz = y1 - y0, z1 - z0
+            t = max(0, min(1, ((y - y0) * dy + (az - z0) * dz) / (dy * dy + dz * dz)))
+            if math.hypot(y - (y0 + t * dy), az - (z0 + t * dz)) <= r:
+                return True
+        return False
+    sil = set()
+    for ty in range(n):
+        for tx in range(n):
+            y = OUTLINE_MID + OUTLINE_SIZE / 2 - (ty + 0.5) * OUTLINE_SIZE / n
+            z = (tx + 0.5) * OUTLINE_SIZE / n - OUTLINE_SIZE / 2
+            if inside(y, z):
+                sil.add((tx, ty))
+    cv = Canvas(n, n)
+    for (x, y) in sil:
+        cv.px[y][x] = 2  # marks the body for ring(); cleared below
+    cv.ring(sil, 1, diag=True)
+    first = cv.mask(lambda c: c == 1)
+    cv.ring(sil | first, 1)
+    for (x, y) in sil:
+        cv.px[y][x] = 0
+    return cv
+
+
 # ---------------------------------------------------------- palettes ----
 
 PALETTES = {
@@ -513,7 +574,11 @@ PALETTES['dark'] = DARK
 # contact darkening by row (index 1 = at the wall), eased out
 PALETTES['contact'] = [32, 16, 19, 22, 25, 27, 29, 31, 32]
 PALETTES['contact_soft'] = [32, 21, 23, 25, 27, 28, 30, 31, 32]
-DARK_PALETTES = ('dark', 'contact', 'contact_soft')
+# the skydiver's shadow, centre to rim (strike.c scales it), and the
+# body outline: nearly black
+PALETTES['blob'] = [32, 12, 13, 15, 17, 20, 23, 27, 30]
+PALETTES['outline'] = [32, 3]
+DARK_PALETTES = ('dark', 'contact', 'contact_soft', 'blob', 'outline')
 
 # name: (draw, mode, default palette)
 TEXTURES = [
@@ -527,6 +592,8 @@ TEXTURES = [
     ('wax', lambda: wax(16), 'darken', 'dark'),
     ('skid', lambda: skid(17), 'darken', 'dark'),
     ('contact', contact, 'darken', 'contact'),
+    ('blob', blob, 'darken', 'blob'),
+    ('outline', outline, 'darken', 'outline'),
 ]
 PAL_NAMES = list(PALETTES)
 

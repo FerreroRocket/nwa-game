@@ -335,3 +335,47 @@ static const mesh_tri_t k_marker_done_tris[] = {
 const mesh_t mesh_marker_done = {
     k_marker_done_verts, k_marker_done_tris, 14, 16,
     {0.0f, 1.05f, 0.0f}, 1.052008f, NULL, 0, NULL, NULL};
+
+static const vec3_t k_dust_small_verts[] = {
+    {0.13f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.13f},
+    {0.0f, 0.13f, 0.0f},
+    {0.0f, -0.13f, 0.0f},
+    {-0.13f, 0.0f, 0.0f},
+    {0.0f, 0.0f, -0.13f},
+};
+static const mesh_tri_t k_dust_small_tris[] = {
+    {{0, 2, 1}, RGB565(214, 196, 160)},
+    {{0, 1, 3}, RGB565(176, 158, 124)},
+    {{1, 2, 4}, RGB565(214, 196, 160)},
+    {{1, 4, 3}, RGB565(176, 158, 124)},
+    {{4, 2, 5}, RGB565(214, 196, 160)},
+    {{4, 5, 3}, RGB565(176, 158, 124)},
+    {{5, 2, 0}, RGB565(214, 196, 160)},
+    {{5, 0, 3}, RGB565(176, 158, 124)},
+};
+const mesh_t mesh_dust_small = {
+    k_dust_small_verts, k_dust_small_tris, 6, 8,
+    {0.0f, 0.0f, 0.0f}, 0.13023f, NULL, 0, NULL, NULL};
+
+static const vec3_t k_dust_big_verts[] = {
+    {0.24f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.24f},
+    {0.0f, 0.24f, 0.0f},
+    {0.0f, -0.24f, 0.0f},
+    {-0.24f, 0.0f, 0.0f},
+    {0.0f, 0.0f, -0.24f},
+};
+static const mesh_tri_t k_dust_big_tris[] = {
+    {{0, 2, 1}, RGB565(214, 196, 160)},
+    {{0, 1, 3}, RGB565(176, 158, 124)},
+    {{1, 2, 4}, RGB565(214, 196, 160)},
+    {{1, 4, 3}, RGB565(176, 158, 124)},
+    {{4, 2, 5}, RGB565(214, 196, 160)},
+    {{4, 5, 3}, RGB565(176, 158, 124)},
+    {{5, 2, 0}, RGB565(214, 196, 160)},
+    {{5, 0, 3}, RGB565(176, 158, 124)},
+};
+const mesh_t mesh_dust_big = {
+    k_dust_big_verts, k_dust_big_tris, 6, 8,
+    {0.0f, 0.0f, 0.0f}, 0.24034f, NULL, 0, NULL, NULL};

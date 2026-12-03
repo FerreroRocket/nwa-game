@@ -317,8 +317,17 @@ static void trunk(const rig_pose_t *p, vec3_t hip, float waist_up,
   *torso = m4_mul(torso, &t);
 }
 
+rig_pose_t rig_pose_mix(const pose_t *a, const pose_t *b, float t) {
+  rig_pose_t ra = resolve(a), rb = resolve(b);
+  return blend(&ra, &rb, t);
+}
+
 void rig_build(const rig_t *r, const rig_body_t *b, rig_out_t *out) {
-  const rig_pose_t *p = &r->cur;
+  rig_build_pose(&r->cur, b, out);
+}
+
+void rig_build_pose(const rig_pose_t *p, const rig_body_t *b,
+                    rig_out_t *out) {
   const rig_body_t *b0 = &k_rig_body_base;
   mat4_t board = board_matrix(p->board_pos, p->board_rot);
 

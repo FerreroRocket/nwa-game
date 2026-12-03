@@ -135,6 +135,22 @@ CHARACTERS = [
          quirk="1 IN 4: PUSH, 2 TRICKS. THEN AURA"),
 ]
 
+# Figures drawn on the same skeleton that aren't riders you can pick:
+# the ALI STRIKE skydiver (game/strike.c), emitted as k_skydiver. Top
+# type 'suit': a one-piece jumpsuit (long sleeves, no hood), with
+# trousers of the same colour. Accessories: goggles (a strap round the
+# head and a tinted lens over the eyes), stripe (a band round the chest).
+SKYDIVER = dict(
+    name='SKYDIVER', height=1.0, legs=1.0, arms=1.0, torso=1.0, width=1.05,
+    hair=dict(style='short', colour=(60, 44, 34)), hat=None,
+    top=dict(type='suit', colour=(255, 120, 24), front=None, back=None,
+             long=True, stripe=(250, 232, 60)),
+    trousers=dict(fit='slim', colour=(255, 120, 24)),
+    shoes=((40, 40, 46), (90, 90, 96)),
+    accessories=['goggles', 'stripe'], quirks={}, quirk="")
+GOGGLE_STRAP = (36, 36, 44)
+GOGGLE_LENS = (80, 210, 250)
+
 HAT_STRAW = (212, 188, 126)
 
 # Base skeleton (height 1; game/rig.h RIG_* are these).
@@ -423,6 +439,7 @@ def part_meshes(i, ch, texs):
     top, trs = ch['top'], ch['trousers']
     tc, pc = top['colour'], trs['colour']
     hoodie = top['type'] == 'hoodie'
+    sleeves = hoodie or top['type'] == 'suit'  # down to the wrists
     baggy = trs['fit'] == 'baggy'
     acc = ch['accessories']
     w = b.w
@@ -453,6 +470,9 @@ def part_meshes(i, ch, texs):
         # Front pocket.
         torso.box(tx, tx + 0.012, 0.05 * b.h, 0.19 * b.h, -0.11 * w, 0.11 * w,
                   shade(tc, 0.8), skip=('-x',))
+    if 'stripe' in acc:
+        torso.box(-tx - 0.006, tx + 0.006, 0.52 * T, 0.64 * T, -tz - 0.006,
+                  tz + 0.006, top['stripe'], skip=('-y', '+y'))
     if 'necklace' in acc:
         r = 0.108 * b.head
         torso.box(-r, r, T, T + 0.028, -r, r, GOLD, skip=('-y',))
@@ -467,6 +487,12 @@ def part_meshes(i, ch, texs):
     # is one (head and torso share x and z).
     back = -tx - (0.07 * w if hoodie else 0.0)
     hair_meshes(head, ch, a, hh, back)
+    if 'goggles' in acc:
+        g = 0.012
+        head.box(-a - g, a + g, 0.36 * hh, 0.52 * hh, -a - g, a + g,
+                 GOGGLE_STRAP, skip=('-y', '+y'))
+        head.box(a + g, a + g + 0.025, 0.32 * hh, 0.58 * hh, -0.085 * b.head,
+                 0.085 * b.head, GOGGLE_LENS, skip=('-x',))
 
     thigh = Mesh(pre + 'thigh')
     lx, lz = (0.085, 0.08) if baggy else (0.068, 0.063)
@@ -484,7 +510,7 @@ def part_meshes(i, ch, texs):
 
     upper = Mesh(pre + 'upper_arm')
     U = b.upper_arm
-    if hoodie:
+    if sleeves:
         upper.box(-0.058, 0.058, -U, 0.03, -0.058, 0.058, tc, skip=('+y',))
     else:
         cut = -0.5 * U
@@ -494,7 +520,7 @@ def part_meshes(i, ch, texs):
     fore = Mesh(pre + 'forearm')
     F = b.forearm
     hand = 0.075
-    if hoodie:
+    if sleeves:
         fore.box(-0.052, 0.052, -F + hand, 0.0, -0.052, 0.052, tc, skip=('+y',))
         fore.box(-0.04, 0.04, -F, -F + hand, -0.04, 0.04, SKIN, skip=('+y',))
     else:
@@ -630,11 +656,32 @@ def pack(px):
 
 def build():
     texs = {}
-    parts = [part_meshes(i, ch, texs) for i, ch in enumerate(CHARACTERS)]
+    parts = [part_meshes(i, ch, texs)
+             for i, ch in enumerate(CHARACTERS + [SKYDIVER])]
     for ps in parts:
         for m in ps:
             assert len(m.verts) <= 64, (m.name, len(m.verts))  # R_MAX_VERTS
     return parts, list(texs.values())
+
+
+def emit_character(c, i, ch):
+    """A character_t initialiser (with a trailing comma) onto c."""
+    b = Body(ch)
+    p = f"&k_ch{i}_"
+    c.append(f"    {{\"{ch['name']}\",")
+    c.append(f"     {{{fmt(b.thigh)}, {fmt(b.shin)}, {fmt(b.upper_arm)}, {fmt(b.forearm)}, "
+             f"{fmt(b.hip_drop)}, {fmt(b.hip_half)}, {fmt(b.waist_up)},")
+    c.append(f"      {fmt(b.shoulder_up)}, {fmt(b.shoulder_half)}, {fmt(b.neck_up)}}},")
+    c.append(f"     {{{p}pelvis, {p}torso, {p}head, {p}thigh, {p}thigh, {p}shin, {p}shin,")
+    c.append(f"      {p}foot, {p}foot, {p}upper_arm, {p}upper_arm, {p}forearm, {p}forearm}},")
+    q = dict(NEUTRAL, **ch['quirks'])
+    assert set(q) == set(NEUTRAL), ch['name']
+    fields = [f".{k} = QUIRK_EV_{v}" if k == 'event' else
+              f".{k} = {v}" if isinstance(v, int) else f".{k} = {fmt(v)}"
+              for k, v in q.items()]
+    rows = [", ".join(fields[j:j + 4]) for j in range(0, len(fields), 4)]
+    c.append("     {" + ",\n      ".join(rows) + "},")
+    c.append(f"     \"{ch['quirk']}\", {fmt(ch['height'])}}},")
 
 
 def main():
@@ -674,23 +721,14 @@ def main():
             c.append("")
     c.append("const character_t k_characters[CHARACTER_COUNT] = {")
     for i, ch in enumerate(CHARACTERS):
-        b = Body(ch)
-        p = f"&k_ch{i}_"
-        c.append(f"    {{\"{ch['name']}\",")
-        c.append(f"     {{{fmt(b.thigh)}, {fmt(b.shin)}, {fmt(b.upper_arm)}, {fmt(b.forearm)}, "
-                 f"{fmt(b.hip_drop)}, {fmt(b.hip_half)}, {fmt(b.waist_up)},")
-        c.append(f"      {fmt(b.shoulder_up)}, {fmt(b.shoulder_half)}, {fmt(b.neck_up)}}},")
-        c.append(f"     {{{p}pelvis, {p}torso, {p}head, {p}thigh, {p}thigh, {p}shin, {p}shin,")
-        c.append(f"      {p}foot, {p}foot, {p}upper_arm, {p}upper_arm, {p}forearm, {p}forearm}},")
-        q = dict(NEUTRAL, **ch['quirks'])
-        assert set(q) == set(NEUTRAL), ch['name']
-        fields = [f".{k} = QUIRK_EV_{v}" if k == 'event' else
-                  f".{k} = {v}" if isinstance(v, int) else f".{k} = {fmt(v)}"
-                  for k, v in q.items()]
-        rows = [", ".join(fields[j:j + 4]) for j in range(0, len(fields), 4)]
-        c.append("     {" + ",\n      ".join(rows) + "},")
-        c.append(f"     \"{ch['quirk']}\", {fmt(ch['height'])}}},")
+        emit_character(c, i, ch)
     c.append("};")
+    c.append("/* Not a rider you can pick: the ALI STRIKE skydiver (strike.c). */")
+    c.append("const character_t k_skydiver =")
+    emit_character(c, len(CHARACTERS), SKYDIVER)
+    c[-1] = c[-1].rstrip(',') + ';'
+
+
 
     h = ["/* Generated by tools/gen-characters.py. Do not edit by hand. */",
          "#ifndef GAME_CHARACTERS_H", "#define GAME_CHARACTERS_H", "",
@@ -700,6 +738,8 @@ def main():
          " * level's (texcache.c), indices TEX_COUNT + k. In flash. */",
          f"#define CHAR_TEX_COUNT {len(texs)}", "",
          "extern const character_t k_characters[CHARACTER_COUNT];",
+         "/* Not a rider you can pick: the ALI STRIKE skydiver (strike.c). */",
+         "extern const character_t k_skydiver;",
          "extern const r_surftex_t k_char_tex[CHAR_TEX_COUNT];", "", "#endif", ""]
     with open(os.path.join(root, 'characters.c'), 'w') as f:
         f.write("\n".join(c) + "\n")

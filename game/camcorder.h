@@ -49,6 +49,9 @@ typedef struct {
 } camfx_stats_t;
 const camfx_stats_t *camfx_stats(void);
 
+/* After camfx_frame: a heavy tracking glitch this frame instead of the
+ * usual one (ALI STRIKE), strength k 0..1 (0: none). */
+void camfx_glitch(float k);
 /* This frame's sideways shift of screen row y, pixels (0: none). */
 int camfx_wobble_row(int y);
 /* Test hook: no tracking glitch for the rest of this frame. */

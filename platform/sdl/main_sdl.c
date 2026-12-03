@@ -136,7 +136,7 @@ static void usage(const char *argv0) {
           "  --fast             don't wait 1/RENDER_HZ s between frames\n"
           "  --window-scale N   window = 320x240 * N (default 2)\n"
           "keys: arrows, Enter/Z = OK, Backspace/X = Back, LShift = Shift,\n"
-          "      LCtrl = Alpha, Space = EXE, Esc = quit\n",
+          "      LCtrl = Alpha, Space = EXE, F8 = ALI STRIKE now, Esc = quit\n",
           argv0);
 }
 
@@ -363,6 +363,9 @@ int main(int argc, char **argv) {
    * replays as it was played; either can turn them on through the pause
    * menu or the character screen. */
   if (o.replay_path || o.record_path) game_set_quirks(false);
+  /* ... and with ALI STRIKE's clock off, so nothing falls on them by
+   * chance; `strike` lines (F8 while recording) still call one. */
+  if (o.replay_path || o.record_path) game_set_ali_strike(false);
   const char *level = o.start ? o.start : replay.start[0] ? replay.start : NULL;
   if (level && !game_start_level(level)) {
     fprintf(stderr, "no level named %s\n", level);
@@ -381,6 +384,7 @@ int main(int argc, char **argv) {
     if (limit >= 0 && frame >= (uint32_t)limit) break;
 
     buttons_t held = 0;
+    bool strike = o.replay_path && replay_strike_at(&replay, frame);
     if (!o.headless) {
       SDL_Event e;
       while (SDL_PollEvent(&e)) {
@@ -388,11 +392,19 @@ int main(int argc, char **argv) {
             (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) {
           running = false;
         }
+        /* F8: an ALI STRIKE now (debug; recorded as a `strike` line). */
+        if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F8 &&
+            !e.key.repeat && !o.replay_path)
+          strike = true;
       }
       if (!running) break;
       held = keyboard_buttons();
     }
     if (o.replay_path) held = replay_buttons_at(&replay, frame);
+    if (strike) {
+      replay_writer_strike(&rec);
+      game_ali_strike_now();
+    }
     replay_writer_push(&rec, held);
 
     /* Always TICKS_PER_FRAME ticks: replays must not depend on timing. */
