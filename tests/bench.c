@@ -67,13 +67,14 @@
 #define PUSH_MS 6.5      /* measured on the N0120, any scene */
 #define LAB_REN_MS 6.5   /* measured: lab start view, update + render */
 
+#define FX_CHROMA_CYCLES 6
 /* Estimated Cortex-M7 cycles per unit of work. */
 typedef struct {
   double fixed, verts, tris, meshes, queued, fills, scanned, covered, tests,
       written, fx_px, fx_rows, fx_shifted, scale_rows, g_queued, g_fills,
       g_rows, g_spans, g_scanned, g_fog, d_queued, d_tris, d_fills, d_rows,
       d_scanned, d_written, d_darkened, lit, g_written, fog_px, nofog_px,
-      rows, fog_changes;
+      rows, fog_changes, fx_chroma;
 } model_t;
 static const model_t k_cycles = {
     /* fixed: per frame. 8 band clears (2400 colours + 4800 B of z each,
@@ -215,6 +216,11 @@ static const model_t k_cycles = {
      * 16-colour cache, uncounted here: with baked colour most missed,
      * ~250 rebuilds (~700 cycles each) a frame in the busiest views. */
     30,
+    /* fx_chroma: a filtered pixel with chromatic aberration (camcorder.c
+     * grade_span_ca, VHS_CHROMA): on top of fx_px, red and blue loaded
+     * from either side, masked and shifted from their own words (+6
+     * instructions, -Os), the spans split at the offset changes */
+    FX_CHROMA_CYCLES,
 };
 /* Textured surfaces (milestone 10, raster.c draw_textured, tex_row):
  * instruction-count estimates for the cycle model, and their guessed
@@ -279,7 +285,7 @@ typedef struct {
       written, fx_px, fx_rows, fx_shifted, scale_rows, g_queued, g_fills,
       g_rows, g_spans, g_scanned, g_fog, d_queued, d_tris, d_fills, d_rows,
       d_scanned, d_written, d_darkened, lit, g_written, fog_px, nofog_px,
-      rows, fog_changes;
+      rows, fog_changes, fx_chroma;
   /* textured surfaces */
   double t_src, t_pieces, t_fills, t_rows, t_written;
 } work_t;
@@ -313,7 +319,7 @@ static double g_cycles(const model_t *m, const work_t *w) {
 /* The camcorder filter's share. */
 static double fx_cycles(const model_t *m, const work_t *w) {
   return m->fx_px * w->fx_px + m->fx_rows * w->fx_rows +
-         m->fx_shifted * w->fx_shifted;
+         m->fx_shifted * w->fx_shifted + m->fx_chroma * w->fx_chroma;
 }
 
 /* A frame's estimate split by stage (game/perf.h), ms. The fixed cost
@@ -337,8 +343,7 @@ static void stages(const model_t *m, const work_t *w, double scale,
                     g_cycles(m, w) - m->g_queued * w->g_queued) * k;
   out[PS_DECALS] = (d_cycles(m, w) - m->d_queued * w->d_queued -
                     m->d_tris * w->d_tris) * k;
-  out[PS_POST] = (m->fx_px * w->fx_px + m->fx_rows * w->fx_rows +
-                  m->fx_shifted * w->fx_shifted) * k;
+  out[PS_POST] = fx_cycles(m, w) * k;
   out[PS_HUD] = 0.0;
   out[PS_PUSH] = PUSH_MS + m->scale_rows * w->scale_rows * k;
 }
@@ -430,7 +435,7 @@ static work_t work_of(uint32_t tests) {
               st->d_scanned, st->d_written, st->d_darkened, st->tris_lit,
               st->g_written, st->px_fog,
               (double)st->px_written - st->g_written - st->px_fog - st->t_written,
-              st->rows, st->fog_changes};
+              st->rows, st->fog_changes, 0};
   w.t_src = st->t_src;
   w.t_pieces = st->t_pieces;
   w.t_fills = st->t_fills;
@@ -441,6 +446,7 @@ static work_t work_of(uint32_t tests) {
     w.fx_px = fx->px;
     w.fx_rows = fx->px / FB_W;
     w.fx_shifted = fx->rows_shifted;
+    w.fx_chroma = fx->px_chroma;
     w.scale_rows = -FB_H; /* the filter's pass scales */
   }
   return w;

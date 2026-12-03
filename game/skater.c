@@ -80,6 +80,8 @@ void skater_reset(skater_t *sk, float x, float z, float yaw) {
   uint32_t rng = sk->rng;
   *sk = zero;
   sk->rng = rng;
+  sk->land_chance = 1.0f; /* any rider: skater_set_rider after this */
+  sk->bail_drama = 1.0f;
   sk->pos = v3(x, 0.0f, z);
   sk->vel = v3(0.0f, 0.0f, 0.0f);
   sk->up = v3(0.0f, 1.0f, 0.0f);
@@ -125,6 +127,13 @@ void skater_respawn(skater_t *sk) {
   sk->airs_out = keep.airs_out;
   sk->respawns = keep.respawns + 1;
   sk->land_quality = keep.land_quality;
+  sk->land_chance = keep.land_chance;
+  sk->bail_drama = keep.bail_drama;
+}
+
+void skater_set_rider(skater_t *sk, float land_chance, float bail_drama) {
+  sk->land_chance = land_chance;
+  sk->bail_drama = bail_drama > 0.0f ? bail_drama : 1.0f;
 }
 
 bool skater_on_surface(const skater_t *sk) {
@@ -171,6 +180,14 @@ static uint32_t rng_next(skater_t *sk) {
 /* Uniform in -1..1. */
 static float rng_signed(skater_t *sk) {
   return (float)(rng_next(sk) >> 8) * (2.0f / 16777215.0f) - 1.0f;
+}
+
+/* A trick landing that would stand: does the rider make it? Rolls only
+ * for a rider whose land_chance is under 1 (the random state of everyone
+ * else is untouched), and never for an ollie or a plain air. */
+static bool luck_fails(skater_t *sk, const skater_input_t *in) {
+  if (!in->air_trick || sk->land_chance >= 1.0f) return false;
+  return (float)(rng_next(sk) >> 8) * (1.0f / 16777216.0f) >= sk->land_chance;
 }
 
 static void bal_start(skater_t *sk) {
@@ -245,15 +262,19 @@ static void start_bail(skater_t *sk, bail_reason_t why) {
   /* The board: from where it is, up and off to a random side, spinning
    * about its long axis and up. */
   sk->board_pos = v3_add(sk->pos, v3_scale(sk->up, 0.06f));
-  sk->board_vel =
-      v3_add(v3_add(v3_scale(sk->vel, 0.8f), v3_scale(up, BAIL_BOARD_UP)),
-             v3_scale(side, BAIL_BOARD_SIDE * (scatter < 0.0f ? -1.0f : 1.0f)));
+  const float drama = sk->bail_drama;
+  sk->board_vel = v3_add(
+      v3_add(v3_scale(sk->vel, 0.8f), v3_scale(up, BAIL_BOARD_UP * drama)),
+      v3_scale(side,
+               BAIL_BOARD_SIDE * drama * (scatter < 0.0f ? -1.0f : 1.0f)));
   sk->board_fwd = sk->fwd;
   sk->board_up = sk->up;
   sk->board_spin = v3_add(v3_scale(sk->fwd, 9.0f * scatter + 3.0f),
                           v3_scale(sk->up, 4.0f));
   /* The rider: upright, rolling over forward along the motion. */
   sk->vel = v3_scale(sk->vel, BAIL_KEEP);
+  if (drama > 1.0f) /* thrown up off the board */
+    sk->vel.y += BAIL_DRAMA_HOP * (drama - 1.0f);
   sk->fwd = flat_dir(sk->fwd, dir);
   sk->up = up;
   sk->bail_axis = v3_normalize(v3_cross(up, dir));
@@ -307,8 +328,9 @@ static void bail_step(skater_t *sk) {
    * quarter turn, or three, ... : the nearest). */
   float speed = v3_length(sk->vel);
   if (speed > 1.0f) {
-    float rate = speed / BAIL_ROLL_RADIUS;
-    sk->tumble += (rate < 12.0f ? rate : 12.0f) * dt;
+    const float drama = sk->bail_drama;
+    float rate = speed / BAIL_ROLL_RADIUS * drama, cap = 12.0f * drama;
+    sk->tumble += (rate < cap ? rate : cap) * dt;
   } else {
     /* (tumble only grows from 0, so this rounds a value >= 0) */
     float k = (float)(int)((sk->tumble - 0.5f * M_PI_F) / M_PI_F + 0.5f);
@@ -822,6 +844,8 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
       start_bail(sk, BAIL_FLIP);
     else if (cos_tilt < m_cosf(LAND_MAX_TILT))
       start_bail(sk, BAIL_TILT);
+    else if (luck_fails(sk, &in))
+      start_bail(sk, BAIL_LUCK);
     return;
   }
 
@@ -860,6 +884,8 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
       bail = BAIL_LOOSE;
     else if (yaw_off)
       bail = BAIL_YAW;
+    else if (luck_fails(sk, &in))
+      bail = BAIL_LUCK;
     sk->landings++;
     sk->air_time = 0.0f;
     if (bail != BAIL_NONE) {

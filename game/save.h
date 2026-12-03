@@ -27,6 +27,10 @@ typedef struct {
 /* Options kept in the save. A fresh save (save_clear) has the defaults:
  * camcorder on. */
 #define SAVE_OPT_CAMCORDER (1u << 0) /* the camcorder filter is on */
+/* Bits 8-15: the chosen character (characters.h; 0 = the first, and any
+ * number past the last loads as 0). */
+#define SAVE_OPT_CHAR_SHIFT 8
+#define SAVE_OPT_CHAR_MASK (0xFFu << SAVE_OPT_CHAR_SHIFT)
 
 /* Version 2 added `options`; a version 1 record still loads (with the
  * default options) and is replaced by a version 2 one on the next save. */

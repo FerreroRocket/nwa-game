@@ -13,7 +13,10 @@
  *                         glitch's gap) are scaled as they are
  *
  * Per pixel: a horizontal softening first (VHS_SOFTEN: a weighted blend
- * with the left and right neighbours, into a row buffer); then film
+ * with the left and right neighbours, into a row buffer); chromatic
+ * aberration (VHS_CHROMA: red and blue read from pixels either side,
+ * further apart towards the left and right edges, in spans of one
+ * offset; the middle span, offset 0, as without it); then film
  * grain (an offset from a noise table read from a random
  * place each row), vignette and colour grade, all in one lookup per
  * channel: one table per vignette level and channel (VHS_LEVELS x (32 + 64
@@ -41,6 +44,8 @@ void camfx_row(const color_t *src, const uint8_t *mask, int y, color_t *out);
 typedef struct {
   uint32_t px;           /* pixels graded */
   uint32_t rows_shifted; /* rows moved sideways by the wobble */
+  uint32_t px_chroma;    /* ... of px, graded with the aberration (two
+                            more loads) */
 } camfx_stats_t;
 const camfx_stats_t *camfx_stats(void);
 

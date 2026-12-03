@@ -26,7 +26,8 @@
 #include "render/math3d.h"
 #include "render/mesh.h"
 
-/* Bone lengths (must match tools/gen-meshes.py). */
+/* Bone lengths of the base rider (a character's own are in its
+ * rig_body_t; tools/gen-characters.py scales these). */
 #define RIG_THIGH 0.38f
 #define RIG_SHIN 0.36f
 #define RIG_UPPER_ARM 0.30f
@@ -94,6 +95,7 @@ typedef struct {
 enum {
   RIG_PELVIS,
   RIG_TORSO,
+  RIG_HEAD,   /* on the torso, neck_up above the waist */
   RIG_THIGH0, RIG_THIGH1,
   RIG_SHIN0, RIG_SHIN1,
   RIG_FOOT0, RIG_FOOT1,
@@ -110,15 +112,27 @@ typedef struct {
   vec3_t grab_pt;         /* the held point on the board, after the offset */
 } rig_out_t;
 
-extern const mesh_t *const k_rig_meshes[RIG_PARTS];
+/* A skeleton's sizes (m): bones, then where the joints are: hips
+ * hip_drop below the pelvis centre and hip_half either side; the torso's
+ * origin waist_up above the pelvis centre; shoulders shoulder_up above
+ * it and shoulder_half either side; the head neck_up above it. Poses are
+ * made for the base rider (k_rig_body_base) and fitted to the others:
+ * the hips raised or lowered with the legs' length, free hands kept
+ * where they are relative to the shoulders, scaled with the arms. */
+typedef struct {
+  float thigh, shin, upper_arm, forearm;
+  float hip_drop, hip_half, waist_up, shoulder_up, shoulder_half, neck_up;
+} rig_body_t;
+extern const rig_body_t k_rig_body_base;
 
 void rig_reset(rig_t *r);
 /* One tick: blend toward `target` (a new target or mirror starts a new
  * cross-fade over `blend` s). push_t is the push phase for RIG_PUSH. */
 void rig_update(rig_t *r, int target, bool mirror, float push_t,
                 float blend);
-/* Solves the current pose: part transforms, board offset, hands. */
-void rig_build(const rig_t *r, rig_out_t *out);
+/* Solves the current pose for a skeleton: part transforms, board
+ * offset, hands. */
+void rig_build(const rig_t *r, const rig_body_t *body, rig_out_t *out);
 /* The push cycle's pose at phase t (s), mirrored or not (for tests). */
 rig_pose_t rig_push_pose(float t, bool mirror);
 

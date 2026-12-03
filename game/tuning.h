@@ -284,6 +284,10 @@
 #define BAIL_BOARD_UP 3.0f
 #define BAIL_BOARD_SIDE 2.2f
 #define BAIL_BOARD_BOUNCE 0.4f
+/* A rider with bail_drama d > 1 (character.h) bails wilder: the board
+ * thrown d times as hard, the rider rolling d times as fast and hopping
+ * up BAIL_DRAMA_HOP (d - 1) m/s as they come off. */
+#define BAIL_DRAMA_HOP 4.0f
 #define SAFE_SPOT_EVERY 0.5f
 
 /* Rider poses (rig.c): cross-fade times into a new pose. */
@@ -440,6 +444,16 @@
  * of each (0 = off); softens jagged edges and texel steps. Overlays (HUD,
  * text) stay crisp. */
 #define VHS_SOFTEN 1
+/* Chromatic aberration, as a cheap lens smears colour towards the edges:
+ * red is taken from VHS_CHROMA pixels nearer the centre at the screen's
+ * left and right edges (so the red image spreads outward) and blue from
+ * as far nearer the edge, scaling linearly with the distance from the
+ * centre column (none in the middle), rounded to whole pixels of the
+ * 160-wide image; where it rounds to zero nothing extra is done.
+ * Horizontal only, so it stays within a band. 0 = off; at most
+ * VHS_CHROMA_MAX (sizes the row's padding). */
+#define VHS_CHROMA 1.5f
+#define VHS_CHROMA_MAX 4
 /* Tracking wobble: in each VHS_WOBBLE_EVERY-second window there is a
  * VHS_WOBBLE_CHANCE (0..1) of one glitch lasting VHS_WOBBLE_TIME s: a
  * band of VHS_WOBBLE_ROWS rows rolls up the screen, its rows shifted

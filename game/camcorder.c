@@ -45,6 +45,20 @@ static struct {
 } s_fr;
 static camfx_stats_t s_stats;
 
+/* Chromatic aberration (VHS_CHROMA): the row as spans of one offset d,
+ * left to right (red read from x - d, blue from x + d; d < 0 on the left
+ * half), built once; x0 of the entry after the last is FB_W. */
+#if VHS_CHROMA_MAX < 0 || VHS_CHROMA_MAX > 8 || (VHS_CHROMA_MAX & 1)
+#error "VHS_CHROMA_MAX must be even, 0..8"
+#endif
+#define CA_PAD VHS_CHROMA_MAX /* pixels of padding either side of the row */
+static struct {
+  int16_t x0;
+  int8_t d;
+} s_ca[2 * VHS_CHROMA_MAX + 2];
+static int s_n_ca;
+static bool s_chroma; /* some span has d != 0 */
+
 static uint32_t hash32(uint32_t x) {
   x ^= x >> 16;
   x *= 0x7FEB352Du;
@@ -104,6 +118,21 @@ void camfx_init(void) {
     const uint32_t k = hash32((uint32_t)(i % NOISE_N) * 0x9E3779B9u + 0xC0FFEEu) >> 29;
     s_noise[i] = (int8_t)round_i(((float)k - 3.5f) / 3.5f * (float)VHS_GRAIN);
   }
+  /* Aberration spans: the offset at a pixel's centre, rounded. */
+  s_n_ca = 0;
+  s_chroma = false;
+  for (int x = 0, prev = 1 << 20; x < FB_W; x++) {
+    int d = round_i(VHS_CHROMA * ((float)x + 0.5f - hx) / hx);
+    d = d < -VHS_CHROMA_MAX ? -VHS_CHROMA_MAX
+        : d > VHS_CHROMA_MAX ? VHS_CHROMA_MAX : d;
+    if (d) s_chroma = true;
+    if (d == prev) continue;
+    s_ca[s_n_ca].x0 = (int16_t)x;
+    s_ca[s_n_ca].d = (int8_t)d;
+    s_n_ca++;
+    prev = d;
+  }
+  s_ca[s_n_ca].x0 = FB_W;
   memset(&s_fr, 0, sizeof s_fr);
   memset(&s_stats, 0, sizeof s_stats);
 }
@@ -168,6 +197,46 @@ static void grade_span(const color_t *src, const int8_t *noise, int n,
   }
 }
 
+/* grade_span with chromatic aberration: red from d pixels to the left
+ * (d < 0: to the right), blue from d to the right, green in place. Two
+ * more loads and masks a pixel. */
+static void grade_span_ca(const color_t *src, const int8_t *noise, int n,
+                          const grade_t *gr, uint32_t *top, uint32_t *bot,
+                          int d) {
+  const uint16_t *const tr = gr->r + PAD, *const tg = gr->g + 2 * PAD,
+                        *const tb = gr->b + PAD;
+  for (const color_t *end = src + n; src < end; src++) {
+    const int g = *noise++;
+    const uint32_t r = src[-d], p = *src, b = src[d];
+    const uint32_t c = (uint32_t)(tr[(int)(r >> 11) + g] |
+                                  tg[(int)((p >> 5) & 63) + 2 * g] |
+                                  tb[(int)(b & 31) + g]);
+    const uint32_t e = c - (uint32_t)VHS_SCANLINE * ((c >> 2) & QUARTER_MASK);
+    *top++ = c | c << 16;
+    *bot++ = e | e << 16;
+  }
+}
+
+/* Pixels [x0, x1) of the row at one vignette level, split at the
+ * aberration spans; *k is the span holding x0 (calls go left to right,
+ * so it only moves forward). */
+static void grade_range(const color_t *in, const int8_t *noise, int x0,
+                        int x1, const grade_t *gr, uint32_t *top,
+                        uint32_t *bot, int *k) {
+  while (x0 < x1) {
+    while (s_ca[*k + 1].x0 <= x0) (*k)++;
+    const int e = s_ca[*k + 1].x0 < x1 ? s_ca[*k + 1].x0 : x1;
+    const int d = s_ca[*k].d;
+    if (d) {
+      grade_span_ca(in + x0, noise + x0, e - x0, gr, top + x0, bot + x0, d);
+      s_stats.px_chroma += (uint32_t)(e - x0);
+    } else {
+      grade_span(in + x0, noise + x0, e - x0, gr, top + x0, bot + x0);
+    }
+    x0 = e;
+  }
+}
+
 /* Horizontal softening (VHS_SOFTEN), a pass before the grade: each pixel
  * blended with its left and right neighbours, 1/4 each (VHS_SOFTEN 2) or
  * 1/8 each (1). Two pixels at a time in a 32-bit word, blended with the
@@ -180,7 +249,10 @@ static void grade_span(const color_t *src, const int8_t *noise, int n,
 #error "VHS_SOFTEN must be 0, 1 or 2"
 #endif
 #define HALF_MASK 0xF7DEF7DEu /* each channel's low bit cleared, x2 */
-static uint32_t s_soft[FB_W / 2];
+/* The row the grade reads (softened, or copied for the aberration), with
+ * CA_PAD pixels either side repeating its end pixels. */
+static uint32_t s_soft[FB_W / 2 + CA_PAD];
+#define ROW ((color_t *)(void *)s_soft + CA_PAD)
 
 static inline uint32_t avg_dn(uint32_t a, uint32_t b) {
   return (a & b) + (((a ^ b) & HALF_MASK) >> 1);
@@ -202,7 +274,7 @@ static inline uint32_t ld32(const color_t *p) {
 }
 
 static __attribute__((noinline)) const color_t *soften_row(const color_t *src) {
-  uint32_t *out = s_soft;
+  uint32_t *out = s_soft + CA_PAD / 2;
   /* Words: pixels 2i (low half) and 2i + 1. A word's left neighbours
    * are (the last word's high, its own low), its right ones (its own
    * high, the next word's low). The row's ends repeat their pixel. */
@@ -218,7 +290,7 @@ static __attribute__((noinline)) const color_t *soften_row(const color_t *src) {
   const uint32_t b = ld32(src + 2), c = b >> 16;
   out[0] = SOFT((prev >> 16) | (a << 16), a, (a >> 16) | (b << 16));
   out[1] = SOFT((a >> 16) | (b << 16), b, (b >> 16) | (c << 16));
-  return (const color_t *)(const void *)s_soft;
+  return ROW;
 }
 
 void camfx_prepare(const surface_t *band) {
@@ -265,8 +337,21 @@ void camfx_row(const color_t *src, const uint8_t *mask, int y,
    * (level 0, no vignette) is one span. */
   const uint8_t *left = s_left[y];
   int x = 0;
-  const color_t *const in = VHS_SOFTEN ? soften_row(src) : src;
-#define GRADE(n, gr) grade_span(in + x, noise + x, n, gr, top + x, bot + x)
+  const color_t *in = src;
+  if (VHS_SOFTEN) in = soften_row(src);
+  if (s_chroma) {
+    color_t *row = ROW;
+    if (!VHS_SOFTEN) memcpy(row, src, FB_W * sizeof(color_t));
+    for (int i = 1; i <= CA_PAD; i++) {
+      row[-i] = row[0];
+      row[FB_W - 1 + i] = row[FB_W - 1];
+    }
+    in = row;
+  }
+  int k = 0;
+#define GRADE(n, gr)                                                     \
+  (s_chroma ? grade_range(in, noise, x, x + (n), gr, top, bot, &k)       \
+            : grade_span(in + x, noise + x, n, gr, top + x, bot + x))
   for (int l = VHS_LEVELS - 1; l > 0; l--) {
     const int n = left[l] - left[l + 1];
     if (!n) continue;

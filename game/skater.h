@@ -41,6 +41,8 @@ typedef struct {
                       nose up first, -1 nose down first; starts one, and
                       while held keeps adding turns (double, triple ...) */
   float air_score; /* points of the tricks in this air so far (auto-pump) */
+  bool air_trick;  /* this air has a trick other than an ollie or nollie
+                      (the rider's land_chance applies to its landing) */
 } skater_input_t;
 
 /* How the last landing went (tuning.h, "Landing quality"). BAD = bailed. */
@@ -55,6 +57,7 @@ typedef enum {
   BAIL_BALANCE, /* the balance meter ran out */
   BAIL_WALL,    /* hit a wall head-on */
   BAIL_FLIP,    /* landed with a body flip well short */
+  BAIL_LUCK,    /* a trick landing the rider's land_chance didn't make */
 } bail_reason_t;
 
 /* Balance meter for grinds and manuals (tuning.h, "Balance meter"). */
@@ -116,6 +119,13 @@ typedef struct {
   int manual;          /* grounded: +1 manual, -1 nose manual, 0 none */
   balance_t bal;       /* grinding or manualling */
   uint32_t rng;        /* balance wobble and bail scatter (seeded) */
+  /* The rider (character.h): skater_reset makes both 1, respawns keep
+   * them (skater_set_rider sets them):
+   * chance (0..1) that a trick landing (or lock-on) that would be clean
+   * or sketchy stands, else a bail (1: always; ollies and pushing never
+   * roll); and how wild the bail is (1: normal; the board thrown higher,
+   * the rider hopping and rolling faster). skater_set_rider. */
+  float land_chance, bail_drama;
 
   /* Bail: bail_t >= 0 (s) while tumbling; pos/vel are then the rider's,
    * sliding on whatever it lies on. */
@@ -147,6 +157,9 @@ typedef struct {
 /* Standing still on the ground at (x, 0, z), nose toward yaw (0 = -z,
  * positive turns left). */
 void skater_reset(skater_t *sk, float x, float z, float yaw);
+/* The rider's stats (see skater_t.land_chance); call after
+ * skater_reset (respawns keep them). */
+void skater_set_rider(skater_t *sk, float land_chance, float bail_drama);
 /* One physics tick of TICK_DT. */
 void skater_step(skater_t *sk, skater_input_t in);
 float skater_speed(const skater_t *sk);

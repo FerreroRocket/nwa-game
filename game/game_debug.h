@@ -14,7 +14,7 @@ const tricks_t *game_tricks(void);
 const rig_t *game_rig(void);
 const chal_t *game_chal(void);
 const save_t *game_save(void);
-/* 0 title, 1 play, 2 menu, 3 card, 4 fly-through. */
+/* 0 title, 1 play, 2 menu, 3 card, 4 fly-through, 5 character select. */
 int game_state(void);
 bool game_on_lift(void);
 /* The challenge marker the skater is in (free skate), -1. */
@@ -52,6 +52,10 @@ void game_debug_pvs(bool on);
 void game_debug_view(const float eye[3], const float look[3]);
 /* Puts the skater standing at (x, y, z) facing yaw. */
 void game_debug_place(float x, float y, float z, float yaw);
+/* The chosen character (characters.h), and choosing one at once (not
+ * saved; out of range: the first). */
+int game_character(void);
+void game_debug_character(int i);
 /* Starts city challenge i at once (no menus). */
 void game_debug_challenge(int i);
 

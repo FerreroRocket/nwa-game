@@ -261,9 +261,12 @@ void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
 
   /* The points of this air's tricks so far. */
   in->air_score = 0.0f;
+  in->air_trick = false;
   if (tr->combo_open)
-    for (int i = tr->air_first; i < tr->combo_n; i++)
+    for (int i = tr->air_first; i < tr->combo_n; i++) {
       in->air_score += tr->combo_score[i];
+      if (!k_tricks[tr->combo[i]].pop_only) in->air_trick = true;
+    }
 
   in->board_free = !board_caught(tr) || tr->grabbing;
 }

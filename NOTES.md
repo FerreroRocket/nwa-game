@@ -954,6 +954,42 @@
   measured. **RAM** 126,302 -> 129,934 B (mips 3.1 KB, softening row
   320 B): 1.1 KB under the 128 KiB budget. **Flash** 702,480 -> 735,844 B
   binary (12 of 16 sectors).
+- 2026-12-03: **Chromatic aberration and character select.**
+  *Aberration* (camcorder filter, `VHS_CHROMA` 1.5 px at the screen's
+  left/right edges, tuning.h): red read from nearer the centre, blue
+  from nearer the edge, offset linear in the distance from the centre
+  column, rounded; the row is split once into spans of one offset (5 of
+  them), fused into the grade loop (two more loads a pixel); offset-0
+  spans run the old loop. Horizontal only. **Cost (bench model):** FX
+  4.21 -> 4.66 ms a frame (+0.45; ~6 cycles a pixel on 2/3 of them),
+  worst camcorder frame 31.7 -> 32.2 (adaptive distance pulled in for
+  1898 frames, was 1689). *Characters:* CHARACTERS on the title
+  (third item): the rider turning at the skatepark spawn (markers
+  hidden), LEFT/RIGHT, OK keeps (saved in `options` bits 8-15, no
+  version bump), BACK cancels. Eight riders (ANZU, GEORGE, STEFAN,
+  ETHAN, JONNY, ROBERT, ANYA, EDIE) are a data table in
+  `tools/gen-characters.py` -> `game/characters.[ch]` (static const:
+  part meshes with colours and sizes baked in, `rig_body_t` bone
+  lengths, stats); 4 small textures (Anzu's chest art, George's and
+  Edie's back designs, a face) in flash with pre-darkened palettes,
+  registered after the level's (texcache.c). The rig takes a skeleton
+  (`rig_build(r, body, out)`): hips raised/lowered with leg length, free
+  hands kept relative to the shoulder and scaled with the arm; a head
+  part (RIG_HEAD). The old single rider left gen-meshes.py. George:
+  `land_chance` 0.01: a trick landing or lock-on that would stand rolls
+  it (BAIL_LUCK), ollies/nollies and plain airs never do (only riders
+  under 1 touch the rng, so replays are unchanged); `bail_drama` 1.5
+  (board thrown harder, rider hops up `BAIL_DRAMA_HOP`, rolls faster).
+  `make charsheet` -> `docs/characters.png` (each from front, side,
+  back, close up and at in-game size, ~35-43 px tall from the chase
+  camera). Tests: `test_characters` (data, the roll: 20/20 kickflips
+  bail, 0/20 ollies; menu, save bits), replay `characters` (through all
+  eight, pick George, a kickflip bail). All goldens re-recorded (the
+  default rider is now Anzu) and looked at. **Bench** (device fit):
+  camcorder off worst 29.5 -> 29.2, average 21.1 -> 21.4; on, worst
+  31.7 -> 32.4, average 24.0 -> 24.4 (aberration + the riders' extra
+  parts). **RAM** 129,934 -> 130,126 B (946 B under the 128 KiB budget).
+  **Flash** 735,844 -> 772,564 B binary (12 of 16 sectors).
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -984,6 +1020,13 @@ headroom. Milestone 8 (air control, auto-pump, flips, spins), the
 mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 
 To do:
+- **Characters and aberration on the calculator:** judge the riders at
+  the real screen (Anzu/Edie/Ethan are all dark tops; Anya and Robert
+  both white), the character screen's frame time (the park drawn close:
+  not in the bench), FLY-THROUGH TEST with the camcorder on (bench worst
+  32.4 of 33: the aberration's ~0.45 ms is an instruction count; is it
+  worth it, `VHS_CHROMA 0`?). Check the saved character survives
+  off/on. RAM has 946 B left under the budget.
 - **Mips, graffiti, VHS softening on the calculator:** FLY-THROUGH TEST
   with the camcorder on (bench worst 31.7, the softening ~1.0 ms and the
   mip level per row are estimates); is the softening worth its 1 ms

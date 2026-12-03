@@ -7,6 +7,7 @@
 
 #include "../game/camcorder.h"
 #include "../game/camera.h"
+#include "../game/characters.h"
 #include "../game/decals.h"
 #include "../game/texcache.h"
 #include "../game/textures.h"
@@ -1135,7 +1136,7 @@ static void sim_reset(sim_t *m, float x, float z, float yaw) {
 }
 
 static skater_input_t inp(bool push, bool left, bool right, bool brake) {
-  skater_input_t in = {push, left, right, brake, 0.0f, false, 0, false, 0, 0.0f};
+  skater_input_t in = {push, left, right, brake, 0.0f, false, 0, false, 0, 0.0f, false};
   return in;
 }
 
@@ -1806,7 +1807,7 @@ static void test_rig_poses(void) {
   for (int p = 0; p < POSE_COUNT; p++) {
     rig_reset(&r);
     for (int i = 0; i < 30; i++) rig_update(&r, p, false, 0.0f, 0.1f);
-    rig_build(&r, &o);
+    rig_build(&r, &k_rig_body_base, &o);
     if (k_poses[p].grab_hand >= 0)
       CHECK(v3_length(v3_sub(o.hand[k_poses[p].grab_hand], o.grab_pt)) <
             1e-4f);
@@ -1825,7 +1826,7 @@ static void test_rig_poses(void) {
   /* Blending is gradual: one tick into a grab, the hand isn't there. */
   rig_reset(&r);
   rig_update(&r, POSE_GRAB_INDY, false, 0.0f, POSE_GRAB_BLEND_TIME);
-  rig_build(&r, &o);
+  rig_build(&r, &k_rig_body_base, &o);
   CHECK(r.cur.attach > 0.0f && r.cur.attach < 0.5f);
 }
 
@@ -4801,10 +4802,100 @@ static int trace_replay(const char *path) {
   return 0;
 }
 
+/* Characters: the table's data, George's landing roll (tricks bail,
+ * ollies don't), the choice through the title screen and the save. */
+static void test_characters(void) {
+  int odd = 0;
+  for (int c = 0; c < CHARACTER_COUNT; c++) {
+    const character_t *ch = &k_characters[c];
+    CHECK(ch->name && ch->name[0]);
+    for (int i = 0; i < RIG_PARTS; i++)
+      CHECK(ch->part[i] && ch->part[i]->n_verts <= R_MAX_VERTS);
+    CHECK(ch->land_chance > 0.0f && ch->land_chance <= 1.0f);
+    if (ch->land_chance < 1.0f) {
+      odd++;
+      CHECK(!strcmp(ch->name, "GEORGE") && ch->bail_drama > 1.0f);
+    }
+  }
+  CHECK(odd == 1);
+
+  /* 1% to land a trick: kickflips bail (BAIL_LUCK) nearly always,
+   * ollies never; with 100% the kickflip lands. */
+  int flip_bails = 0, ollie_bails = 0;
+  for (int i = 0; i < 20; i++) {
+    trick_sim_t m;
+    trick_sim_reset(&m, 4.0f, false);
+    m.sk.rng = 1234u + (uint32_t)i * 7919u;
+    skater_set_rider(&m.sk, 0.01f, 1.5f);
+    CHECK(trick_sim_flick(&m, 2, 7, 0) == TRICK_KICKFLIP);
+    if (m.sk.bails) {
+      flip_bails++;
+      CHECK(m.sk.bail_reason == BAIL_LUCK);
+    }
+    trick_sim_reset(&m, 4.0f, false);
+    m.sk.rng = 1234u + (uint32_t)i * 7919u;
+    skater_set_rider(&m.sk, 0.01f, 1.5f);
+    CHECK(trick_sim_flick(&m, 2, 8, 0) == TRICK_OLLIE);
+    ollie_bails += (int)m.sk.bails;
+  }
+  printf("characters: 1%% rider, kickflips bailed %d of 20, ollies %d of 20\n",
+         flip_bails, ollie_bails);
+  CHECK(flip_bails >= 18 && ollie_bails == 0);
+  {
+    trick_sim_t m;
+    trick_sim_reset(&m, 4.0f, false);
+    CHECK(trick_sim_flick(&m, 2, 7, 0) == TRICK_KICKFLIP && m.sk.bails == 0);
+    /* Kept through a respawn, back to 1 on a reset. */
+    skater_set_rider(&m.sk, 0.5f, 1.2f);
+    skater_respawn(&m.sk);
+    CHECK(m.sk.land_chance == 0.5f && m.sk.bail_drama == 1.2f);
+    skater_reset(&m.sk, 0.0f, 0.0f, 0.0f);
+    CHECK(m.sk.land_chance == 1.0f && m.sk.bail_drama == 1.0f);
+  }
+
+  /* Title -> CHARACTERS (third item), RIGHT twice, OK: chosen, saved;
+   * then RIGHT and BACK: unchanged. */
+  (game_init)(0); /* the real one: at the title */
+  game_set_camcorder(false);
+  const buttons_t keys[] = {0, BTN_DOWN, BTN_DOWN, BTN_OK};
+  for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+    game_update(keys[i]);
+    game_update(0);
+  }
+  CHECK(game_state() == 5 && game_character() == 0);
+  for (int i = 0; i < 2; i++) {
+    game_update(BTN_RIGHT);
+    game_update(0);
+  }
+  CHECK(game_character() == 2);
+  game_update(BTN_OK);
+  game_update(0);
+  CHECK(game_state() == 0 && game_character() == 2);
+  CHECK(((game_save()->options & SAVE_OPT_CHAR_MASK) >> SAVE_OPT_CHAR_SHIFT) == 2);
+  CHECK(game_save()->options & SAVE_OPT_CAMCORDER);
+  game_update(BTN_OK); /* CHARACTERS is still under the cursor */
+  game_update(0);
+  game_update(BTN_LEFT);
+  game_update(0);
+  CHECK(game_state() == 5 && game_character() == 1);
+  game_update(BTN_BACK);
+  game_update(0);
+  CHECK(game_state() == 0 && game_character() == 2);
+  /* The choice round-trips through the save record. */
+  save_t sv, back;
+  save_clear(&sv);
+  sv.options = (sv.options & ~SAVE_OPT_CHAR_MASK) | 7u << SAVE_OPT_CHAR_SHIFT;
+  uint8_t buf[SAVE_BYTES];
+  save_encode(&sv, buf);
+  CHECK(save_decode(&back, buf, SAVE_BYTES) && back.options == sv.options);
+  game_debug_character(0);
+}
+
 int main(int argc, char **argv) {
   if (argc > 2 && !strcmp(argv[1], "--trace")) return trace_replay(argv[2]);
   s_only = argc > 1 ? argv[1] : NULL;
   RUN(test_upscale);
+  RUN(test_characters);
   RUN(test_pvs_conservative);
   RUN(test_adaptive_reach);
   RUN(test_fog_thresholds);

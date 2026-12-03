@@ -22,14 +22,10 @@ RAMP_DECK = (190, 186, 176)
 RAMP_SIDE = (110, 108, 104)
 RAIL_BAR = (236, 190, 48)
 RAIL_POST = (70, 74, 84)
-# The skater: an original blocky figure, no reference to any existing game.
+# The skateboard (the riders are tools/gen-characters.py).
 BOARD_DECK = (214, 92, 52)
 BOARD_GRIP = (58, 58, 64)
 BOARD_WHEELS = (232, 226, 206)
-RIDER_PANTS = (52, 64, 100)
-RIDER_SHIRT = (36, 170, 150)
-RIDER_SKIN = (222, 178, 140)
-RIDER_CAP = (250, 204, 44)
 
 
 class Mesh:
@@ -172,70 +168,6 @@ def board():
     return m
 
 
-# The rider, in parts for the skeleton in game/rig.c. Each part is in its
-# own frame with its joint at the origin; limbs hang down -y from the joint
-# and face +x (the rider stands sideways on the board, facing +x, the toe
-# side). Lengths must match the RIG_* constants in game/rig.h.
-THIGH_LEN = 0.38
-SHIN_LEN = 0.36
-UPPER_ARM_LEN = 0.30
-FOREARM_LEN = 0.31
-RIDER_SHOES = (40, 40, 48)
-
-
-def rider_pelvis():
-    """Pelvis, origin at its centre; hip joints at (0, -0.02, +-0.10)."""
-    m = Mesh('rider_pelvis')
-    box(m, -0.11, 0.11, -0.07, 0.07, -0.17, 0.17, RIDER_PANTS)
-    return m
-
-
-def rider_torso():
-    """Torso with head and cap, origin at the waist (pelvis top); shoulders
-    at (0, 0.44, +-0.24). The cap's peak points +x."""
-    m = Mesh('rider_torso')
-    box(m, -0.12, 0.12, 0.0, 0.48, -0.19, 0.19, RIDER_SHIRT, skip=('-y',))
-    box(m, -0.10, 0.10, 0.48, 0.70, -0.10, 0.10, RIDER_SKIN, skip=('-y',))
-    box(m, -0.11, 0.21, 0.66, 0.76, -0.11, 0.11, RIDER_CAP)
-    return m
-
-
-def rider_thigh():
-    m = Mesh('rider_thigh')
-    box(m, -0.075, 0.075, -THIGH_LEN, 0.0, -0.07, 0.07, RIDER_PANTS,
-        skip=('+y',))
-    return m
-
-
-def rider_shin():
-    m = Mesh('rider_shin')
-    box(m, -0.065, 0.065, -SHIN_LEN, 0.02, -0.06, 0.06, RIDER_PANTS,
-        skip=('+y', '-y'))
-    return m
-
-
-def rider_foot():
-    """Shoe, origin at the ankle, sole 0.05 below it, toes toward +x."""
-    m = Mesh('rider_foot')
-    box(m, -0.07, 0.15, -0.05, 0.0, -0.055, 0.055, RIDER_SHOES)
-    return m
-
-
-def rider_upper_arm():
-    m = Mesh('rider_upper_arm')
-    box(m, -0.055, 0.055, -UPPER_ARM_LEN, 0.03, -0.055, 0.055, RIDER_SHIRT,
-        skip=('+y',))
-    return m
-
-
-def rider_forearm():
-    """Forearm and hand, origin at the elbow, hand at -FOREARM_LEN."""
-    m = Mesh('rider_forearm')
-    box(m, -0.045, 0.045, -FOREARM_LEN, 0.0, -0.045, 0.045, RIDER_SKIN,
-        skip=('+y',))
-    return m
-
-
 def marker(name, col):
     """Challenge marker: a diamond 0.5 m across floating 1.6 m up, on a
     thin pole. Origin on the ground."""
@@ -277,9 +209,7 @@ def emit(m):
 
 def main():
     meshes = [cube(), ground_block(), ledge(), quarter_pipe(), rail(),
-              board(), rider_pelvis(), rider_torso(), rider_thigh(),
-              rider_shin(), rider_foot(), rider_upper_arm(), rider_forearm(),
-              marker('marker_open', (255, 196, 40)),
+              board(), marker('marker_open', (255, 196, 40)),
               marker('marker_done', (90, 220, 120))]
     for m in meshes:
         assert len(m.verts) <= 64, m.name  # R_MAX_VERTS

@@ -2,12 +2,15 @@
 
 #include <string.h>
 
+#include "characters.h"
 #include "render/raster.h"
 #include "textures.h"
 
 static uint8_t s_texels[TEX_RAM_BYTES];
 static color_t s_pals[TPAL_COUNT][R_TEX_SHADES][16];
-static r_surftex_t s_tex[TEX_COUNT];
+/* The level's textures, then the characters' (shirt art, faces: all in
+ * flash, palettes pre-darkened by tools/gen-characters.py). */
+static r_surftex_t s_tex[TEX_COUNT + CHAR_TEX_COUNT];
 
 void texcache_init(void) {
   /* Palettes: shade level k is R_TEX_SHADE0 + k R_TEX_SHADE_STEP times
@@ -44,5 +47,6 @@ void texcache_init(void) {
     s_tex[t].hlog2 = d->hlog2;
     s_tex[t].nlev = d->nlev;
   }
-  r_set_surface_textures(s_tex, TEX_COUNT);
+  for (int k = 0; k < CHAR_TEX_COUNT; k++) s_tex[TEX_COUNT + k] = k_char_tex[k];
+  r_set_surface_textures(s_tex, TEX_COUNT + CHAR_TEX_COUNT);
 }

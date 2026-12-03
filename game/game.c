@@ -57,6 +57,7 @@
 #include "camcorder.h"
 #include "camera.h"
 #include "challenge.h"
+#include "characters.h"
 #include "decals.h"
 #include "texcache.h"
 #include "game_debug.h"
@@ -109,9 +110,19 @@ static bool s_no_pvs; /* game_debug_pvs(false) */
 #define TITLE_ORBIT_H 7.0f
 #define TITLE_ORBIT_RATE 0.08f /* rad/s */
 
-typedef enum { ST_TITLE, ST_PLAY, ST_MENU, ST_CARD, ST_FLY } state_t;
+typedef enum { ST_TITLE, ST_PLAY, ST_MENU, ST_CARD, ST_FLY, ST_CHARS } state_t;
 typedef enum { MENU_TITLE, MENU_PAUSE, MENU_CHALLENGES, MENU_TRAVEL } menu_t;
 typedef enum { CARD_INTRO, CARD_FAILED, CARD_FLY } card_t;
+/* Character select: the rider turns on the spot (rad/s) at the city's
+ * PREVIEW_SPAWN, seen from PREVIEW_DIST m away (PREVIEW_ANGLE rad round
+ * from the way the spawn faces: the park behind the rider), PREVIEW_EYE_H
+ * up, looking at PREVIEW_LOOK_H. */
+#define PREVIEW_SPAWN "park"
+#define PREVIEW_SPIN 0.9f
+#define PREVIEW_DIST 3.3f
+#define PREVIEW_ANGLE 4.4f
+#define PREVIEW_EYE_H 1.35f
+#define PREVIEW_LOOK_H 1.1f
 /* How long the "challenge complete" banner shows (s). */
 #define BANNER_TIME 3.5f
 
@@ -144,6 +155,9 @@ static struct {
   save_t save;
   bool save_locked;   /* the stored save is from a newer version */
   bool camcorder;     /* the camcorder filter is on (saved option) */
+  int ch;             /* the chosen character (saved option) */
+  int ch_was;         /* ... when the character screen opened (BACK) */
+  uint32_t ch_t0;     /* ticks when the character screen opened */
   uint32_t rec_ticks; /* ticks of play: the camcorder's timecode */
   uint32_t respawns_seen;
   uint32_t airs_seen;
@@ -164,6 +178,12 @@ static struct {
   uint32_t perf_start; /* start of this frame's first game_update */
 } s;
 
+/* The chosen character's stats on the skater (after skater_reset). */
+static void set_rider(void) {
+  skater_set_rider(&s.sk, k_characters[s.ch].land_chance,
+                   k_characters[s.ch].bail_drama);
+}
+
 /* Free skate from spawn i of level lv: the skater stands there, the camera
  * and rider start afresh, the session score is zero. */
 static void start_session(const level_t *lv, int spawn) {
@@ -172,6 +192,7 @@ static void start_session(const level_t *lv, int spawn) {
   park_set_level(lv);
   const lvl_spawn_t *sp = &lv->spawns[spawn];
   skater_reset(&s.sk, sp->x, sp->z, sp->yaw);
+  set_rider();
   if (sp->y != 0.0f) {
     s.sk.pos.y = sp->y;
     for (int i = 0; i < 2; i++) s.sk.safe_pos[i].y = sp->y;
@@ -195,6 +216,7 @@ static void move_to_spawn(int spawn) {
   const lvl_spawn_t *sp = &s.lv->spawns[spawn];
   uint32_t total = s.tricks.total;
   skater_reset(&s.sk, sp->x, sp->z, sp->yaw);
+  set_rider();
   if (sp->y != 0.0f) {
     s.sk.pos.y = sp->y;
     for (int i = 0; i < 2; i++) s.sk.safe_pos[i].y = sp->y;
@@ -227,6 +249,8 @@ void game_init(uint32_t seed) {
    * of the game starts fresh too, and is left alone. */
   s.save_locked = save_load(&s.save) == SAVE_NEWER;
   s.camcorder = (s.save.options & SAVE_OPT_CAMCORDER) != 0;
+  s.ch = (int)((s.save.options & SAVE_OPT_CHAR_MASK) >> SAVE_OPT_CHAR_SHIFT);
+  if (s.ch >= CHARACTER_COUNT) s.ch = 0;
   s.rec_ticks = 0;
   camfx_init();
   texcache_init();
@@ -245,6 +269,12 @@ void game_init(uint32_t seed) {
 }
 
 void game_set_camcorder(bool on) { s.camcorder = on; }
+
+void game_debug_character(int i) {
+  s.ch = i >= 0 && i < CHARACTER_COUNT ? i : 0;
+  set_rider();
+}
+int game_character(void) { return s.ch; }
 
 bool game_start_level(const char *name) {
   /* "level" or "level:spawn" */
@@ -291,6 +321,7 @@ static int menu_items(const char *items[], int acts[], int max) {
     case MENU_TITLE:
       items[n++] = "SKATE";
       items[n++] = "CHALLENGES";
+      items[n++] = "CHARACTERS";
       items[n++] = "FLY-THROUGH TEST";
       items[n++] = "EXIT";
       break;
@@ -390,6 +421,11 @@ static bool menu_select(void) {
         s.list_parent = MENU_TITLE;
         open_menu(MENU_CHALLENGES);
       } else if (i == 2) {
+        s.state = ST_CHARS;
+        s.ch_was = s.ch;
+        s.ch_t0 = s.ticks;
+        rig_reset(&s.rig);
+      } else if (i == 3) {
         start_fly(&k_level_city);
       } else {
         return false;
@@ -535,6 +571,30 @@ static void update_card(buttons_t pressed) {
       fly_card_keys(pressed);
       break;
   }
+}
+
+/* Character select: LEFT/RIGHT go through them (the rider on show
+ * changes at once), OK keeps the one shown (saved), BACK goes back to the
+ * one chosen before. */
+static void update_chars(buttons_t pressed) {
+  if (pressed & BTN_RIGHT) s.ch = (s.ch + 1) % CHARACTER_COUNT;
+  if (pressed & BTN_LEFT) s.ch = (s.ch + CHARACTER_COUNT - 1) % CHARACTER_COUNT;
+  if (pressed & (BTN_LEFT | BTN_RIGHT)) rig_reset(&s.rig);
+  if (pressed & BTN_OK) {
+    s.save.options = (s.save.options & ~SAVE_OPT_CHAR_MASK) |
+                     (uint32_t)s.ch << SAVE_OPT_CHAR_SHIFT;
+    if (s.ch != s.ch_was) store_save();
+  } else if (pressed & BTN_BACK) {
+    s.ch = s.ch_was;
+  } else {
+    return;
+  }
+  /* Back to the title, its cursor on CHARACTERS; the city's skater takes
+   * the rider's stats. */
+  game_debug_character(s.ch);
+  s.state = ST_TITLE;
+  s.menu = MENU_TITLE;
+  s.cursor = 2;
 }
 
 /* ---------------------------------------------------------------- play */
@@ -797,6 +857,9 @@ static bool update(buttons_t held) {
     case ST_FLY:
       update_fly(pressed);
       return true;
+    case ST_CHARS:
+      update_chars(pressed);
+      return true;
     case ST_PLAY:
       if (pressed & BTN_BACK) {
         open_menu(MENU_PAUSE);
@@ -834,6 +897,7 @@ void game_debug_view(const float eye[3], const float look[3]) {
 }
 void game_debug_place(float x, float y, float z, float yaw) {
   skater_reset(&s.sk, x, z, yaw);
+  set_rider();
   s.sk.pos.y = s.sk.safe_pos[0].y = s.sk.safe_pos[1].y = y;
   s.respawns_seen = s.sk.respawns;
   cam_reset(&s.cam, &s.sk);
@@ -994,6 +1058,17 @@ static void draw_contacts(const level_t *lv, vec3_t eye, float fog_end) {
  * lie on the ground as the roll reaches flat. */
 #define BAIL_PIVOT_H 0.55f /* pivot above the contact point, upright */
 #define BAIL_LIE_H 0.14f   /* ... and lying flat */
+/* The chosen rider's parts, posed (rig_build), in `frame`. */
+static void draw_rider(const mat4_t *frame, const rig_out_t *pose) {
+  const character_t *c = &k_characters[s.ch];
+  for (int i = 0; i < RIG_PARTS; i++) {
+    mat4_t m = m4_mul(frame, &pose->part[i]);
+    r_draw(c->part[i], &m);
+  }
+}
+
+static rig_out_t s_pose; /* ~900 B: kept off Epsilon's shared stack */
+
 static void draw_bail(const skater_t *sk, const rig_out_t *pose) {
   vec3_t bu = sk->board_up, bb = v3_scale(sk->board_fwd, -1.0f);
   mat4_t board = m4_from_basis(v3_cross(bu, bb), bu, bb,
@@ -1012,10 +1087,7 @@ static void draw_bail(const skater_t *sk, const rig_out_t *pose) {
          0.0f));
   mat4_t frame = m4_from_basis(r_right, r_up, r_back,
                                v3_sub(pivot, v3_scale(r_up, BAIL_PIVOT_H)));
-  for (int i = 0; i < RIG_PARTS; i++) {
-    mat4_t m = m4_mul(&frame, &pose->part[i]);
-    r_draw(k_rig_meshes[i], &m);
-  }
+  draw_rider(&frame, pose);
 }
 
 static void draw_skater(const skater_t *sk, const tricks_t *tr,
@@ -1033,14 +1105,14 @@ static void draw_skater(const skater_t *sk, const tricks_t *tr,
     m = m4_mul(&m, &r);
     frame = m4_mul(&frame, &m);
   }
-  static rig_out_t pose; /* ~850 B: kept off Epsilon's shared stack */
-  rig_build(rig, &pose);
+  rig_out_t *const pose = &s_pose;
+  rig_build(rig, &k_characters[s.ch].body, pose);
   if (skater_bailing(sk)) {
-    draw_bail(sk, &pose);
+    draw_bail(sk, pose);
     return;
   }
   board_pose_t p = tricks_board_pose(tr);
-  mat4_t board = m4_mul(&frame, &pose.board);
+  mat4_t board = m4_mul(&frame, &pose->board);
   if (p.flip != 0.0f || p.spin != 0.0f || p.pitch != 0.0f ||
       p.lift != 0.0f) {
     /* T(pivot + lift) * pitch * spin * flip * T(-pivot) */
@@ -1062,10 +1134,19 @@ static void draw_skater(const skater_t *sk, const tricks_t *tr,
     mat4_t t = m4_translate(v3(0.0f, p.tuck, 0.0f));
     body = m4_mul(&body, &t);
   }
-  for (int i = 0; i < RIG_PARTS; i++) {
-    mat4_t m = m4_mul(&body, &pose.part[i]);
-    r_draw(k_rig_meshes[i], &m);
-  }
+  draw_rider(&body, pose);
+}
+
+/* Character select: the rider on a board, turning, standing at `at`. */
+static void draw_preview(vec3_t at) {
+  rig_build(&s.rig, &k_characters[s.ch].body, &s_pose);
+  float a = (float)(s.ticks - s.ch_t0) * (PREVIEW_SPIN * TICK_DT);
+  mat4_t frame = m4_translate(at);
+  mat4_t r = m4_rotate_y(a);
+  frame = m4_mul(&frame, &r);
+  mat4_t board = m4_mul(&frame, &s_pose.board);
+  r_draw(&mesh_board, &board);
+  draw_rider(&frame, &s_pose);
 }
 
 
@@ -1156,7 +1237,18 @@ static void draw_sign_labels(const surface_t *sf) {
 static void render_scene(void) {
   r_camera_t cam;
   bool skater = true;
-  if (s.state == ST_FLY) {
+  vec3_t preview_at = v3(0.0f, 0.0f, 0.0f);
+  if (s.state == ST_CHARS) {
+    /* In the skatepark, the rider in front, the park behind. */
+    int sp_i = level_spawn(s.lv, PREVIEW_SPAWN);
+    const lvl_spawn_t *sp = &s.lv->spawns[sp_i < 0 ? 0 : sp_i];
+    const float yaw = sp->yaw + PREVIEW_ANGLE;
+    preview_at = v3(sp->x, sp->y, sp->z);
+    cam.eye = v3(sp->x - PREVIEW_DIST * m_sinf(yaw), sp->y + PREVIEW_EYE_H,
+                 sp->z - PREVIEW_DIST * m_cosf(yaw));
+    cam.target = v3(sp->x, sp->y + PREVIEW_LOOK_H, sp->z);
+    skater = false;
+  } else if (s.state == ST_FLY) {
     cam.eye = s.fly_eye;
     cam.target = s.fly_look;
   } else if (s.state == ST_TITLE ||
@@ -1194,8 +1286,9 @@ static void render_scene(void) {
   draw_decals(s.lv, cam.eye, cam.fog_end);
   s_n_labels = 0;
   if (s.state == ST_PLAY) find_sign_labels(s.lv, cam.eye);
-  draw_markers(s.lv);
+  if (s.state != ST_CHARS) draw_markers(s.lv);
   if (skater) draw_skater(&s.sk, &s.tricks, &s.rig);
+  if (s.state == ST_CHARS) draw_preview(preview_at);
 }
 
 /* Writes v as decimal into buf; returns the end. */
@@ -1754,6 +1847,33 @@ static void draw_title(const surface_t *sf) {
   draw_menu(sf);
 }
 
+/* Character select: the name big at the top with arrows either side,
+ * which one of how many, a note on any odd stat, the keys. */
+static void draw_chars(const surface_t *sf) {
+  const character_t *c = &k_characters[s.ch];
+  centred_text(sf, 4, "CHOOSE YOUR SKATER", UI_TEXT);
+  const int scale = 3;
+  int w = text_width(c->name) * scale;
+  int x = (FB_W - w) / 2, y = 13;
+  text_draw_scaled(sf, x + 1, y + 1, c->name, UI_BG, scale);
+  text_draw_scaled(sf, x, y, c->name, UI_HI, scale);
+  shadow_text(sf, 6, y + 5, "<", UI_HI);
+  shadow_text(sf, FB_W - 6 - text_width(">"), y + 5, ">", UI_HI);
+  char buf[32], *p = put_uint(buf, (uint32_t)s.ch + 1);
+  *p++ = '/';
+  p = put_uint(p, CHARACTER_COUNT);
+  *p = '\0';
+  centred_text(sf, y + 5 * scale + 3, buf, UI_DIM);
+  if (c->land_chance < 1.0f) {
+    p = put_str(buf, "LANDS ");
+    p = put_uint(p, (uint32_t)(c->land_chance * 100.0f + 0.5f));
+    p = put_str(p, "% OF TRICKS");
+    *p = '\0';
+    centred_text(sf, FB_H - 19, buf, UI_BAD);
+  }
+  centred_text(sf, FB_H - 9, "LEFT/RIGHT  OK: CHOOSE  BACK: CANCEL", UI_DIM);
+}
+
 /* Challenge in progress: name, clock and progress, top left. */
 static void draw_challenge_hud(const surface_t *sf) {
   const lvl_challenge_t *ch = &s.lv->challenges[s.chal.active];
@@ -1885,6 +2005,9 @@ static void emit_band(const surface_t *band_in, void *ctx) {
       break;
     case ST_FLY:
       if (s.fly_done) draw_card(band);
+      break;
+    case ST_CHARS:
+      draw_chars(band);
       break;
     case ST_PLAY:
       draw_sign_labels(band);

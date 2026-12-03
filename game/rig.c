@@ -1,24 +1,16 @@
 #include "rig.h"
 
-#include "meshes.h"
 #include "tuning.h"
 
-const mesh_t *const k_rig_meshes[RIG_PARTS] = {
-    &mesh_rider_pelvis,    &mesh_rider_torso,
-    &mesh_rider_thigh,     &mesh_rider_thigh,
-    &mesh_rider_shin,      &mesh_rider_shin,
-    &mesh_rider_foot,      &mesh_rider_foot,
-    &mesh_rider_upper_arm, &mesh_rider_upper_arm,
-    &mesh_rider_forearm,   &mesh_rider_forearm,
-};
-
-/* Skeleton layout (must match tools/gen-meshes.py). */
-#define HIP_DROP 0.02f    /* hip joints below the pelvis centre */
-#define HIP_HALF 0.10f    /* hip joints either side (z) */
-#define WAIST_UP 0.07f    /* torso origin above the pelvis centre */
-#define SHOULDER_UP 0.44f /* shoulders above the waist */
-#define SHOULDER_HALF 0.24f
+/* The base rider (tools/gen-characters.py THIGH ... NECK_UP). */
+const rig_body_t k_rig_body_base = {RIG_THIGH, RIG_SHIN,  RIG_UPPER_ARM,
+                                    RIG_FOREARM, 0.02f,   0.10f,
+                                    0.07f,     0.44f,     0.24f,
+                                    0.48f};
 #define PELVIS_TWIST 0.7f /* share of the twist taken by the pelvis */
+/* Ankle height standing on the deck: hips are raised or lowered from
+ * here with the legs' length. */
+#define ANKLE_Y 0.16f
 
 #define V(x, y, z) {x, y, z}
 #define NO_GRAB -1, V(0.0f, 0.0f, 0.0f)
@@ -293,31 +285,55 @@ static mat4_t bone(vec3_t from, vec3_t to, vec3_t face) {
   return m4_from_basis(x, y, v3_cross(x, y), from);
 }
 
-void rig_build(const rig_t *r, rig_out_t *out) {
+/* Pelvis and torso frames for a hip position and the pose's turns. */
+static void trunk(const rig_pose_t *p, vec3_t hip, float waist_up,
+                  mat4_t *pelvis, mat4_t *torso) {
+  *pelvis = m4_translate(hip);
+  mat4_t t = m4_rotate_y(p->twist * PELVIS_TWIST);
+  *pelvis = m4_mul(pelvis, &t);
+  *torso = m4_translate(v3(0.0f, waist_up, 0.0f));
+  *torso = m4_mul(pelvis, torso);
+  t = m4_rotate_y(p->twist * (1.0f - PELVIS_TWIST));
+  *torso = m4_mul(torso, &t);
+  t = m4_rotate_z(-p->lean);
+  *torso = m4_mul(torso, &t);
+  t = m4_rotate_x(-p->side);
+  *torso = m4_mul(torso, &t);
+}
+
+void rig_build(const rig_t *r, const rig_body_t *b, rig_out_t *out) {
   const rig_pose_t *p = &r->cur;
+  const rig_body_t *b0 = &k_rig_body_base;
   mat4_t board = board_matrix(p->board_pos, p->board_rot);
 
-  mat4_t pelvis = m4_translate(p->hip);
-  mat4_t t = m4_rotate_y(p->twist * PELVIS_TWIST);
-  pelvis = m4_mul(&pelvis, &t);
+  /* The pose's hips, raised or lowered with the legs' length. */
+  const float leg_k = (b->thigh + b->shin) / (b0->thigh + b0->shin);
+  vec3_t hip = p->hip;
+  hip.y = ANKLE_Y + (p->hip.y - ANKLE_Y) * leg_k;
+  mat4_t pelvis, torso, pelvis0, torso0;
+  trunk(p, hip, b->waist_up, &pelvis, &torso);
+  trunk(p, p->hip, b0->waist_up, &pelvis0, &torso0);
   out->part[RIG_PELVIS] = pelvis;
-  mat4_t torso = m4_translate(v3(0.0f, WAIST_UP, 0.0f));
-  torso = m4_mul(&pelvis, &torso);
-  t = m4_rotate_y(p->twist * (1.0f - PELVIS_TWIST));
-  torso = m4_mul(&torso, &t);
-  t = m4_rotate_z(-p->lean);
-  torso = m4_mul(&torso, &t);
-  t = m4_rotate_x(-p->side);
-  torso = m4_mul(&torso, &t);
   out->part[RIG_TORSO] = torso;
+  mat4_t t = m4_translate(v3(0.0f, b->neck_up, 0.0f));
+  out->part[RIG_HEAD] = m4_mul(&torso, &t);
 
-  /* Arms first: a grabbing hand decides where the board goes. */
+  /* Arms first: a grabbing hand decides where the board goes. A free
+   * hand's target keeps its place relative to the shoulder, scaled with
+   * the arm; a grabbing one goes to the board as it is. */
+  const float arm_k =
+      (b->upper_arm + b->forearm) / (b0->upper_arm + b0->forearm);
   for (int i = 0; i < 2; i++) {
     float s = i ? 1.0f : -1.0f;
-    vec3_t sh = xform(&torso, v3(0.0f, SHOULDER_UP, s * SHOULDER_HALF));
+    vec3_t sh = xform(&torso, v3(0.0f, b->shoulder_up, s * b->shoulder_half));
+    vec3_t sh0 =
+        xform(&torso0, v3(0.0f, b0->shoulder_up, s * b0->shoulder_half));
+    vec3_t target = v3_add(sh, v3_scale(v3_sub(p->hand[i], sh0), arm_k));
+    if (i == p->grab_hand)
+      target = v3_lerp(target, p->hand[i], p->attach);
     vec3_t pole = m4_mul_dir(&torso, v3(-0.6f, -0.4f, s * 0.7f));
     vec3_t elbow, hand;
-    ik(sh, p->hand[i], RIG_UPPER_ARM, RIG_FOREARM, pole, &elbow, &hand);
+    ik(sh, target, b->upper_arm, b->forearm, pole, &elbow, &hand);
     vec3_t face = m4_mul_dir(&torso, v3(1.0f, 0.0f, 0.0f));
     out->part[RIG_UPPER_ARM0 + i] = bone(sh, elbow, face);
     out->part[RIG_FOREARM0 + i] = bone(elbow, hand, face);
@@ -338,12 +354,12 @@ void rig_build(const rig_t *r, rig_out_t *out) {
   vec3_t knee_dir = m4_mul_dir(&pelvis, v3(1.0f, 0.0f, 0.0f));
   for (int i = 0; i < 2; i++) {
     float s = i ? 1.0f : -1.0f;
-    vec3_t hip = xform(&pelvis, v3(0.0f, -HIP_DROP, s * HIP_HALF));
+    vec3_t hj = xform(&pelvis, v3(0.0f, -b->hip_drop, s * b->hip_half));
     vec3_t pole = v3_add(knee_dir, v3(0.0f, 0.0f, s * 0.1f));
     vec3_t knee, ankle;
     vec3_t target = v3_add(p->foot[i], v3_scale(shift, 1.0f));
-    ik(hip, target, RIG_THIGH, RIG_SHIN, pole, &knee, &ankle);
-    out->part[RIG_THIGH0 + i] = bone(hip, knee, knee_dir);
+    ik(hj, target, b->thigh, b->shin, pole, &knee, &ankle);
+    out->part[RIG_THIGH0 + i] = bone(hj, knee, knee_dir);
     out->part[RIG_SHIN0 + i] = bone(knee, ankle, knee_dir);
     /* Feet stay flat on the board, at the ankle, turned with the body
      * (pushing: pointing forward). */
