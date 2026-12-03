@@ -1,9 +1,11 @@
 # A challenge from the title screen to completion, as on the calculator:
-# DOWN + OK picks CHALLENGES, DOWN + OK picks STAIR KICKFLIP, OK on its
+# DOWN DOWN + OK picks CHALLENGES, DOWN + OK picks STAIR KICKFLIP, OK on its
 # intro card starts it on the upper tier facing the plaza stairs. Four
 # pushes, a kickflip (2 -> 7) off the top step, landed clean at the
 # bottom: PLAZA STAIRS gap + KICKFLIP = complete (banner, saved). DOWN
 # brakes to a stop before the planter.
+2 DOWN down
+3 DOWN up
 5 DOWN down
 6 DOWN up
 8 OK down

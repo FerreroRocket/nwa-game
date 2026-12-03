@@ -964,7 +964,8 @@
   4.21 -> 4.66 ms a frame (+0.45; ~6 cycles a pixel on 2/3 of them),
   worst camcorder frame 31.7 -> 32.2 (adaptive distance pulled in for
   1898 frames, was 1689). *Characters:* CHARACTERS on the title
-  (third item): the rider turning at the skatepark spawn (markers
+  (second item, above CHALLENGES; the challenge replays take one more
+  DOWN): the rider turning at the skatepark spawn (markers
   hidden), LEFT/RIGHT, OK keeps (saved in `options` bits 8-15, no
   version bump), BACK cancels. Eight riders (ANZU, GEORGE, STEFAN,
   ETHAN, JONNY, ROBERT, ANYA, EDIE) are a data table in

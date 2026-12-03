@@ -320,8 +320,8 @@ static int menu_items(const char *items[], int acts[], int max) {
   switch (s.menu) {
     case MENU_TITLE:
       items[n++] = "SKATE";
-      items[n++] = "CHALLENGES";
       items[n++] = "CHARACTERS";
+      items[n++] = "CHALLENGES";
       items[n++] = "FLY-THROUGH TEST";
       items[n++] = "EXIT";
       break;
@@ -418,13 +418,13 @@ static bool menu_select(void) {
       if (i == 0) {
         start_session(&k_level_city, 0);
       } else if (i == 1) {
-        s.list_parent = MENU_TITLE;
-        open_menu(MENU_CHALLENGES);
-      } else if (i == 2) {
         s.state = ST_CHARS;
         s.ch_was = s.ch;
         s.ch_t0 = s.ticks;
         rig_reset(&s.rig);
+      } else if (i == 2) {
+        s.list_parent = MENU_TITLE;
+        open_menu(MENU_CHALLENGES);
       } else if (i == 3) {
         start_fly(&k_level_city);
       } else {
@@ -512,7 +512,7 @@ static void menu_back(void) {
     case MENU_CHALLENGES: {
       menu_t p = s.list_parent;
       open_menu(p);
-      s.cursor = p == MENU_TITLE ? 1 : pause_item(ACT_CHALLENGES);
+      s.cursor = p == MENU_TITLE ? 2 : pause_item(ACT_CHALLENGES);
       break;
     }
     case MENU_TRAVEL:
@@ -594,7 +594,7 @@ static void update_chars(buttons_t pressed) {
   game_debug_character(s.ch);
   s.state = ST_TITLE;
   s.menu = MENU_TITLE;
-  s.cursor = 2;
+  s.cursor = 1;
 }
 
 /* ---------------------------------------------------------------- play */

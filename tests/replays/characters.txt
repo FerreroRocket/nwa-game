@@ -1,11 +1,9 @@
-# Title -> CHARACTERS (third item): the rider turning in the skatepark,
+# Title -> CHARACTERS (second item): the rider turning in the skatepark,
 # RIGHT through all eight and round to the first, then RIGHT to GEORGE
 # ("LANDS 1% OF TRICKS") and OK: back on the title, cursor on
-# CHARACTERS. UP UP to SKATE, OK: free skate in the city as George. A
+# CHARACTERS. UP to SKATE, OK: free skate in the city as George. A
 # push, then a kickflip: it would land, but his 1% roll fails, so he
 # bails (BAIL_LUCK) with his wilder tumble.
-10 DOWN down
-11 DOWN up
 13 DOWN down
 14 DOWN up
 16 OK down
@@ -30,8 +28,6 @@
 201 RIGHT up
 220 OK down
 221 OK up
-224 UP down
-225 UP up
 227 UP down
 228 UP up
 230 OK down

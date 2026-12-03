@@ -4853,11 +4853,11 @@ static void test_characters(void) {
     CHECK(m.sk.land_chance == 1.0f && m.sk.bail_drama == 1.0f);
   }
 
-  /* Title -> CHARACTERS (third item), RIGHT twice, OK: chosen, saved;
+  /* Title -> CHARACTERS (second item), RIGHT twice, OK: chosen, saved;
    * then RIGHT and BACK: unchanged. */
   (game_init)(0); /* the real one: at the title */
   game_set_camcorder(false);
-  const buttons_t keys[] = {0, BTN_DOWN, BTN_DOWN, BTN_OK};
+  const buttons_t keys[] = {0, BTN_DOWN, BTN_OK};
   for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
     game_update(keys[i]);
     game_update(0);

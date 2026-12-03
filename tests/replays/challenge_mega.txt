@@ -3,6 +3,8 @@
 # simplified, the draw distance opened out). Two pushes, then the roll-in,
 # the kicker, an 8 m high air over the 18 m gap, landed on the landing
 # slope: complete.
+2 DOWN down
+3 DOWN up
 5 DOWN down
 6 DOWN up
 8 OK down

@@ -4,6 +4,8 @@
 # air out of the far wall with an indy (0 + 6) held on the way up, let go,
 # land in the transition: ANY GRAB in the ROUND BOWL gap = complete.
 # (Inputs from the controller in tests/test_main.c test_park_challenges.)
+2 DOWN down
+3 DOWN up
 5 DOWN down
 6 DOWN up
 8 OK down
