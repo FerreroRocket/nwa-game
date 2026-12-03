@@ -1036,43 +1036,25 @@
   of riding (was 60 s), about one a minute.
 
 - 2026-12-03: **Ryan** (tenth rider): brownish-blonde short hair, white
-  tee, light jeans. The shirt was asked to show Hatsune Miku; that is a
-  real copyrighted character (against the original-work rule), so it shows
-  an original cartoon idol instead (`ART['idol']`: pink bob, big eyes, a
-  star). He can't skate: new `rider_t.push_bail` (1.0) bails as each push
-  kicks off (BAIL_PUSH, before any speed), and every landing, ollie and
-  lock-on (chances 0) and every drop-in, wall climb and re-entry
-  (trans_bail 1) bails. Test `test_quirk_ryan`; replay `characters`
-  takes one more RIGHT (ten riders), goldens re-recorded. RAM +8 B
-  (130,238), flash 783,132 B binary.
-- 2026-12-03: Ryan survives 1 in 4 push-offs: push_bail 0.75, rolled
-  only for a push kicking off below QUIRK_RIDE_SPEED (from a standstill);
-  once rolling, pushes are safe. Everything else still bails.
-- 2026-12-03: Ryan's **AURA** (new QUIRK_EV_AURA): a 50% roll every 30 s
-  on the board, moving or not (he can barely ride); one that comes up
-  waits until he's on the ground below QUIRK_RIDE_SPEED. For AURA_TIME
-  (4 s) he is held still (velocity zeroed, input ignored, tricks keys
-  masked) and strikes a new pose each AURA_POSE_TIME (1 s): new rig poses
-  AURA_CROSS (arms folded), AURA_POINT (finger to the sky), AURA_HEAD
-  (hands behind the head); "AURA" glows across the top (scale 6, pulsing
-  colour, purple outline). Quirk line "CAN'T SKATE. HAS AURA". Test
-  `test_quirk_aura`: 60 auras in 117 rolls, 4.02 s each, held still,
-  waits while rolling, all three poses, on screen. RAM +8 B.
-- 2026-12-03: **Ryan reworked: prove it, then AURA.** The timed AURA
-  event and its three poses are gone. After each (re)spawn the first push
-  stands 1 in 4 (push_bail 0.75, any speed now), and tricks (landings
-  that roll: tricks, ollies; lock-ons) stand 1 in 4. Once the push and
-  `prove_tricks` (2) tricks have, AURA glows for AURA_TIME (3 s) and his
-  stats in effect become `k_rider_neutral` until the next bail (or quick
-  reset): the respawn restores `skater_t.base`, the character's own.
-  Lifts, teleports, travel and starting a challenge keep the proof;
-  a new session (SKATE, RESTART, a new character) starts unproved. His
-  old auto-bails (every landing, trans_bail 1) are gone: before proving,
-  drop-ins and walls ride normally. Test `test_quirk_ryan`: 103/400
-  push-offs, 103/400 kickflips and ollies, 109/400 lock-ons; 46 of 3000
-  push-ollie-ollie runs prove him (1 in 64 = 46.9); proven he lands every
-  kickflip; AURA on screen, then gone; no AURA on a clock. RAM +80 B
-  (`base`: 130,326 B, 746 B under budget).
+  tee, light jeans. The shirt was asked to show Hatsune Miku, a real
+  copyrighted character (against the original-work rule), so it shows an
+  original cartoon idol (`ART['idol']`: pink bob, big eyes, a star).
+  *Prove it, then AURA* (`rider_t.push_bail` 0.75, `prove_tricks` 2,
+  land/ollie/grind chances 0.25): after each (re)spawn his first push
+  stands 1 in 4 (else BAIL_PUSH as the kick starts) and his tricks
+  (landings that roll, lock-ons) 1 in 4; once the push and two tricks
+  have, "AURA" glows across the top for AURA_TIME (3 s) and his stats in
+  effect become `k_rider_neutral` until the next bail or quick reset, whose
+  respawn restores `skater_t.base`. Lifts, teleports, travel and starting
+  a challenge keep the proof; a new session starts unproved. (Tried and
+  replaced the same day: bailing on every push and landing, then a timed
+  AURA every 30 s with three standing poses.) Test `test_quirk_ryan`:
+  103/400 first pushes, 103/400 kickflips and ollies, 109/400 lock-ons;
+  46 of 3000 push-ollie-ollie runs prove him (1 in 64 = 46.9); proven he
+  lands every kickflip; AURA on screen, then gone; the proof survives a
+  challenge start. Replay `characters` takes one more RIGHT (ten riders).
+  RAM 130,230 -> 130,326 B (746 B under budget; `base` is 72 B), flash
+  783,584 B binary.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
