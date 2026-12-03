@@ -62,6 +62,7 @@ typedef enum {
   BAIL_SHAKY,   /* a transition the rider's trans_bail roll failed */
   BAIL_FALL,    /* a random fall while rolling (QUIRK_EV_FALL) */
   BAIL_ASLEEP,  /* asleep: rolled into something or to a stop */
+  BAIL_PUSH,    /* fell pushing off (rider_t.push_bail) */
   BAIL_CRASHOUT, /* QUIRK_EV_CRASHOUT: stopped, threw the board */
 } bail_reason_t;
 
@@ -87,6 +88,7 @@ typedef struct {
                          ramp's wall, a re-entry landing, a drop-in */
   float ollie_max_pop; /* > 0: an ollie popped faster (m/s) always bails
                           on landing */
+  float push_bail;    /* bail chance as each push kicks off */
   float pop_height;   /* x pop height (the pop speed x its square root) */
   float push_speed;   /* x PUSH_MAX_SPEED */
   float pump_speed;   /* x PUMP_TOP_SPEED */

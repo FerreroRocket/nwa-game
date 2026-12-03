@@ -1035,6 +1035,17 @@
 - 2026-12-03: George crashes out twice as often: a 50% roll every 30 s
   of riding (was 60 s), about one a minute.
 
+- 2026-12-03: **Ryan** (tenth rider): brownish-blonde short hair, white
+  tee, light jeans. The shirt was asked to show Hatsune Miku; that is a
+  real copyrighted character (against the original-work rule), so it shows
+  an original cartoon idol instead (`ART['idol']`: pink bob, big eyes, a
+  star). He can't skate: new `rider_t.push_bail` (1.0) bails as each push
+  kicks off (BAIL_PUSH, before any speed), and every landing, ollie and
+  lock-on (chances 0) and every drop-in, wall climb and re-entry
+  (trans_bail 1) bails. Test `test_quirk_ryan`; replay `characters`
+  takes one more RIGHT (ten riders), goldens re-recorded. RAM +8 B
+  (130,238), flash 783,132 B binary.
+
 ## Milestone 7 audit (2026-12-01) and to-dos
 
 Frame times are estimates (`tests/bench.c`, calibrated on one N0120
@@ -1349,6 +1360,8 @@ To do:
   - ANYA: BIG BOWL SESSION failed on 20 of 24 seeds (15% per transition
     event); others fail sometimes.
   - ETHAN: BIG BOWL SESSION failed on 9 of 24 seeds (falls after 10 s).
+  - RYAN: every challenge is impossible (he falls on every push, landing,
+    lock-on and drop-in); with QUIRKS OFF he rides like anyone.
   - STEFAN, JONNY, EDIE, MCSHANE: every bot passes. Edie can clear gaps
     with flip tricks instead of ollies.
 - Quirk caveats: a crashout or nap that comes up mid-air or mid-grind

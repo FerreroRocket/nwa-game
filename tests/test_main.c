@@ -4932,9 +4932,9 @@ static void halfpipe_pass(const rider_t *r, uint32_t seed, bool *climb_bail,
   park_set_level(&k_level_lab);
 }
 
-/* The table: nine riders, each with a quirk line; their stats as asked. */
+/* The table: ten riders, each with a quirk line; their stats as asked. */
 static void test_character_data(void) {
-  CHECK(CHARACTER_COUNT == 9);
+  CHECK(CHARACTER_COUNT == 10);
   for (int c = 0; c < CHARACTER_COUNT; c++) {
     const character_t *ch = &k_characters[c];
     CHECK(ch->name && ch->name[0] && ch->quirk && ch->quirk[0]);
@@ -4942,7 +4942,7 @@ static void test_character_data(void) {
     for (int i = 0; i < RIG_PARTS; i++)
       CHECK(ch->part[i] && ch->part[i]->n_verts <= R_MAX_VERTS);
     const rider_t *r = &ch->rider;
-    CHECK(r->land_chance > 0.0f && r->land_chance <= 1.0f);
+    CHECK(r->land_chance >= 0.0f && r->land_chance <= 1.0f); /* Ryan: 0 */
     CHECK(r->bail_drama >= 1.0f && r->bail_slide >= 1.0f);
     CHECK(memcmp(r, &k_rider_neutral, sizeof *r) != 0); /* all have one */
   }
@@ -4973,6 +4973,11 @@ static void test_character_data(void) {
   CHECK(r->push_speed == 1.5f && r->pump_speed == 1.5f);
   CHECK(k_characters[character_named("MCSHANE")].height > 1.05f);
   /* McShane is otherwise neutral: no downsides. */
+  r = rider_of("RYAN");
+  CHECK(r->push_bail == 1.0f && r->land_chance == 0.0f &&
+        r->ollie_chance == 0.0f && r->grind_chance == 0.0f &&
+        r->trans_bail == 1.0f);
+  r = rider_of("MCSHANE");
   rider_t mc = *r;
   mc.push_speed = mc.pump_speed = 1.0f;
   CHECK(!memcmp(&mc, &k_rider_neutral, sizeof mc));
@@ -5274,6 +5279,42 @@ static void test_quirk_event_details(void) {
         sk.wall_hits > 0);
 }
 
+/* Ryan can't skate: every push from a standstill bails as it kicks off,
+ * before he gets going; an ollie and a kickflip both bail on landing.
+ * With the neutral rider the same pushes get him rolling. */
+static void test_quirk_ryan(void) {
+  for (int k = 0; k < 2; k++) {
+    const rider_t *r = k ? &k_rider_neutral : rider_of("RYAN");
+    skater_t sk;
+    memset(&sk, 0, sizeof sk);
+    park_set_level(&k_level_lab);
+    skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+    skater_set_rider(&sk, r);
+    float top = 0.0f;
+    int t = 0;
+    for (; t < 2 * TICK_HZ && !skater_bailing(&sk); t++) {
+      skater_step(&sk, inp(true, false, false, false));
+      if (skater_speed(&sk) > top) top = skater_speed(&sk);
+    }
+    if (k) {
+      CHECK(!skater_bailing(&sk) && top > 3.0f);
+    } else {
+      CHECK(skater_bailing(&sk) && sk.bail_reason == BAIL_PUSH);
+      CHECK(t * TICK_DT <= PUSH_STEP_TIME + 2.0f * TICK_DT && top < 0.5f);
+    }
+  }
+  bail_reason_t why = BAIL_NONE;
+  CHECK(flicks_landed(rider_of("RYAN"), 2, 8, 20, &why) == 0 &&
+        why == BAIL_LUCK);
+  CHECK(flicks_landed(rider_of("RYAN"), 2, 7, 20, &why) == 0);
+  /* and he never locks onto a rail and stays on */
+  trick_sim_t m;
+  grind_sim_reset(&m, 4.1f, 0.66f, v3(0.0f, 0.0f, -5.0f), 0.0f, false);
+  skater_set_rider(&m.sk, rider_of("RYAN"));
+  grind_sim_lock(&m, 0);
+  CHECK(skater_bailing(&m.sk) && m.sk.bail_reason == BAIL_LUCK);
+}
+
 /* QUIRKS OFF: every character rides the neutral rider, so whoever is
  * chosen every challenge plays as the challenge tests (run with quirks
  * off) proved. ON: the table's. The option: on by default, saved from
@@ -5417,14 +5458,14 @@ static void test_characters(void) {
   game_update(BTN_BACK);
   game_update(0);
   CHECK(game_state() == 0 && game_character() == 2);
-  /* LEFT from the first wraps to the last (McShane). */
+  /* LEFT from the first wraps to the last (Ryan). */
   game_debug_character(0);
   game_update(BTN_OK);
   game_update(0);
   game_update(BTN_LEFT);
   game_update(0);
   CHECK(game_character() == CHARACTER_COUNT - 1);
-  CHECK(!strcmp(k_characters[CHARACTER_COUNT - 1].name, "MCSHANE"));
+  CHECK(!strcmp(k_characters[CHARACTER_COUNT - 1].name, "RYAN"));
   game_update(BTN_BACK);
   game_update(0);
   /* The choice round-trips through the save record. */
@@ -5452,6 +5493,7 @@ int main(int argc, char **argv) {
   RUN(test_quirk_transitions);
   RUN(test_quirk_events);
   RUN(test_quirk_event_details);
+  RUN(test_quirk_ryan);
   RUN(test_quirk_screens);
   RUN(test_pvs_conservative);
   RUN(test_adaptive_reach);

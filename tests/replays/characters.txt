@@ -1,5 +1,5 @@
 # Title -> CHARACTERS (second item): the rider turning in the skatepark,
-# quirks off (replays start with them off). RIGHT through all nine and
+# quirks off (replays start with them off). RIGHT through all ten and
 # round to the first, then RIGHT to GEORGE and UP: quirks on, his line
 # shows ("LANDS 1 IN 4 TRICKS. CRASHES OUT"). OK: back on the title,
 # cursor on CHARACTERS. UP to SKATE, OK: free skate in the city as
@@ -30,6 +30,8 @@ seed 1
 201 RIGHT up
 220 RIGHT down
 221 RIGHT up
+230 RIGHT down
+231 RIGHT up
 240 UP down
 241 UP up
 260 OK down

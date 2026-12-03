@@ -47,7 +47,8 @@ WHITE_SOLE = (232, 230, 222)
 #   game/tuning.h, "Quirks"). QUIRKS OFF in the game gives everyone
 #   NEUTRAL. quirk: one short line for the character screen.
 NEUTRAL = dict(land_chance=1.0, ollie_chance=1.0, grind_chance=1.0,
-               trans_bail=0.0, ollie_max_pop=0.0, pop_height=1.0,
+               trans_bail=0.0, ollie_max_pop=0.0, push_bail=0.0,
+               pop_height=1.0,
                push_speed=1.0, pump_speed=1.0, carve=1.0, spin=1.0,
                land_limit=1.0, bail_drama=1.0, bail_slide=1.0,
                event='NONE', event_every=0.0, event_chance=0.0)
@@ -123,6 +124,15 @@ CHARACTERS = [
          shoes=((44, 44, 50), WHITE_SOLE),
          accessories=[], quirks=dict(push_speed=1.5, pump_speed=1.5),
          quirk="FAST. NO DOWNSIDES"),
+    dict(name='RYAN', height=1.02, legs=1.0, arms=1.0, torso=1.0, width=1.0,
+         hair=dict(style='short', colour=(170, 136, 86)), hat=None,
+         top=dict(type='tee', colour=(238, 238, 234), front='idol', back=None),
+         trousers=dict(fit='slim', colour=LIGHT_JEANS),
+         shoes=((210, 210, 206), (120, 120, 124)),
+         accessories=[], quirks=dict(
+             push_bail=1.0, land_chance=0.0, ollie_chance=0.0,
+             grind_chance=0.0, trans_bail=1.0),
+         quirk="CAN'T SKATE. FALLS PUSHING OFF"),
 ]
 
 HAT_STRAW = (212, 188, 126)
@@ -199,6 +209,28 @@ ART = {
         '........g.......',
         '.......gg.......',
         '........g.......',
+        '................',
+    ]),
+    # Ryan, front of a white tee: an original cartoon idol (a girl with a
+    # pink bob, big eyes and a yellow star), drawn for this game.
+    'idol': (16, 16, {'p': (236, 110, 160), 'k': (50, 40, 60),
+                      's': (246, 214, 186), 'y': (250, 210, 60),
+                      'b': (90, 140, 220)}, [
+        '................',
+        '.....pppppp.....',
+        '....pppppppp..y.',
+        '...pppppppppp.yy',
+        '...ppssssssppy..',
+        '...pssssssssp...',
+        '...pskbsskbsp...',
+        '...pskksskksp...',
+        '...pssssssssp...',
+        '....ssskksss....',
+        '.....ssssss.....',
+        '......bbbb......',
+        '....bbbbbbbb....',
+        '...bbbbbbbbbb...',
+        '................',
         '................',
     ]),
     # Everyone's face (front of the head): eyes and a mouth. The hair
