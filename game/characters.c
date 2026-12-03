@@ -4327,7 +4327,7 @@ const character_t k_characters[CHARACTER_COUNT] = {
      {.land_chance = 0.0f, .ollie_chance = 0.0f, .grind_chance = 0.0f, .trans_bail = 1.0f,
       .ollie_max_pop = 0.0f, .push_bail = 0.75f, .pop_height = 1.0f, .push_speed = 1.0f,
       .pump_speed = 1.0f, .carve = 1.0f, .spin = 1.0f, .land_limit = 1.0f,
-      .bail_drama = 1.0f, .bail_slide = 1.0f, .event = QUIRK_EV_NONE, .event_every = 0.0f,
-      .event_chance = 0.0f},
-     "CAN'T SKATE. 1 IN 4 PUSH-OFFS STAND", 1.02f},
+      .bail_drama = 1.0f, .bail_slide = 1.0f, .event = QUIRK_EV_AURA, .event_every = 30.0f,
+      .event_chance = 0.5f},
+     "CAN'T SKATE. HAS AURA", 1.02f},
 };

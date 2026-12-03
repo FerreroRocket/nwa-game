@@ -118,6 +118,8 @@ typedef enum { MENU_TITLE, MENU_PAUSE, MENU_CHALLENGES, MENU_TRAVEL } menu_t;
 typedef enum { CARD_INTRO, CARD_FAILED, CARD_FLY } card_t;
 /* Asleep (QUIRK_EV_SLEEP): the cross-fade into the slump is slow. */
 #define SLUMP_BLEND_TIME 0.5f
+/* AURA: the snap into each pose. */
+#define AURA_BLEND_TIME 0.15f
 /* Character select: the rider turns on the spot (rad/s) at the city's
  * PREVIEW_SPAWN, seen from PREVIEW_DIST m away (PREVIEW_ANGLE rad round
  * from the way the spawn faces: the park behind the rider), PREVIEW_EYE_H
@@ -640,6 +642,10 @@ static void update_rig(void) {
   } else if (skater_asleep(sk)) {
     target = POSE_SLUMP;
     blend = SLUMP_BLEND_TIME;
+  } else if (skater_aura(sk)) { /* a new pose every AURA_POSE_TIME */
+    int k = (int)((AURA_TIME - sk->aura_t) / AURA_POSE_TIME);
+    target = POSE_AURA_CROSS + k % 3;
+    blend = AURA_BLEND_TIME;
   } else if (tr->ride_id >= 0) {
     target = k_tricks[tr->ride_id].pose;
   } else if (sk->grind >= 0) {
@@ -768,7 +774,8 @@ static void update_play(buttons_t held, buttons_t pressed) {
   in.brake = (held & BTN_DOWN) != 0;
   if (pressed & BTN_EXE) skater_respawn(&s.sk);
   /* Asleep, the trick keys do nothing (the skater ignores the rest). */
-  tricks_input(&s.tricks, &s.sk, skater_asleep(&s.sk) ? 0 : held, &in);
+  tricks_input(&s.tricks, &s.sk,
+               skater_asleep(&s.sk) || skater_aura(&s.sk) ? 0 : held, &in);
   skater_step(&s.sk, in);
   tricks_after_step(&s.tricks, &s.sk);
   if (s.sk.respawns != s.respawns_seen) {
@@ -1940,6 +1947,20 @@ static void draw_crashout(const surface_t *sf) {
   text_draw_scaled(sf, x, y, word, RGB565(255, 60, 40), scale);
 }
 
+/* AURA: the word, big, glowing, across the top (its colour pulses). */
+static void draw_aura(const surface_t *sf) {
+  static const char *const word = "AURA";
+  const int scale = 6;
+  const int w = text_width(word) * scale, x = (FB_W - w) / 2, y = 10;
+  static const color_t glow[4] = {RGB565(190, 120, 255), RGB565(230, 160, 255),
+                                  RGB565(255, 220, 120), RGB565(230, 160, 255)};
+  const color_t c = glow[s.ticks / 8u % 4u];
+  for (int d = 0; d < 4; d++) /* a soft outline: the glow */
+    text_draw_scaled(sf, x + (d & 1 ? 2 : -2), y + (d & 2 ? 2 : -2), word,
+                     RGB565(70, 30, 110), scale);
+  text_draw_scaled(sf, x, y, word, c, scale);
+}
+
 /* Character select: the name big at the top with arrows either side,
  * which one of how many, its quirk (or QUIRKS OFF), the keys. */
 static void draw_chars(const surface_t *sf) {
@@ -2111,6 +2132,7 @@ static void emit_band(const surface_t *band_in, void *ctx) {
       if (s.banner_t > 0.0f) draw_banner(band);
       if (s.lift >= 0) centred_text(band, FB_H - 20, "GOING UP...", UI_HI);
       if (skater_asleep(&s.sk)) draw_sleep(band);
+      if (skater_aura(&s.sk)) draw_aura(band);
       if (skater_bailing(&s.sk) && s.sk.bail_reason == BAIL_CRASHOUT)
         draw_crashout(band);
       break;

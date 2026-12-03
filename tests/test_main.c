@@ -5324,6 +5324,105 @@ static void test_quirk_ryan(void) {
   CHECK(skater_bailing(&m.sk) && m.sk.bail_reason == BAIL_LUCK);
 }
 
+/* Ryan's AURA: standing about, a 50% roll every 30 s; each lasts
+ * AURA_TIME, held still whatever is pressed; in the game the rider cycles
+ * through the three poses and AURA glows across the top. */
+static void test_quirk_aura(void) {
+  const rider_t *r = rider_of("RYAN");
+  CHECK(r->event == QUIRK_EV_AURA && r->event_every == 30.0f &&
+        r->event_chance == 0.5f);
+  park_set_level(&k_level_lab);
+  skater_t sk;
+  memset(&sk, 0, sizeof sk);
+  sk.rng = 0xA0BAu;
+  skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+  skater_set_rider(&sk, r);
+  int auras = 0;
+  float free_t = 0.0f, aura_s = 0.0f;
+  bool was = false;
+  for (int i = 0; i < 100 * 30 * TICK_HZ * 5 / 4; i++) {
+    skater_step(&sk, inp(false, false, false, false));
+    if (skater_aura(&sk)) aura_s += TICK_DT;
+    else free_t += TICK_DT;
+    if (skater_aura(&sk) && !was) auras++;
+    was = skater_aura(&sk);
+  }
+  float rolls = free_t / 30.0f;
+  printf("quirks: Ryan's AURA %d times in %.0f rolls (50%%), %.2f s each\n",
+         auras, rolls, aura_s / (auras ? auras : 1));
+  CHECK(auras > (int)(0.5f * rolls) - 17 && auras < (int)(0.5f * rolls) + 17);
+  CHECK(near_eq(aura_s / auras, AURA_TIME, 2.0f * TICK_DT));
+  CHECK(sk.bails == 0);
+
+  /* Held still: rolling slowly into it, then pushing and carving. */
+  rider_t now = *r;
+  now.event_every = 0.1f;
+  now.event_chance = 1.0f;
+  now.push_bail = 0.0f;
+  skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+  skater_set_rider(&sk, &now);
+  sk.vel = v3(0.0f, 0.0f, -0.6f);
+  for (int i = 0; i < 20 && !skater_aura(&sk); i++)
+    skater_step(&sk, inp(false, false, false, false));
+  CHECK(skater_aura(&sk) && skater_speed(&sk) == 0.0f);
+  vec3_t p0 = sk.pos, f0 = sk.fwd;
+  int t = 0;
+  for (; skater_aura(&sk) && t < 10 * TICK_HZ; t++)
+    skater_step(&sk, inp(true, true, false, false));
+  CHECK(v3_length(v3_sub(sk.pos, p0)) < 1e-4f && v3_dot(f0, sk.fwd) > 0.9999f);
+  CHECK(near_eq((float)t * TICK_DT, AURA_TIME, 2.0f * TICK_DT));
+  /* rolling fast it waits until he slows */
+  skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+  skater_set_rider(&sk, &now);
+  sk.vel = v3(0.0f, 0.0f, -3.0f);
+  for (int i = 0; i < TICK_HZ; i++) {
+    sk.pos = v3(12.0f, 0.0f, 20.0f);
+    skater_step(&sk, inp(false, false, false, false));
+    CHECK(!skater_aura(&sk));
+  }
+  CHECK(sk.event_due);
+
+  /* In the game: poses cycle, AURA on screen. */
+  static color_t fb[FB_H][FB_W];
+  title_init(0);
+  game_set_quirks(true);
+  game_debug_character(character_named("RYAN"));
+  CHECK(game_start_level("city"));
+  skater_t *gs = (skater_t *)game_skater(); /* (a test may) */
+  game_frame(0);
+  gs->ride_t = 30.0f - TICK_DT;
+  int tries = 0;
+  while (!skater_aura(gs) && tries++ < 60) {
+    gs->ride_t = 30.0f - TICK_DT;
+    game_frame(0);
+  }
+  CHECK(skater_aura(gs));
+  int seen = 0;
+  for (int f = 0; f < (int)(AURA_TIME * 30.0f) && skater_aura(gs); f++) {
+    int tg = game_rig()->target;
+    if (tg >= POSE_AURA_CROSS && tg <= POSE_AURA_HEAD)
+      seen |= 1 << (tg - POSE_AURA_CROSS);
+    if (f == 10) {
+      CHECK(render_game(fb));
+      int glow = 0;
+      for (int y = 0; y < 50; y++)
+        for (int x = 0; x < FB_W; x++)
+          glow += fb[y][x] == RGB565(70, 30, 110);
+      printf("quirks: AURA on screen, %d glow px\n", glow);
+      CHECK(glow > 100);
+    }
+    game_frame(BTN_OK | BTN_NUM(2));
+  }
+  CHECK(seen == 7 && !skater_aura(gs) && gs->bails == 0);
+  CHECK(render_game(fb));
+  int glow = 0;
+  for (int y = 0; y < 50; y++)
+    for (int x = 0; x < FB_W; x++) glow += fb[y][x] == RGB565(70, 30, 110);
+  CHECK(glow == 0);
+  game_debug_character(0);
+  park_set_level(&k_level_lab);
+}
+
 /* QUIRKS OFF: every character rides the neutral rider, so whoever is
  * chosen every challenge plays as the challenge tests (run with quirks
  * off) proved. ON: the table's. The option: on by default, saved from
@@ -5503,6 +5602,7 @@ int main(int argc, char **argv) {
   RUN(test_quirk_events);
   RUN(test_quirk_event_details);
   RUN(test_quirk_ryan);
+  RUN(test_quirk_aura);
   RUN(test_quirk_screens);
   RUN(test_pvs_conservative);
   RUN(test_adaptive_reach);

@@ -131,8 +131,9 @@ CHARACTERS = [
          shoes=((210, 210, 206), (120, 120, 124)),
          accessories=[], quirks=dict(
              push_bail=0.75, land_chance=0.0, ollie_chance=0.0,
-             grind_chance=0.0, trans_bail=1.0),
-         quirk="CAN'T SKATE. 1 IN 4 PUSH-OFFS STAND"),
+             grind_chance=0.0, trans_bail=1.0, event='AURA',
+             event_every=30.0, event_chance=0.5),
+         quirk="CAN'T SKATE. HAS AURA"),
 ]
 
 HAT_STRAW = (212, 188, 126)

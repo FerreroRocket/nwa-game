@@ -74,6 +74,8 @@ typedef enum {
   QUIRK_EV_SLEEP,    /* ... of falling asleep: no control, rolls on */
   QUIRK_EV_FALL,     /* rolling: a fall, event_every s apart on average
                         (counted from a respawn) */
+  QUIRK_EV_AURA,     /* every event_every s on the board (moving or not),
+                        event_chance of AURA: held still, striking poses */
 } quirk_event_t;
 
 /* A rider's stats (character.h; QUIRKS OFF: k_rider_neutral for all).
@@ -174,6 +176,7 @@ typedef struct {
   float spawn_t;       /* s since the last reset or respawn */
   bool event_due;      /* a roll came up: the event starts when it can */
   float sleep_t;       /* > 0: asleep, s left */
+  float aura_t;        /* > 0: AURA (QUIRK_EV_AURA), s left */
   bool push_was;       /* in.push last tick (pressing OK wakes) */
   bool climbing;       /* riding up a transition (trans_bail rolled) */
   float air_pop;       /* this air's pop speed (m/s; 0: not popped) */
@@ -221,5 +224,7 @@ bool skater_on_surface(const skater_t *sk);
 bool skater_bailing(const skater_t *sk);
 /* Asleep (QUIRK_EV_SLEEP): no control. */
 bool skater_asleep(const skater_t *sk);
+/* AURA (QUIRK_EV_AURA): standing still, no control. */
+bool skater_aura(const skater_t *sk);
 
 #endif

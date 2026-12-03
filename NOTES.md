@@ -1048,6 +1048,16 @@
 - 2026-12-03: Ryan survives 1 in 4 push-offs: push_bail 0.75, rolled
   only for a push kicking off below QUIRK_RIDE_SPEED (from a standstill);
   once rolling, pushes are safe. Everything else still bails.
+- 2026-12-03: Ryan's **AURA** (new QUIRK_EV_AURA): a 50% roll every 30 s
+  on the board, moving or not (he can barely ride); one that comes up
+  waits until he's on the ground below QUIRK_RIDE_SPEED. For AURA_TIME
+  (4 s) he is held still (velocity zeroed, input ignored, tricks keys
+  masked) and strikes a new pose each AURA_POSE_TIME (1 s): new rig poses
+  AURA_CROSS (arms folded), AURA_POINT (finger to the sky), AURA_HEAD
+  (hands behind the head); "AURA" glows across the top (scale 6, pulsing
+  colour, purple outline). Quirk line "CAN'T SKATE. HAS AURA". Test
+  `test_quirk_aura`: 60 auras in 117 rolls, 4.02 s each, held still,
+  waits while rolling, all three poses, on screen. RAM +8 B.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 

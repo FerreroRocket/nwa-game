@@ -144,11 +144,13 @@ void skater_set_rider(skater_t *sk, const rider_t *r) {
   if (!(sk->rider.bail_drama > 0.0f)) sk->rider.bail_drama = 1.0f;
   if (!(sk->rider.bail_slide >= 1.0f)) sk->rider.bail_slide = 1.0f;
   sk->sleep_t = 0.0f;
+  sk->aura_t = 0.0f;
   sk->event_due = false;
   sk->climbing = false;
 }
 
 bool skater_asleep(const skater_t *sk) { return sk->sleep_t > 0.0f; }
+bool skater_aura(const skater_t *sk) { return sk->aura_t > 0.0f; }
 
 bool skater_on_surface(const skater_t *sk) {
   return sk->bail_t < 0.0f && (sk->grounded || sk->grind >= 0);
@@ -289,6 +291,7 @@ static void start_bail(skater_t *sk, bail_reason_t why) {
   sk->body_flip = sk->body_flip_to = 0.0f;
   sk->pump_ref_t = -1.0f;
   sk->sleep_t = 0.0f;
+  sk->aura_t = 0.0f;
   sk->climbing = false;
   /* The board: from where it is, up and off to a random side, spinning
    * about its long axis and up. */
@@ -1048,6 +1051,12 @@ static bool quirk_step(skater_t *sk, skater_input_t *in) {
     if (sk->sleep_t < 0.0f) sk->sleep_t = 0.0f;
     *in = none;
   }
+  if (sk->aura_t > 0.0f) { /* held where he stands */
+    sk->aura_t -= dt;
+    if (sk->aura_t < 0.0f) sk->aura_t = 0.0f;
+    *in = none;
+    if (sk->grounded) sk->vel = v3(0.0f, 0.0f, 0.0f);
+  }
   const float speed = v3_length(sk->vel);
   const bool on_ground = sk->grounded && sk->grind < 0 && !sk->manual;
   if (r->event == QUIRK_EV_CRASHOUT || r->event == QUIRK_EV_SLEEP) {
@@ -1070,6 +1079,22 @@ static bool quirk_step(skater_t *sk, skater_input_t *in) {
         sk->push_t = -1.0f;
         *in = none;
       }
+    }
+  } else if (r->event == QUIRK_EV_AURA) {
+    if (sk->aura_t <= 0.0f) {
+      sk->ride_t += dt;
+      if (sk->ride_t >= r->event_every && r->event_every > 0.0f) {
+        sk->ride_t -= r->event_every;
+        if (happens(sk, r->event_chance)) sk->event_due = true;
+      }
+    }
+    if (sk->event_due && on_ground && speed < QUIRK_RIDE_SPEED &&
+        sk->aura_t <= 0.0f) {
+      sk->event_due = false;
+      sk->aura_t = AURA_TIME;
+      sk->push_t = -1.0f;
+      sk->vel = v3(0.0f, 0.0f, 0.0f);
+      *in = none;
     }
   } else if (r->event == QUIRK_EV_FALL) {
     if (on_ground && speed >= QUIRK_RIDE_SPEED &&
@@ -1118,6 +1143,8 @@ void skater_step(skater_t *sk, skater_input_t in) {
   } else {
     air_step(sk, in, steer);
   }
+  if (sk->aura_t > 0.0f && sk->grounded && sk->bail_t < 0.0f)
+    sk->vel = v3(0.0f, 0.0f, 0.0f); /* not even a slope moves him */
   /* Asleep: rolling into anything, or to a stop, bails. */
   if (sk->sleep_t > 0.0f && sk->bail_t < 0.0f &&
       (sk->wall_hits != hits0 ||
