@@ -1168,6 +1168,24 @@
   binary (+109 KB). All goldens re-recorded (light, sky). Untested on
   the calculator.
 
+- 2026-12-03: **Golden hour, part 2: the rider's shadow** (game.c
+  `rider_shadow_begin`, raster.c `r_draw_shadow`). On flat ground or a
+  flat top below, each rider part and the board cast along the sun onto
+  that plane: the 2D hull of the projected corners (exact for convex
+  parts, a fan of a few triangles) as a shadow overlay, so it darkens only
+  that surface, each pixel once (also where the level's own shadow is);
+  fades out to 4 m up. On slopes and transitions a blob decal square to
+  the surface. The rider is in shade (no shadow, sky light only via
+  `r_set_light_vis`) as far as 3 points on it can't see the sun past the
+  colliders (marched 1 m steps, 48 m). Skipped once the queue holds 60%
+  of `R_MAX_TRIS`. Cost: 46 shadow triangles a frame on average (79 at
+  most; the rider is ~100), ~0.5 ms on the device by the bench's
+  rates (the fly-through bench has no rider: its figures are part 1's,
+  worst 32.1 / average 25.5 ms camcorder on). Play queue peak 1041
+  (unchanged). New test `test_cast_shadow`. RAM 130,684 B (+16), flash
+  910,200 B binary (+2.4 KB). Goldens re-recorded (rider shadows, rider
+  lit by the sky in shade).
+
 ## Milestone 7 audit (2026-12-01) and to-dos
 
 Frame times are estimates (`tests/bench.c`, calibrated on one N0120

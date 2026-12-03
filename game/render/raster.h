@@ -251,6 +251,13 @@ void r_begin(const r_camera_t *cam);
  * prelit ones): 1 (r_begin's) .. 0 (in shadow: ambient only). */
 void r_set_light_vis(float vis);
 void r_draw(const mesh_t *mesh, const mat4_t *model);
+/* A shadow cast along the sun (light_dir) onto the plane y = ground_y:
+ * each corner of the mesh (posed by model) projected there, the outline
+ * (the 2D convex hull, so exact for a convex mesh) drawn as a shadow
+ * overlay (mesh.h MESH_SHADE) of factor k: only on surfaces lying in that
+ * plane, each pixel darkened once (with the level's overlays too). */
+void r_draw_shadow(const mesh_t *mesh, const mat4_t *model, float ground_y,
+                   color_t k);
 /* A decal: the quad corner[0..3] = the texture's top-left, top-right,
  * bottom-right and bottom-left corners (world space), lying on (just off) a
  * surface drawn with r_draw, facing `normal` (unit; seen from behind it

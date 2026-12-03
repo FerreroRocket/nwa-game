@@ -497,6 +497,20 @@
 /* ... and a chunk's overlays are left out once the triangle queue holds
  * this share of R_MAX_TRIS (the rider, props and decals come after). */
 #define SHADOW_QUEUE_MAX 0.6f
+/* The rider's shadow (game.c rider_shadow_begin): on flat ground, each
+ * part and the board cast along the sun, fading out to none
+ * RIDER_SHADOW_FADE_H m up; on slopes and transitions, a blob
+ * RIDER_BLOB_HALF m across each way from the middle. The rider is in shade
+ * (no shadow, sky light only) as far as points RIDER_SUN_H m above the
+ * board can't see the sun past a collider (marched RIDER_SUN_STEP m at a
+ * time, up to RIDER_SUN_DIST m). */
+#define RIDER_SHADOW_FADE_H 4.0f
+#define RIDER_SHADOW_QUEUE_MAX 0.6f /* of R_MAX_TRIS: none past it */
+#define RIDER_BLOB_HALF 0.45f
+#define RIDER_BLOB_K 0.7f /* its strength (of the blob decal's) */
+#define RIDER_SUN_H {0.2f, 0.9f, 1.6f}
+#define RIDER_SUN_STEP 1.0f
+#define RIDER_SUN_DIST 48.0f
 #define CAM_FOVY_DEG 60.0f
 #define CAM_NEAR 0.3f
 /* Textured surfaces (level meshes, game/textures.c) are drawn textured

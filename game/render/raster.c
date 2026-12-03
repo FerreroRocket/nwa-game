@@ -1643,6 +1643,78 @@ void r_draw(const mesh_t *mesh, const mat4_t *model) {
   }
 }
 
+void r_draw_shadow(const mesh_t *mesh, const mat4_t *model, float ground_y,
+                   color_t k) {
+  if (!s_begun || mesh->n_verts > R_MAX_VERTS || mesh->n_verts < 3) return;
+  const vec3_t L = s_to_light;
+  if (L.y < 0.05f) return;
+  const float sx = L.x / L.y, sz = L.z / L.y;
+  /* The projected bounding sphere: stretched by up to 1 / L.y. */
+  const vec4_t cw = m4_mul_point(model, mesh->center);
+  const float ch = cw.y - ground_y;
+  if (sphere_outside(v3(cw.x - sx * ch, ground_y, cw.z - sz * ch),
+                     mesh->radius / L.y))
+    return;
+  s_stats.meshes++;
+  s_stats.verts += mesh->n_verts;
+  /* Projected corners (x, z in s_clip[i].x, .z), sorted by x then z. */
+  const int n = mesh->n_verts;
+  uint8_t ord[R_MAX_VERTS];
+  for (int i = 0; i < n; i++) {
+    const vec4_t w = m4_mul_point(model, mesh->verts[i]);
+    const float h = w.y - ground_y;
+    s_clip[i] = (vec4_t){w.x - sx * h, ground_y, w.z - sz * h, 1.0f};
+    int j = i;
+    for (; j > 0; j--) {
+      const vec4_t *a = &s_clip[ord[j - 1]];
+      if (a->x < s_clip[i].x || (a->x == s_clip[i].x && a->z <= s_clip[i].z))
+        break;
+      ord[j] = ord[j - 1];
+    }
+    ord[j] = (uint8_t)i;
+  }
+  /* Monotone chain: lower hull then upper, as indices. */
+  uint8_t hull[2 * R_MAX_VERTS];
+  int m = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    const int base = m;
+    for (int q = 0; q < n; q++) {
+      const int i = ord[pass ? n - 1 - q : q];
+      while (m >= base + 2) {
+        const vec4_t *a = &s_clip[hull[m - 2]], *b = &s_clip[hull[m - 1]];
+        const float cr = (b->x - a->x) * (s_clip[i].z - a->z) -
+                         (b->z - a->z) * (s_clip[i].x - a->x);
+        if (cr > 0.0f) break;
+        m--;
+      }
+      hull[m++] = (uint8_t)i;
+    }
+    m--; /* the last point starts the other chain */
+  }
+  if (m < 3) return;
+  /* A fan from the first corner, into clip space per triangle. */
+  const color_t lit[3] = {k, k, k};
+  const vec4_t *p0 = &s_clip[hull[0]];
+  const vec4_t c0 = m4_mul_point(&s_vp, v3(p0->x, p0->y, p0->z));
+  const uint8_t o0 = outcode(&c0);
+  vec4_t prev;
+  uint8_t oprev = 0;
+  s_queue_shade = true;
+  for (int t = 1; t < m; t++) {
+    const vec4_t *p = &s_clip[hull[t]];
+    const vec4_t c = m4_mul_point(&s_vp, v3(p->x, p->y, p->z));
+    const uint8_t oc = outcode(&c);
+    if (t >= 2) {
+      s_stats.tris_tested++;
+      if (draw_clipped_v(&c0, &prev, &c, o0, oprev, oc, lit))
+        s_stats.tris_drawn++;
+    }
+    prev = c;
+    oprev = oc;
+  }
+  s_queue_shade = false;
+}
+
 void r_draw_decal(const vec3_t corner[4], vec3_t normal,
                   const r_texture_t *tex, const color_t pal[16],
                   float bright) {

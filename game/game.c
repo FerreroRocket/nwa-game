@@ -1187,13 +1187,116 @@ static void draw_contacts(const level_t *lv, vec3_t eye, float fog_end) {
  * lie on the ground as the roll reaches flat. */
 #define BAIL_PIVOT_H 0.55f /* pivot above the contact point, upright */
 #define BAIL_LIE_H 0.14f   /* ... and lying flat */
+/* The rider's shadow this frame (rider_shadow_begin): each part and the
+ * board cast on the plane y = s_rshadow.y when `cast`. */
+static struct {
+  bool cast;
+  float y;
+  color_t k;
+} s_rshadow;
+
+/* r_draw, and its shadow. */
+static void draw_casting(const mesh_t *m, const mat4_t *model) {
+  r_draw(m, model);
+  if (s_rshadow.cast &&
+      r_stats()->tris_queued <= RIDER_SHADOW_QUEUE_MAX * R_MAX_TRIS)
+    r_draw_shadow(m, model, s_rshadow.y, s_rshadow.k);
+}
+
 /* The chosen rider's parts, posed (rig_build), in `frame`. */
 static void draw_rider(const mat4_t *frame, const rig_out_t *pose) {
   const character_t *c = &k_characters[s.ch];
   for (int i = 0; i < RIG_PARTS; i++) {
     mat4_t m = m4_mul(frame, &pose->part[i]);
-    r_draw(c->part[i], &m);
+    draw_casting(c->part[i], &m);
   }
+}
+
+/* The sun's direction (unit, toward it). */
+static vec3_t to_sun(void) {
+  return v3_normalize(v3(-SUN_DIR_X, -SUN_DIR_Y, -SUN_DIR_Z));
+}
+
+/* How much of the sun reaches the rider at p: the share of points at
+ * RIDER_SUN_H heights that see it past every collider (marched toward it
+ * RIDER_SUN_STEP at a time, RIDER_SUN_DIST far). */
+static float rider_sun(vec3_t p) {
+  static const float k_h[3] = RIDER_SUN_H;
+  const vec3_t L = to_sun();
+  int lit = 0;
+  for (int i = 0; i < 3; i++) {
+    bool open = true;
+    for (float d = RIDER_SUN_STEP; d <= RIDER_SUN_DIST && open; d += RIDER_SUN_STEP)
+      open = !park_solid(v3_add(v3(p.x, p.y + k_h[i], p.z), v3_scale(L, d)), 0.0f);
+    lit += open;
+  }
+  return (float)lit / 3.0f;
+}
+
+/* A shadow overlay's factor (mesh.h MESH_SHADE) for an upward surface:
+ * what's lit by the sun as it is in shade, faded to none as k goes to
+ * 0. */
+static color_t shade_factor(float k) {
+  const float l = to_sun().y;
+  const float amb[3] = {SUN_AMB_R, SUN_AMB_G, SUN_AMB_B};
+  const float sun[3] = {SUN_LIGHT_R, SUN_LIGHT_G, SUN_LIGHT_B};
+  int ch[3];
+  for (int c = 0; c < 3; c++) {
+    const float a = SUN_AMBIENT * amb[c];
+    const float f = a / (a + (1.0f - SUN_AMBIENT) * sun[c] * l);
+    ch[c] = (int)((1.0f - (1.0f - f) * k) * 255.0f + 0.5f);
+  }
+  return RGB565(ch[0], ch[1], ch[2]);
+}
+
+/* The rider's shadow and light, before drawing them: in the sun, a cast
+ * shadow on flat ground or a flat top below (fading out with height,
+ * gone at RIDER_SHADOW_FADE_H), a blob on anything else (slopes,
+ * transitions); in shade, neither and the rider lit by the sky alone. */
+static void rider_shadow_begin(vec3_t pos) {
+  s_rshadow.cast = false;
+  const float vis = rider_sun(pos);
+  r_set_light_vis(vis);
+  if (vis <= 0.0f) return;
+  park_hit_t hits[8];
+  const int n = park_surfaces(v3(pos.x, pos.y + 0.05f, pos.z), hits, 8);
+  int best = -1;
+  for (int i = 0; i < n; i++)
+    if (hits[i].dist >= -0.1f && (best < 0 || hits[i].dist < hits[best].dist))
+      best = i;
+  if (best < 0) return;
+  const park_hit_t *h = &hits[best];
+  const float height = h->dist - 0.05f;
+  float k = 1.0f - (height > 0.0f ? height : 0.0f) / RIDER_SHADOW_FADE_H;
+  if (k <= 0.0f) return;
+  k *= vis;
+  const surf_kind_t kind = park_surface_kind(h->id);
+  if ((kind == SURFK_GROUND || kind == SURFK_FLAT) && h->normal.y > 0.99f) {
+    s_rshadow.cast = true;
+    s_rshadow.y = h->point.y;
+    s_rshadow.k = shade_factor(k);
+    return;
+  }
+  /* A blob on the surface below, square to it. */
+  const vec3_t nrm = h->normal;
+  vec3_t u = v3_cross(nrm, v3(0.0f, 0.0f, 1.0f));
+  if (v3_dot(u, u) < 1e-4f) u = v3_cross(nrm, v3(1.0f, 0.0f, 0.0f));
+  u = v3_scale(v3_normalize(u), RIDER_BLOB_HALF);
+  const vec3_t v = v3_scale(v3_normalize(v3_cross(nrm, u)), RIDER_BLOB_HALF);
+  const vec3_t c = v3_add(h->point, v3_scale(nrm, 0.01f));
+  const vec3_t q[4] = {v3_sub(v3_sub(c, u), v), v3_sub(v3_add(c, u), v),
+                       v3_add(v3_add(c, u), v), v3_add(v3_sub(c, u), v)};
+  if (!r_sphere_visible(c, RIDER_BLOB_HALF * 1.42f)) return;
+  color_t p[16];
+  k *= RIDER_BLOB_K;
+  for (int i = 0; i < 16; i++)
+    p[i] = (color_t)(32 - (int)((float)(32 - (int)k_decal_pal[DPAL_BLOB][i]) * k + 0.5f));
+  r_draw_decal(q, nrm, &k_decal_tex[DTEX_BLOB], p, 1.0f);
+}
+
+static void rider_shadow_end(void) {
+  s_rshadow.cast = false;
+  r_set_light_vis(1.0f);
 }
 
 static rig_out_t s_pose; /* ~900 B: kept off Epsilon's shared stack */
@@ -1203,7 +1306,7 @@ static void draw_bail(const skater_t *sk, const rig_out_t *pose) {
   mat4_t board = m4_from_basis(v3_cross(bu, bb), bu, bb,
                                v3_sub(sk->board_pos,
                                       v3_scale(bu, RIG_BOARD_PIVOT)));
-  r_draw(&mesh_board, &board);
+  draw_casting(&mesh_board, &board);
 
   vec3_t up = sk->up, back = v3_scale(sk->fwd, -1.0f);
   vec3_t right = v3_cross(up, back), axis = sk->bail_axis;
@@ -1256,7 +1359,7 @@ static void draw_skater(const skater_t *sk, const tricks_t *tr,
     m = m4_mul(&m, &r);
     board = m4_mul(&board, &m);
   }
-  r_draw(&mesh_board, &board);
+  draw_casting(&mesh_board, &board);
   mat4_t body = m4_rotate_z(sk->lean * LEAN_ANGLE);
   body = m4_mul(&frame, &body);
   if (p.tuck != 0.0f) {
@@ -1466,7 +1569,9 @@ static void render_scene(void) {
   if (s.state != ST_CHARS) draw_markers(s.lv);
   if (skater) {
     strike_draw(&s_pose);
+    rider_shadow_begin(s.sk.pos);
     draw_skater(&s.sk, &s.tricks, &s.rig);
+    rider_shadow_end();
   }
   if (s.state == ST_CHARS) draw_preview(preview_at);
 }

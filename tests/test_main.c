@@ -1031,6 +1031,71 @@ static void test_prelit_and_shading_lod(void) {
  * with ground still showing through its transparent texels, the darken
  * one to exactly half the ground's channels; one facing away isn't
  * drawn. */
+/* A cast shadow (r_draw_shadow): a cube 1.2..2.8 m up, the sun at 45
+ * degrees from -x, onto the ground (y = 0) with a plate at y = 0.5 in
+ * the shadow's way. Only ground pixels darken, each by the factor
+ * (half), whatever overlaps (drawn twice: the same image); the plate
+ * isn't touched; the shadow lies where the cube's projection is (its
+ * middle x + 2, z 0, darkened; the cube's own x, beside it, isn't). */
+static void test_cast_shadow(void) {
+  static color_t a[FB_H][FB_W], b[FB_H][FB_W], c[FB_H][FB_W];
+  static const vec3_t gv[] = {{-10, 0, -10}, {10, 0, -10}, {10, 0, 10},
+                              {-10, 0, 10}, {2.5f, 0.5f, -0.5f},
+                              {4.5f, 0.5f, -0.5f}, {4.5f, 0.5f, 0.5f},
+                              {2.5f, 0.5f, 0.5f}};
+  static const mesh_tri_t gt[] = {{{0, 2, 1}, RGB565(200, 200, 200)},
+                                  {{0, 3, 2}, RGB565(200, 200, 200)},
+                                  {{4, 6, 5}, RGB565(40, 200, 40)},
+                                  {{4, 7, 6}, RGB565(40, 200, 40)}};
+  const mesh_t ground = {gv, gt, 8, 4, {0, 0, 0}, 15.0f, NULL, 1, NULL, NULL};
+  r_camera_t cam = test_camera();
+  cam.eye = v3(0, 7, 7);
+  cam.target = v3(1.5f, 0, 0);
+  cam.light_dir = v3(1, -1, 0);
+  const mat4_t id = m4_identity(), cube = m4_translate(v3(0, 2, 0));
+  const color_t k = RGB565(128, 128, 128);
+  for (int pass = 0; pass < 3; pass++) {
+    r_begin(&cam);
+    r_draw(&ground, &id);
+    for (int i = 0; i < pass; i++) r_draw_shadow(&mesh_cube, &cube, 0.0f, k);
+    flush(pass == 0 ? a : pass == 1 ? b : c);
+  }
+  CHECK(memcmp(b, c, sizeof b) == 0);
+  int dark = 0, wrong = 0;
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) {
+      if (a[y][x] == b[y][x]) continue;
+      dark++;
+      const color_t want = (color_t)((((200 >> 3) * 16 >> 5) << 11) |
+                                     (((200 >> 2) * 32 >> 6) << 5) |
+                                     ((200 >> 3) * 16 >> 5));
+      if (a[y][x] != RGB565(200, 200, 200) || b[y][x] != want) wrong++;
+    }
+  CHECK(dark > 200 && wrong == 0);
+  /* where: the screen pixels of a small red probe on the ground */
+  static const vec3_t pv[] = {{-0.15f, 0, -0.15f}, {0.15f, 0, -0.15f},
+                              {0.15f, 0, 0.15f}, {-0.15f, 0, 0.15f}};
+  static const mesh_tri_t pt[] = {{{0, 2, 1}, RGB565(255, 0, 0)},
+                                  {{0, 3, 2}, RGB565(255, 0, 0)}};
+  const mesh_t probe = {pv, pt, 4, 2, {0, 0, 0}, 0.25f, NULL, 1, NULL, NULL};
+  for (int at = 0; at < 2; at++) {
+    const mat4_t m = m4_translate(v3(at ? 2.0f : -0.6f, 0.001f, 0));
+    r_begin(&cam);
+    r_draw(&ground, &id);
+    r_draw(&probe, &m);
+    flush(c);
+    int px = -1, py = -1;
+    for (int y = 0; y < FB_H; y++)
+      for (int x = 0; x < FB_W; x++)
+        if (c[y][x] == RGB565(255, 0, 0)) {
+          px = x;
+          py = y;
+        }
+    CHECK(px >= 0);
+    if (px >= 0) CHECK((a[py][px] != b[py][px]) == (at == 1));
+  }
+}
+
 static void test_decals(void) {
   static color_t ref[FB_H][FB_W], fb[FB_H][FB_W], bare[FB_H][FB_W];
   static const vec3_t gv[] = {
@@ -2593,8 +2658,10 @@ static void test_fog_thresholds(void) {
   static const float k_fog[][2] = {{20, 64}, {26, 80}, {40, 150}, {10, 32},
                                    {13, 40}, {0.5f, 3}, {20, 20.5f}};
   for (unsigned i = 0; i < sizeof k_fog / sizeof k_fog[0]; i++) {
-    r_camera_t cam = {v3(0, 2, 0), v3(0, 1, -10), 60.0f, CAM_NEAR,
-                      k_fog[i][0], k_fog[i][1], v3(0, -1, 0), 0.5f, 0, 0.0f};
+    r_camera_t cam = {.eye = v3(0, 2, 0), .target = v3(0, 1, -10),
+                      .fovy_deg = 60.0f, .near = CAM_NEAR,
+                      .fog_start = k_fog[i][0], .fog_end = k_fog[i][1],
+                      .light_dir = v3(0, -1, 0), .ambient = 0.5f};
     r_begin(&cam);
     CHECK(r_debug_fog_mismatches(i + 1, 200000) == 0);
   }
@@ -6374,6 +6441,7 @@ int main(int argc, char **argv) {
   RUN(test_gouraud);
   RUN(test_prelit_and_shading_lod);
   RUN(test_decals);
+  RUN(test_cast_shadow);
   RUN(test_textured_surfaces);
   RUN(test_tex_mips);
   RUN(test_level_decals);
