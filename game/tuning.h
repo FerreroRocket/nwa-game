@@ -100,7 +100,7 @@
 #define LIP_POP_MAX_UP 0.4f
 #define LIP_POP_SCALE 0.4f
 
-/* Auto-pump. There is no pump key: landing back into a transition after
+/* Auto-pump. Landing back into a transition after
  * an air off its vertical lip (with the re-entry helper on) pumps. From
  * that landing (or a drop-in) the energy (v^2/2 + g y) is held for
  * PUMP_REF_TIME s while riding (no friction losses; braking or landing
@@ -118,6 +118,64 @@
 #define PUMP_SKETCHY_Q 0.5f
 #define PUMP_PLAIN_LOSS 0.04f
 #define PUMP_TOP_SPEED 8.0f
+
+/* Pumping: the PUMP_KEY number key (always that key, whichever way the
+ * rider faces), on a curved wall (quarter pipe, half pipe or bowl
+ * transition rising to vertical: not kickers or slopes; park.h
+ * park_pump_wall). There it never starts a manual (held on from
+ * a pump, it can't start one on the flat either, until pressed again).
+ *
+ * A pass is one trip down a wall: it starts at the top (the motion turns
+ * downward on the wall, or landing or dropping in going down) and ends at
+ * the bottom (no longer going down, or off the curve onto the flat).
+ * Held while going down, the key adds energy per kg at
+ *   PUMP_ACCEL q_press g s(n) |dy| f,  s(n) = 2 n.y sqrt(1 - n.y^2),
+ * s the surface's pull shape: 0 on flat and on vertical, 1 at 45 degrees
+ * (a full held descent of a quarter circle of radius r is worth
+ * PUMP_ACCEL g 2r/3, so bigger walls give more a pump). q_press is the
+ * press timing: the time between the top and the press (or how long it
+ * was already held at the top, or before a landing) scored by
+ * pump_timing(): 1 within PUMP_SWEET, falling linearly to 0 at
+ * PUMP_TIMING_ZERO. At the end of the pass the release is scored the same
+ * way (the time between the bottom and letting go, either way round),
+ * and the share of the pass's gain the release missed, (1 - q_release),
+ * is taken back. Holding the key while climbing a wall costs
+ * PUMP_CLIMB_LOSS g s(n) dy. A pass's quality q = q_press q_release;
+ * PUMP_GOOD_Q and up shows PUMP!, PUMP_PERFECT_Q and up PERFECT PUMP.
+ *
+ * No fixed top speed: the gain fades with the height it would carry the
+ * rider above the wall's coping, A = E / g - coping y (metres; none
+ * below the coping): f = 1 / (1 + (A / A_ref)^2), with A_ref =
+ * max(PUMP_FADE_AIR_MIN, PUMP_FADE_AIR_FRAC x wall height) x the rider's
+ * pump_speed^2. Pumped energy isn't added to the auto-pump's held energy
+ * (only a landing sets that), so drag and the plain loss work on it: how
+ * well the passes are timed sets where the speed levels off. The pause
+ * menu's PUMP FADE: OFF drops f (only the losses then slow it). */
+#define PUMP_KEY 2 /* the tail key (a manual off the walls) */
+#define PUMP_ACCEL 1.5f
+#define PUMP_CLIMB_LOSS 0.25f
+#define PUMP_SWEET 0.05f
+#define PUMP_TIMING_ZERO 0.25f
+#define PUMP_GOOD_Q 0.7f
+#define PUMP_PERFECT_Q 0.95f
+#define PUMP_FADE_AIR_MIN 1.5f
+#define PUMP_FADE_AIR_FRAC 1.0f
+#define PUMP_EXTEND_TIME 0.25f /* the legs-extended pose after a pump */
+#define PUMP_POPUP_TIME 0.8f   /* PUMP! on screen */
+
+/* Air pump: PUMP_KEY pressed (not grabbing) no more than AIR_PUMP_WINDOW
+ * s before a re-entry landing and held through it adds AIR_PUMP_BONUS q
+ * to the auto-pump's b (q: 1 pressed within AIR_PUMP_SWEET of touchdown,
+ * falling linearly to 0 at the window; x PUMP_SKETCHY_Q if sketchy) and
+ * lifts its cap to PUMP_TOP_SPEED (1 + AIR_PUMP_CAP_EXTRA q). Pressed
+ * earlier: the plain auto-pump. On an air off a lip, the key pressed when
+ * the predicted time to touchdown (falling back to the takeoff height) is
+ * within the window never starts a flick; nor does the key held as a
+ * pump, unless pressed within FLICK_WINDOW of the flick's second key. */
+#define AIR_PUMP_WINDOW 0.25f
+#define AIR_PUMP_SWEET 0.067f
+#define AIR_PUMP_BONUS 0.06f
+#define AIR_PUMP_CAP_EXTRA 0.10f
 
 /* Airing out: UP held as the board leaves a vertical lip, or pressed
  * within AIR_OUT_WINDOW s of leaving it (not grabbing), turns the re-entry

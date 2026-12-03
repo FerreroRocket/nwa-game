@@ -1144,7 +1144,11 @@ static void sim_reset(sim_t *m, float x, float z, float yaw) {
 }
 
 static skater_input_t inp(bool push, bool left, bool right, bool brake) {
-  skater_input_t in = {push, left, right, brake, 0.0f, false, 0, false, 0, 0.0f, false};
+  skater_input_t in = {0};
+  in.push = push;
+  in.left = left;
+  in.right = right;
+  in.brake = brake;
   return in;
 }
 
@@ -4278,6 +4282,308 @@ static void test_air_out(void) {
   park_set_level(&k_level_lab);
 }
 
+/* Pumping (the 2 key), scripted: across the city half pipe (or the park's
+ * round bowl, through its centre) from its flat at v0 m/s, for `seconds`.
+ * The rider presses 2 `press` s after each pass's top and lets go `late`
+ * s after its bottom (press < 0: never pumps). Air pumps: 2 pressed
+ * `air_lead` s before the predicted touchdown of each lip air (< 0:
+ * none), held until just after landing. air_score as in
+ * transition_session. Returns the highest point of each pass's climb
+ * (peaks[], up to 64) and, in land[], each re-entry landing's speed. */
+typedef struct {
+  float peaks[64];
+  int n_peaks;
+  float land[64];
+  int n_land;
+  float level;   /* mean of the last 4 peaks */
+  int first_land; /* tick of the first landing */
+  skater_t sk;
+} pump_run_t;
+
+static float test_time_to_land(const skater_t *sk) {
+  float vy = sk->vel.y, d = sk->pos.y - sk->takeoff_y;
+  float disc = vy * vy + 2.0f * GRAVITY * d;
+  return disc < 0.0f ? 0.0f : (vy + sqrtf(disc)) / GRAVITY;
+}
+
+static int s_press_tick = -1; /* >= 0: also press 2 at this tick, held to
+                                 the landing */
+static void pump_session(bool bowl, float v0, float seconds, float press,
+                         float late, float air_lead, float air_score,
+                         bool no_fade, pump_run_t *r) {
+  skater_t sk;
+  memset(&sk, 0, sizeof sk);
+  memset(r, 0, sizeof *r);
+  park_set_level(&k_level_city);
+  if (bowl) {
+    skater_reset(&sk, 160.0f, 35.0f, 0.0f);
+    sk.pos.y = -2.0f;
+  } else {
+    skater_reset(&sk, 126.0f, -37.7f, 0.0f);
+  }
+  sk.vel = v3(0.0f, 0.0f, -v0);
+  float top = -99.0f;
+  bool held = false;
+  int after_land = -1;
+  uint32_t pumps = 0;
+  int n = (int)(seconds * TICK_HZ);
+  for (int i = 0; i < n && !sk.bails; i++) {
+    skater_input_t in = inp(false, false, false, false);
+    in.pump_no_fade = no_fade;
+    if (!sk.grounded) in.air_score = air_score;
+    bool want = false;
+    if (press >= 0.0f) {
+      if (sk.pass == 1 && sk.pass_t >= press - 1e-4f) want = true;
+      if (sk.pass == 2 && sk.pass_t < late - 1e-4f) want = true;
+    }
+    if (air_lead >= 0.0f && !sk.grounded && sk.lip_id &&
+        test_time_to_land(&sk) <= air_lead + 1e-4f)
+      want = true;
+    if (i == s_press_tick && !sk.grounded) {
+      want = true;
+      after_land = -2;
+    }
+    if (held && !sk.grounded && sk.lip_id) want = true; /* through it */
+    if (after_land >= 0) {
+      want = want || after_land < 2;
+      after_land++;
+    }
+    held = want;
+    in.pump = want;
+    float vy_was = sk.vel.y;
+    bool was_ground = sk.grounded;
+    skater_step(&sk, in);
+    if (!was_ground && sk.grounded) {
+      after_land = air_lead >= 0.0f || after_land == -2 ? 0 : -1;
+      if (!r->first_land) r->first_land = i;
+    }
+    if (after_land > 4) after_land = -1;
+    if (sk.pos.y > top) top = sk.pos.y;
+    if (vy_was > 0.0f && sk.vel.y <= 0.0f && sk.grounded == was_ground &&
+        sk.grounded) {
+      /* the top of a climb on the ground */
+      if (r->n_peaks < 64) r->peaks[r->n_peaks++] = top;
+      top = -99.0f;
+    } else if (!was_ground && sk.grounded) {
+      if (r->n_peaks < 64) r->peaks[r->n_peaks++] = top;
+      top = -99.0f;
+    }
+    if (sk.pumps != pumps) {
+      pumps = sk.pumps;
+      if (r->n_land < 64) r->land[r->n_land++] = skater_speed(&sk);
+    }
+  }
+  r->level = 0.0f;
+  int k = r->n_peaks < 4 ? r->n_peaks : 4;
+  for (int i = r->n_peaks - k; i < r->n_peaks; i++) r->level += r->peaks[i];
+  if (k) r->level /= (float)k;
+  r->sk = sk;
+  park_set_level(&k_level_lab);
+}
+
+/* Carving a half pipe or bowl with no air: pumping 2 on each downslope
+ * climbs higher pass by pass, up to the coping and past it; not pumping
+ * loses height. Better timing levels off higher; PUMP FADE OFF higher
+ * still. */
+static void test_pump_carve(void) {
+  for (int bowl = 0; bowl < 2; bowl++) {
+    const char *name = bowl ? "round bowl" : "half pipe";
+    const float coping = bowl ? 0.0f : 3.0f;
+    pump_run_t r;
+    pump_session(bowl, 6.0f, 12.0f, -1.0f, 0.0f, -1.0f, 0.0f, false, &r);
+    printf("pump, %s, no pumping: peaks", name);
+    for (int i = 0; i < r.n_peaks && i < 8; i++) printf(" %.2f", r.peaks[i]);
+    printf("\n");
+    CHECK(r.n_peaks >= 3 && r.sk.carve_pumps == 0);
+    for (int i = 1; i < r.n_peaks; i++)
+      CHECK(r.peaks[i] < r.peaks[i - 1] + 1e-3f);
+    float coast_first = r.peaks[0];
+
+    pump_session(bowl, 6.0f, 12.0f, 0.0f, 0.0f, -1.0f, 0.0f, false, &r);
+    printf("pump, %s, perfect pumps: peaks", name);
+    for (int i = 0; i < r.n_peaks && i < 12; i++) printf(" %.2f", r.peaks[i]);
+    printf(" (coping %.1f), %u passes, bails %u\n", coping, r.sk.carve_pumps,
+           r.sk.bails);
+    CHECK(r.sk.bails == 0 && r.sk.carve_pumps >= 4);
+    CHECK(r.peaks[1] > coast_first + 0.1f);
+    /* climbs pass by pass until it's over the coping */
+    int over = -1;
+    for (int i = 0; i < r.n_peaks; i++)
+      if (r.peaks[i] > coping + 0.2f) {
+        over = i;
+        break;
+      }
+    CHECK(over > 0);
+    for (int i = 1; i <= over && over > 0; i++)
+      CHECK(r.peaks[i] > r.peaks[i - 1]);
+
+    /* where it levels off, by timing (s off at both press and release) */
+    static const float k_err[] = {0.0f, 0.08f, 0.12f, 0.17f, 0.3f};
+    float lv[5], lv_nf = 0.0f;
+    printf("pump, %s, levels off at (m above the coping) by timing error:",
+           name);
+    for (int e = 0; e < 5; e++) {
+      pump_session(bowl, 6.0f, 50.0f, k_err[e], k_err[e], -1.0f, 0.0f,
+                   false, &r);
+      lv[e] = r.level - coping;
+      printf(" %.2fs %.2f", k_err[e], lv[e]);
+      CHECK(r.sk.bails == 0);
+    }
+    pump_session(bowl, 6.0f, 50.0f, 0.0f, 0.0f, -1.0f, 0.0f, true, &r);
+    lv_nf = r.level - coping;
+    printf("; fade off, perfect: %.2f, bails %u\n", lv_nf, r.sk.bails);
+    /* perfect: about the wall's height of air (2 m bowl, 3 m half pipe);
+     * a little off: about half that; more off: about the coping; way
+     * off: never gets there */
+    const float wall = bowl ? 2.0f : 3.0f;
+    CHECK(lv[0] > 0.8f * wall && lv[0] < 1.3f * wall);
+    CHECK(lv[1] > 0.3f * wall && lv[1] < 0.7f * wall);
+    CHECK(lv[2] > -0.5f && lv[2] < 0.5f);
+    CHECK(lv[3] < -1.0f && lv[4] < -1.0f);
+    CHECK(lv_nf > lv[0] + 1.0f);
+    CHECK(r.sk.bails == 0);
+  }
+}
+
+/* The air pump: 2 pressed just before a re-entry landing gains more than
+ * the auto-pump alone; pressed too early, exactly the auto-pump; perfect
+ * ones can go a little past the top speed (never more than +10%). */
+static void test_air_pump(void) {
+  for (int bowl = 0; bowl < 2; bowl++) {
+    const char *name = bowl ? "round bowl" : "half pipe";
+    pump_run_t plain, timed, early;
+    pump_session(bowl, 8.5f, 4.0f, -1.0f, 0.0f, -1.0f, 0.0f, false, &plain);
+    /* 2 pressed 2 ticks before touchdown, and 0.5 s before */
+    s_press_tick = plain.first_land - 2;
+    pump_session(bowl, 8.5f, 4.0f, -1.0f, 0.0f, -1.0f, 0.0f, false, &timed);
+    s_press_tick = plain.first_land - 30;
+    pump_session(bowl, 8.5f, 4.0f, -1.0f, 0.0f, -1.0f, 0.0f, false, &early);
+    s_press_tick = -1;
+    printf("air pump, %s: first landing %.3f plain, %.3f timed (%u air "
+           "pumps, PUMP! %d), %.3f early\n",
+           name, plain.land[0], timed.land[0], timed.sk.air_pumps,
+           timed.sk.pump_q >= PUMP_GOOD_Q, early.land[0]);
+    CHECK(plain.n_land >= 1 && timed.n_land >= 1 && early.n_land >= 1);
+    CHECK(timed.land[0] > plain.land[0] + 0.2f);
+    CHECK(timed.sk.air_pumps >= 1 && timed.sk.pump_q >= PUMP_GOOD_Q);
+    CHECK(early.land[0] == plain.land[0] && early.sk.air_pumps == 0);
+    CHECK(timed.sk.bails == 0 && early.sk.bails == 0);
+    /* with a trick each air, perfect air pumps go past the top speed */
+    pump_session(bowl, 8.5f, 30.0f, -1.0f, 0.0f, 0.0f, 200.0f, false, &timed);
+    float best = 0.0f;
+    for (int i = 0; i < timed.n_land; i++)
+      if (timed.land[i] > best) best = timed.land[i];
+    printf("air pump, %s, a trick each air: best landing %.2f (top %.1f, "
+           "+10%% %.2f), bails %u\n",
+           name, best, PUMP_TOP_SPEED,
+           PUMP_TOP_SPEED * (1.0f + AIR_PUMP_CAP_EXTRA), timed.sk.bails);
+    CHECK(timed.sk.bails == 0);
+    CHECK(best > PUMP_TOP_SPEED + 0.2f);
+    CHECK(best < PUMP_TOP_SPEED * (1.0f + AIR_PUMP_CAP_EXTRA) + 0.01f);
+  }
+}
+
+/* Tricks around pumping, with the real key handling (tricks.c): on the
+ * city half pipe. */
+static void pump_trick_reset(trick_sim_t *m, float v0) {
+  memset(m, 0, sizeof *m);
+  park_set_level(&k_level_city);
+  skater_reset(&m->sk, 126.0f, -37.7f, 0.0f);
+  m->sk.vel = v3(0.0f, 0.0f, -v0);
+  tricks_reset(&m->tr, &m->sk);
+}
+
+static void test_pump_tricks(void) {
+  trick_sim_t m;
+  /* Down the wall holding 2 (a pump), then 8: no ollie. */
+  pump_trick_reset(&m, 7.0f);
+  int guard = 0;
+  while (!(m.sk.grounded && m.sk.vel.y < -0.5f && skater_on_wall(&m.sk)) &&
+         guard++ < 400)
+    trick_sim_frames(&m, 0, 1);
+  CHECK(guard < 400);
+  trick_sim_frames(&m, BTN_NUM(2), 9);
+  bool pumped = m.sk.pump_run;
+  trick_sim_frames(&m, 0, 1);
+  trick_sim_frames(&m, BTN_NUM(8), 2);
+  printf("pump then 8: pumped %d, pops %u, combo %d\n", pumped, m.sk.pops,
+         m.tr.combo_n);
+  CHECK(pumped && m.sk.pops == 0 && m.tr.combo_n == 0);
+  /* ... but a quick 2 -> 8 there still pops */
+  pump_trick_reset(&m, 7.0f);
+  guard = 0;
+  while (!(m.sk.grounded && m.sk.vel.y < -0.5f && skater_on_wall(&m.sk)) &&
+         guard++ < 400)
+    trick_sim_frames(&m, 0, 1);
+  trick_sim_frames(&m, BTN_NUM(2), 2);
+  trick_sim_frames(&m, BTN_NUM(8), 2);
+  /* (rolling back down fakie: physical 2 -> 8 is then the nollie) */
+  printf("quick 2 -> 8 on the wall: pops %u, first %s, fakie %d\n",
+         m.sk.pops, m.tr.combo_n ? k_tricks[m.tr.combo[0]].name : "-",
+         m.tr.fakie);
+  CHECK(m.sk.pops == 1 && m.tr.combo_n &&
+        m.tr.combo[0] == (m.tr.fakie ? TRICK_NOLLIE : TRICK_OLLIE));
+
+  /* Holding 2 down the wall and on across the flat: no manual. */
+  pump_trick_reset(&m, 7.0f);
+  guard = 0;
+  while (!(m.sk.grounded && m.sk.vel.y < -0.5f && skater_on_wall(&m.sk)) &&
+         guard++ < 400)
+    trick_sim_frames(&m, 0, 1);
+  bool manual = false;
+  for (int i = 0; i < 40; i++) {
+    trick_sim_frames(&m, BTN_NUM(2), 1);
+    manual |= m.sk.manual != 0;
+  }
+  printf("2 held down the wall and across the flat: manual %d\n", manual);
+  CHECK(!manual);
+
+  /* An air off the lip: 2 then 7 pressed late (within the air pump's
+   * window) starts no trick, and lands clean; the same early in the air
+   * is a kickflip (a nollie heelflip if fakie). */
+  for (int late = 0; late < 2; late++) {
+    pump_trick_reset(&m, 9.0f);
+    guard = 0;
+    while (!(!m.sk.grounded && m.sk.lip_id) && guard++ < 400)
+      trick_sim_frames(&m, 0, 1);
+    float lead = late ? 0.22f : 0.9f;
+    guard = 0;
+    while (test_time_to_land(&m.sk) > lead && !m.sk.grounded &&
+           guard++ < 400)
+      trick_sim_frames(&m, 0, 1);
+    uint32_t landings = m.sk.landings;
+    trick_sim_frames(&m, BTN_NUM(2), 1);
+    trick_sim_frames(&m, BTN_NUM(7), 1);
+    bool started = m.tr.cur >= 0;
+    int id = m.tr.cur;
+    bool fakie = m.tr.fakie;
+    for (int i = 0; i < 90 && m.sk.landings == landings; i++)
+      trick_sim_frames(&m, 0, 1);
+    printf("2 -> 7 %s in a lip air: trick %d, landed %d, bails %u\n",
+           late ? "late" : "early", started, m.sk.landings > landings,
+           m.sk.bails);
+    if (late) {
+      CHECK(!started && m.tr.combo_n == 0 && m.sk.bails == 0);
+      CHECK(m.sk.landings > landings);
+    } else {
+      CHECK(started &&
+            id == (fakie ? TRICK_NOLLIE_HEELFLIP : TRICK_KICKFLIP));
+    }
+  }
+
+  /* A grab (0 + 2) held to the landing still bails. */
+  pump_trick_reset(&m, 9.0f);
+  guard = 0;
+  while (!(!m.sk.grounded && m.sk.lip_id) && guard++ < 400)
+    trick_sim_frames(&m, 0, 1);
+  for (int i = 0; i < 120 && !m.sk.bails && m.sk.landings == 0; i++)
+    trick_sim_frames(&m, BTN_NUM(0) | BTN_NUM(2), 1);
+  printf("tail grab held to the landing: bails %u (%d)\n", m.sk.bails,
+         m.sk.bail_reason);
+  CHECK(m.sk.bails == 1 && m.sk.bail_reason == BAIL_LOOSE);
+  park_set_level(&k_level_lab);
+}
+
 /* Off a jump from a city spawn: `pushes` pushes, then into the air; in
  * the air (frame `t` of it) `air_keys` says what's held. Stops at the
  * first landing (or bail) after the air. Returns the frames in the air;
@@ -5526,6 +5832,23 @@ static void test_quirks_option(void) {
   game_update(0);
   CHECK(game_state() == 0 && game_quirks());
   CHECK(save_load(&sv) == SAVE_OK && !(sv.options & SAVE_OPT_NO_QUIRKS));
+  /* PUMP FADE, just above QUIRKS: on in a fresh save; OK turns it off,
+   * saved. */
+  s_save_len = 0;
+  (game_init)(0);
+  game_update(0);
+  game_update(BTN_OK); /* SKATE */
+  game_frame(BTN_BACK);
+  for (int i = 0; i < 4; i++) {
+    game_frame(0);
+    game_frame(BTN_UP);
+  }
+  game_frame(0);
+  CHECK(s_save_len == 0);
+  game_frame(BTN_OK);
+  CHECK(game_state() == 2);
+  CHECK(save_load(&sv) == SAVE_OK && (sv.options & SAVE_OPT_NO_PUMP_FADE) &&
+        !(sv.options & SAVE_OPT_NO_QUIRKS));
   s_save_len = 0;
   park_set_level(&k_level_lab);
 }
@@ -5724,6 +6047,9 @@ int main(int argc, char **argv) {
   RUN(test_bowl_airs);
   RUN(test_auto_pump);
   RUN(test_air_out);
+  RUN(test_pump_carve);
+  RUN(test_air_pump);
+  RUN(test_pump_tricks);
   RUN(test_lip_ollie);
   RUN(test_spins_and_flips);
   RUN(test_replay_air_control);

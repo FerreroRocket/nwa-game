@@ -171,11 +171,21 @@ void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
   bool on = skater_on_surface(sk), air = !on;
   bool fakie = on ? sk->fakie : tr->fakie;
   bool grab_key = (held & BTN_NUM(0)) != 0;
+  /* PUMP_KEY pumps (always that key, whichever way the rider faces;
+   * tuning.h "Pumping"). Pressed late in a lip air (an air pump), or
+   * held as a pump and not pressed within FLICK_WINDOW, starts no flick. */
+  bool pkey = (held & BTN_NUM(PUMP_KEY)) != 0;
+  if (pkey && !tr->pump_key_was) tr->pump_key_t = 0.0f;
+  else tr->pump_key_t += TICK_DT;
+  tr->pump_key_was = pkey;
+  bool pkey_pumped = sk->pump_late ||
+                     (sk->pump_run && tr->pump_key_t > FLICK_WINDOW + 1e-4f);
   for (int id = 0; id < TRICK_COUNT && !(grab_key && air); id++) {
     const trick_def_t *d = &k_tricks[id];
     if (d->kind != KIND_FLICK) continue;
     int from = fakie ? flick_mirror(d->from) : d->from;
     int to = fakie ? flick_mirror(d->to) : d->to;
+    if (from == PUMP_KEY && pkey_pumped) continue;
     float flick_s;
     if (!flick_gesture(&tr->flick, from, to, &flick_s)) continue;
     if (on) {
@@ -258,6 +268,7 @@ void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
     in->flip = (front ? -1 : 1) * (fakie ? -1 : 1);
   }
   in->air_out = (held & BTN_UP) && !tr->grabbing && !flipping;
+  in->pump = pkey && !grab_key && !tr->grabbing;
 
   /* The points of this air's tricks so far. */
   in->air_score = 0.0f;

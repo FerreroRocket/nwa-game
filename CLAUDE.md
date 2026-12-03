@@ -44,9 +44,10 @@ game/            all game code; platform-independent C11
   save.c         save record (versioned, CRC) via platform_save_read/write
   tuning.h       every physics and camera tuning constant
   skater.c       board physics: push, carve, powerslide, friction, riding
-                 the surfaces, pop, air, landing quality; grind lock-on and
-                 riding, manuals, balance meter, bails (tumble, loose
-                 board, respawn at the last safe spot)
+                 the surfaces, pumping (2), pop, air, landing
+                 quality; grind lock-on and riding, manuals, balance
+                 meter, bails (tumble, loose board, respawn at the last
+                 safe spot)
   flick.c        number pad as a trick stick: history ring + gesture match
   tricks.c       trick table (flicks, grabs, grinds, manuals), board
                  flip/spin + catch, combos across airs/grinds/manuals, score

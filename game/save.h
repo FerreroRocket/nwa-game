@@ -30,6 +30,9 @@ typedef struct {
 /* Quirks (character.h) are off: everyone rides with neutral stats. A
  * clear bit is ON, so saves from before the option have them on. */
 #define SAVE_OPT_NO_QUIRKS (1u << 1)
+/* Pumping never fades (PUMP FADE: OFF; tuning.h). Clear = fades,
+ * the default. */
+#define SAVE_OPT_NO_PUMP_FADE (1u << 2)
 /* Bits 8-15: the chosen character (characters.h; 0 = the first, and any
  * number past the last loads as 0). */
 #define SAVE_OPT_CHAR_SHIFT 8

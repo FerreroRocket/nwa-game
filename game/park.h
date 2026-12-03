@@ -63,6 +63,16 @@ surf_kind_t park_surface_kind(int id);
 /* Transition radius of a quarter pipe or bowl surface (its transition or
  * vert), 0 for anything else. */
 float park_surface_radius(int id);
+/* A curved wall's coping height (world y, at p's place along a sloped
+ * quarter pipe) and its height above its foot, for a quarter pipe or bowl
+ * surface (its transition or vert). False for anything else. */
+bool park_surface_coping(int id, vec3_t p, float *y, float *h);
+/* A curved wall to pump on (tuning.h "Pumping"): a quarter pipe's or
+ * bowl's transition or vert that rises to (nearly) vertical, height at
+ * least PARK_WALL_MIN_H x its radius. Kickers and launch ramps are
+ * not. */
+#define PARK_WALL_MIN_H 0.9f
+bool park_pump_wall(int id);
 
 typedef struct {
   int id;

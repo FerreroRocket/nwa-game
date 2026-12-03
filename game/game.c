@@ -24,12 +24,18 @@
  *          manuals: hold 2 (manual) or 8 (nose manual) on the ground for
  *          0.3 s, or land holding it; LEFT/RIGHT balance; let go to end
  *          it, or flick out of it (2->8 ollie, 2->7 kickflip, ...)
+ *   2      on a curved wall (quarter pipe, half pipe, bowl) pumps
+ *          instead (always the 2 key, either way round): press as the
+ *          rider starts down the wall, let go at the bottom of the curve;
+ *          the better timed, the more speed (PUMP! / PERFECT PUMP).
+ *          Pressed just before landing back into a wall from an air and
+ *          held through it: an air pump (tuning.h, "Pumping")
  *   EXE    quick reset: respawn at the last safe spot
  *   BACK   pause menu: resume, restart, challenges, travel, quit to title
  *   UP     off a vertical lip (held as it leaves, or just after; not
  *          grabbing): air out onto the deck instead of coming back in.
  *          Grabbing in the air: UP frontflip, DOWN backflip (let go of
- *          the grab before landing). There's no pump key: landing back
+ *          the grab before landing). Landing back
  *          into a transition after an air pumps on its own, more for a
  *          trick landed clean (tuning.h, "Auto-pump"). Popping near the
  *          top of a vert wall ollies up along it for a higher air
@@ -39,6 +45,9 @@
  * The pause menu's QUIRKS item turns the characters' quirks on or off
  * (rider_t, skater.h: odd stats, random crashouts, naps and falls; also
  * UP/DOWN on the character screen; on by default, saved).
+ * The pause menu's PUMP FADE item: ON (default, saved), pumping (2)
+ * gains less the higher above the coping it would carry the rider; OFF,
+ * only drag and the landings' losses hold it back.
  * The pause menu's CAMCORDER item turns the camcorder look on or off
  * (camcorder.c: grain, vignette, grade, tracking wobble, scanlines; REC
  * and a timecode on the HUD); on by default, the choice kept in the save.
@@ -161,6 +170,7 @@ static struct {
   bool save_locked;   /* the stored save is from a newer version */
   bool camcorder;     /* the camcorder filter is on (saved option) */
   bool quirks;        /* character quirks are on (saved option) */
+  bool pump_fade;     /* pumping's gain fades (saved option, PUMP FADE) */
   int ch;             /* the chosen character (saved option) */
   int ch_was;         /* ... when the character screen opened (BACK) */
   bool quirks_was;    /* ... and quirks */
@@ -265,6 +275,7 @@ void game_init(uint32_t seed) {
   s.save_locked = save_load(&s.save) == SAVE_NEWER;
   s.camcorder = (s.save.options & SAVE_OPT_CAMCORDER) != 0;
   s.quirks = !(s.save.options & SAVE_OPT_NO_QUIRKS);
+  s.pump_fade = !(s.save.options & SAVE_OPT_NO_PUMP_FADE);
   s.ch = (int)((s.save.options & SAVE_OPT_CHAR_MASK) >> SAVE_OPT_CHAR_SHIFT);
   if (s.ch >= CHARACTER_COUNT) s.ch = 0;
   s.rec_ticks = 0;
@@ -333,6 +344,7 @@ enum {
   ACT_TRAVEL,
   ACT_END,
   ACT_QUIRKS,
+  ACT_PUMP_FADE,
   ACT_CAMCORDER,
   ACT_QUIT
 };
@@ -359,6 +371,8 @@ static int menu_items(const char *items[], int acts[], int max) {
       acts[n] = ACT_CHALLENGES, items[n++] = "CHALLENGES";
       acts[n] = ACT_TRAVEL, items[n++] = "TRAVEL";
       if (s.chal.active >= 0) acts[n] = ACT_END, items[n++] = "END CHALLENGE";
+      acts[n] = ACT_PUMP_FADE;
+      items[n++] = s.pump_fade ? "PUMP FADE: ON" : "PUMP FADE: OFF";
       acts[n] = ACT_QUIRKS;
       items[n++] = s.quirks ? "QUIRKS: ON" : "QUIRKS: OFF";
       acts[n] = ACT_CAMCORDER;
@@ -499,6 +513,12 @@ static bool menu_select(void) {
           if (s.quirks) s.save.options &= ~SAVE_OPT_NO_QUIRKS;
           else s.save.options |= SAVE_OPT_NO_QUIRKS;
           set_rider();
+          store_save();
+          break;
+        case ACT_PUMP_FADE: /* toggles in place */
+          s.pump_fade = !s.pump_fade;
+          if (s.pump_fade) s.save.options &= ~SAVE_OPT_NO_PUMP_FADE;
+          else s.save.options |= SAVE_OPT_NO_PUMP_FADE;
           store_save();
           break;
         case ACT_CAMCORDER: /* toggles in place; the menu stays open */
@@ -654,6 +674,8 @@ static void update_rig(void) {
   } else if (sk->grounded) {
     if (sk->push_t >= 0.0f)
       target = RIG_PUSH;
+    else if (sk->pump_extend_t > 0.0f)
+      target = POSE_EXTEND;
     else if (stick == 2 || stick == 8 || sk->pumping)
       target = POSE_CROUCH;
   } else if (tr->grabbing) {
@@ -773,6 +795,7 @@ static void update_play(buttons_t held, buttons_t pressed) {
   in.left = (held & BTN_LEFT) != 0;
   in.right = (held & BTN_RIGHT) != 0;
   in.brake = (held & BTN_DOWN) != 0;
+  in.pump_no_fade = !s.pump_fade;
   if (pressed & BTN_EXE) skater_respawn(&s.sk);
   /* Asleep, the trick keys do nothing (the skater ignores the rest). */
   tricks_input(&s.tricks, &s.sk,
@@ -1585,6 +1608,10 @@ static void draw_hud(const surface_t *sf) {
                 RGB565(255, 255, 255));
   }
   if (sk->grind >= 0 || (sk->manual && sk->grounded)) draw_meter(sf, sk->bal.x);
+  if (sk->pump_popup_t > 0.0f) /* a well-timed pump, under the combo */
+    centred_text(sf, HUD_POPUP_Y + 26,
+                 sk->pump_q >= PUMP_PERFECT_Q ? "PERFECT PUMP" : "PUMP!",
+                 RGB565(120, 220, 255));
   bool live = tr->combo_open && tr->combo_n;
   if (!live && tr->popup_t <= 0.0f) return;
   bool bail = !live && tr->last_quality == LAND_BAD;

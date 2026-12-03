@@ -103,6 +103,7 @@ void skater_reset(skater_t *sk, float x, float z, float yaw) {
   sk->relock_seg = -1;
   sk->bail_t = -1.0f;
   sk->pump_ref_t = -1.0f;
+  sk->pump_hold_t = -1.0f;
   sk->reentry = true;
   for (int i = 0; i < 2; i++) {
     sk->safe_pos[i] = sk->pos;
@@ -171,6 +172,154 @@ static vec3_t with_speed(vec3_t v, float speed) {
 
 /* Energy per kg at speed v and height y (auto-pump). */
 static float energy(float v, float y) { return 0.5f * v * v + GRAVITY * y; }
+
+/* ------------------------------------------------------- pumping */
+
+/* A curved wall to pump on (tuning.h "Pumping"; not a kicker). */
+static bool is_wall(int id) { return park_pump_wall(id); }
+
+bool skater_on_wall(const skater_t *sk) {
+  return sk->grounded && sk->bail_t < 0.0f && is_wall(sk->surface);
+}
+
+/* A timing error (s, either way) as a score: 1 within `sweet`, falling
+ * linearly to 0 at PUMP_TIMING_ZERO. */
+static float pump_timing(float err, float sweet) {
+  if (err < 0.0f) err = -err;
+  if (err <= sweet) return 1.0f;
+  if (err >= PUMP_TIMING_ZERO) return 0.0f;
+  return 1.0f - (err - sweet) / (PUMP_TIMING_ZERO - sweet);
+}
+
+/* The surface's pull shape: 0 on flat and on vertical, 1 at 45 degrees. */
+static float pump_shape(vec3_t n) {
+  float c = n.y < 0.0f ? 0.0f : n.y > 1.0f ? 1.0f : n.y;
+  return 2.0f * c * m_sqrtf(1.0f - c * c);
+}
+
+/* Adds energy per kg (less if de < 0) to the motion, keeping its line. */
+static void add_energy(skater_t *sk, float de) {
+  float sp = v3_length(sk->vel);
+  float e = 0.5f * sp * sp + de;
+  sk->vel = with_speed(sk->vel, e > 0.0f ? m_sqrtf(2.0f * e) : 0.0f);
+}
+
+/* The gain's fade with the height the energy would carry the rider above
+ * the wall's coping (tuning.h). */
+static float pump_fade(const skater_t *sk, bool no_fade) {
+  float y, h;
+  if (no_fade || !park_surface_coping(sk->surface, sk->pos, &y, &h))
+    return 1.0f;
+  float sp = v3_length(sk->vel);
+  float a = 0.5f * sp * sp / GRAVITY + sk->pos.y - y;
+  if (a <= 0.0f) return 1.0f;
+  float ps = sk->rider.pump_speed;
+  float ref = h * PUMP_FADE_AIR_FRAC;
+  if (ref < PUMP_FADE_AIR_MIN) ref = PUMP_FADE_AIR_MIN;
+  float r = a / (ref * ps * ps);
+  return 1.0f / (1.0f + r * r);
+}
+
+/* A pass starts (its top): press quality qp (< 0: not pressed yet). */
+static void pass_begin(skater_t *sk, float qp) {
+  sk->pass = 1;
+  sk->pass_t = 0.0f;
+  sk->pass_qp = qp;
+  sk->pass_gain = 0.0f;
+  sk->pass_rel_t = -1.0f;
+}
+
+/* A pass ends: the release timing scored, what it missed taken back. */
+static void pass_score(skater_t *sk, float rel_err) {
+  float qr = pump_timing(rel_err, PUMP_SWEET);
+  if (sk->pass_gain > 0.0f) add_energy(sk, -sk->pass_gain * (1.0f - qr));
+  float q = sk->pass_qp * qr;
+  if (q >= PUMP_GOOD_Q) {
+    sk->pump_q = q;
+    sk->pump_popup_t = PUMP_POPUP_TIME;
+  }
+  sk->carve_pumps++;
+  sk->pass = 0;
+}
+
+/* Grounded, after following the surface (vy0: the vertical speed before
+ * this tick, dy: the height change). */
+static void pump_ground(skater_t *sk, const skater_input_t *in, float vy0,
+                        float dy) {
+  const bool wall = is_wall(sk->surface), held = in->pump;
+  const float vy = sk->vel.y;
+  /* held going down a wall: a pump (held climbing, it may still be the
+   * start of an ollie at the lip) */
+  if (wall && held && vy < 0.0f) sk->pump_run = true;
+  if (wall && vy < 0.0f && vy0 >= 0.0f) { /* the top of a pass */
+    if (sk->pass == 2) pass_score(sk, sk->pass_t);
+    pass_begin(sk, held ? pump_timing(sk->pump_hold_t, PUMP_SWEET) : -1.0f);
+  } else if (held && wall && dy > 0.0f && sk->pass != 1) {
+    /* holding it down on the way up costs speed */
+    add_energy(sk, -PUMP_CLIMB_LOSS * GRAVITY * pump_shape(sk->up) * dy);
+  }
+  if (sk->pass != 1) return;
+  if (held && sk->pass_qp < 0.0f && sk->pass_rel_t < 0.0f)
+    sk->pass_qp = pump_timing(sk->pass_t, PUMP_SWEET); /* pressed now */
+  if (!held && sk->pass_qp >= 0.0f && sk->pass_rel_t < 0.0f)
+    sk->pass_rel_t = 0.0f; /* let go now */
+  if (held && sk->pass_qp > 0.0f && sk->pass_rel_t < 0.0f && wall &&
+      dy < 0.0f) {
+    float de = PUMP_ACCEL * sk->pass_qp * GRAVITY * pump_shape(sk->up) *
+               -dy * pump_fade(sk, in->pump_no_fade);
+    add_energy(sk, de);
+    sk->pass_gain += de;
+  }
+  if (!wall || vy >= 0.0f) { /* the bottom */
+    if (sk->pass_qp < 0.0f)
+      sk->pass = 0;
+    else if (sk->pass_rel_t >= 0.0f)
+      pass_score(sk, sk->pass_rel_t);
+    else {
+      sk->pass = 2;
+      sk->pass_t = 0.0f;
+    }
+    return;
+  }
+  sk->pass_t += TICK_DT;
+  if (sk->pass_rel_t >= 0.0f) sk->pass_rel_t += TICK_DT;
+}
+
+/* Predicted s until an air comes back down to its takeoff height. */
+static float time_to_land(const skater_t *sk) {
+  float vy = sk->vel.y, d = sk->pos.y - sk->takeoff_y;
+  float disc = vy * vy + 2.0f * GRAVITY * d;
+  if (disc < 0.0f) return 0.0f;
+  return (vy + m_sqrtf(disc)) / GRAVITY;
+}
+
+/* PUMP_KEY, each tick: how long it's held; a fresh press late in a lip
+ * air is an air pump, not a flick; let go after pumping, the legs
+ * extend. A held pass's release is scored here. */
+static void pump_key(skater_t *sk, const skater_input_t *in) {
+  const float dt = TICK_DT;
+  if (in->pump) {
+    if (sk->pump_hold_t < 0.0f) {
+      sk->pump_hold_t = 0.0f;
+      sk->pump_run = false;
+      sk->pump_late = !sk->grounded && sk->grind < 0 && sk->lip_id != 0 &&
+                      !sk->aired_out && time_to_land(sk) <= AIR_PUMP_WINDOW;
+    } else {
+      sk->pump_hold_t += dt;
+    }
+  } else {
+    if (sk->pump_hold_t >= 0.0f && sk->pump_run && sk->grounded)
+      sk->pump_extend_t = PUMP_EXTEND_TIME;
+    sk->pump_hold_t = -1.0f;
+  }
+  if (sk->pass == 2) {
+    sk->pass_t += dt;
+    if (!in->pump || sk->pass_t >= PUMP_TIMING_ZERO)
+      pass_score(sk, sk->pass_t);
+  }
+  if (sk->pump_extend_t > 0.0f) sk->pump_extend_t -= dt;
+  if (sk->pump_popup_t > 0.0f) sk->pump_popup_t -= dt;
+}
 
 /* A new air begins: nothing spun or flipped yet, the re-entry helper on. */
 static void air_begin(skater_t *sk) {
@@ -562,11 +711,15 @@ static void grind_step(skater_t *sk, skater_input_t in, float steer) {
 static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   const float dt = TICK_DT;
   vec3_t n = sk->up, v = sk->vel;
+  const float y_was = sk->pos.y, vy_was = sk->vel.y;
   float speed = v3_length(v);
 
   /* Manual: start or end it as asked. On it, LEFT/RIGHT balance (no
    * carving) and there's no pushing or braking. */
-  if (in.manual && !sk->manual && in.pop <= 0.0f) {
+  /* The pump key (on a wall, or still held from a pump) starts no
+   * manual. */
+  if (in.manual && !sk->manual && in.pop <= 0.0f &&
+      !(in.pump && (is_wall(sk->surface) || sk->pump_run))) {
     sk->manual = in.manual;
     bal_start(sk);
   }
@@ -747,6 +900,7 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
       if (ke > 0.0f && 0.5f * sp * sp < ke && sp > 0.1f)
         sk->vel = with_speed(v, m_sqrtf(2.0f * ke));
     }
+    pump_ground(sk, &in, vy_was, h.point.y - y_was);
   } else if (!pop && v3_length(v) < DROP_IN_MAX_SPEED &&
              park_drop_in(sk->surface, p, &h)) {
     /* Dropping in: onto the wall just below the coping, the speed turned
@@ -769,10 +923,12 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     /* the auto-pump's reference: a pass is measured from here */
     sk->pump_ref_e = energy(v3_length(v), h.point.y);
     sk->pump_ref_t = 0.0f;
+    pass_begin(sk, in.pump ? pump_timing(sk->pump_hold_t, PUMP_SWEET) : -1.0f);
     shaky = happens(sk, sk->rider.trans_bail);
   } else {
     /* Popped, or nothing in reach: airborne, as we are. */
     sk->lip_id = 0;
+    if (sk->pass == 1) sk->pass = 0;
     air_begin(sk);
     if ((!pop || lip_pop) && park_lip_assist(sk->surface, &p, &v)) {
       sk->lip_id = sk->surface;
@@ -1020,13 +1176,28 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
         if (e > 0.5f * sp * sp) sp = m_sqrtf(2.0f * e);
       }
       float b = -PUMP_PLAIN_LOSS;
+      const float q_land = sketchy ? PUMP_SKETCHY_Q : 1.0f;
       if (in.air_score > 0.0f) {
         float sc = in.air_score / PUMP_SCORE_FULL;
-        b = (sketchy ? PUMP_SKETCHY_Q : 1.0f) *
-            (PUMP_GAIN + PUMP_SCORE_GAIN * (sc < 1.0f ? sc : 1.0f));
+        b = q_land * (PUMP_GAIN + PUMP_SCORE_GAIN * (sc < 1.0f ? sc : 1.0f));
+      }
+      /* Air pump: the pump key pressed just before touchdown, held. */
+      float aq = 0.0f;
+      if (in.pump && sk->pump_hold_t <= AIR_PUMP_WINDOW)
+        aq = 1.0f - (sk->pump_hold_t - AIR_PUMP_SWEET) /
+                        (AIR_PUMP_WINDOW - AIR_PUMP_SWEET);
+      aq = clampf(aq, 0.0f, 1.0f);
+      if (aq > 0.0f) {
+        b += q_land * AIR_PUMP_BONUS * aq;
+        sk->air_pumps++;
+        if (aq >= PUMP_GOOD_Q) {
+          sk->pump_q = aq;
+          sk->pump_popup_t = PUMP_POPUP_TIME;
+        }
       }
       sp *= 1.0f + b;
-      const float top = PUMP_TOP_SPEED * sk->rider.pump_speed;
+      const float top = PUMP_TOP_SPEED * sk->rider.pump_speed *
+                        (1.0f + AIR_PUMP_CAP_EXTRA * aq);
       float cap = s_in > top ? s_in : top;
       if (sp > cap) sp = cap;
       if (sketchy) sp *= LAND_SKETCHY_KEEP;
@@ -1036,6 +1207,8 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
       sk->pump_ref_t = 0.0f;
       sk->pumps++;
       sk->pump_vis_t = 0.3f;
+      /* held on, the air pump carries on down the wall */
+      if (vt.y < 0.0f) pass_begin(sk, in.pump ? aq : -1.0f);
     } else if (sketchy) {
       vt = v3_scale(vt, LAND_SKETCHY_KEEP);
     }
@@ -1046,8 +1219,9 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
     sk->vel = vt;
     sk->grounded = true;
     sk->surface = h.id;
-    /* Landing holding a manual key: straight into it. */
-    if (in.manual) {
+    /* Landing holding a manual key: straight into it (not the pump key
+     * onto a wall, or pressed as an air pump: that pumps). */
+    if (in.manual && !(in.pump && (is_wall(h.id) || sk->pump_late))) {
       sk->manual = in.manual;
       bal_start(sk);
     }
@@ -1121,6 +1295,7 @@ void skater_step(skater_t *sk, skater_input_t in) {
     return;
   }
   if (quirk_step(sk, &in)) return;
+  pump_key(sk, &in);
   if (in.pop > 0.0f && sk->rider.pop_height != 1.0f)
     in.pop *= m_sqrtf(sk->rider.pop_height);
   const uint32_t hits0 = sk->wall_hits;

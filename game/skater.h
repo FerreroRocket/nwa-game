@@ -40,6 +40,9 @@ typedef struct {
   int flip;        /* airborne, held: body flip about the axle axis, +1
                       nose up first, -1 nose down first; starts one, and
                       while held keeps adding turns (double, triple ...) */
+  bool pump;        /* PUMP_KEY held, not grabbing: pumps on a curved
+                      wall (tuning.h "Pumping", "Air pump") */
+  bool pump_no_fade; /* PUMP FADE: OFF: the pump's gain never fades */
   float air_score; /* points of the tricks in this air so far (auto-pump) */
   bool air_trick;  /* this air has a trick other than an ollie or nollie
                       (the rider's land_chance applies to its landing) */
@@ -159,6 +162,19 @@ typedef struct {
    * speed the last re-entry landing gained (m/s, may be < 0). */
   float pump_ref_e, pump_ref_t, pump_gain;
   bool lip_popped;     /* ollied at the lip on this climb already */
+  /* Pumping (tuning.h). The key: s held (< 0: not held); this
+   * hold pumped down a wall (no manual from it, no flick unless fresh);
+   * it was pressed late in a lip air (no flick from it). */
+  float pump_hold_t;
+  bool pump_run, pump_late;
+  /* The pass: 0 none, 1 going down, 2 at the bottom, key still held;
+   * s since its top (1) or bottom (2); press quality (< 0: not pressed
+   * yet); energy per kg it added; s since 8 was let go in it (< 0: not). */
+  int pass;
+  float pass_t, pass_qp, pass_gain, pass_rel_t;
+  float pump_q;        /* the last well-timed pump's quality (popup) */
+  float pump_popup_t;  /* s left showing it */
+  float pump_extend_t; /* s left of the legs-extended pose */
 
   /* Grinding: locked onto k_park_segs[grind] (park.h), else -1. While
    * grinding, `grounded` is false (skater_on_surface() is true). */
@@ -205,6 +221,8 @@ typedef struct {
   /* For tests and the readout. */
   uint32_t landings, bails, wall_hits, pops, pushes, grinds, respawns;
   uint32_t pumps, airs_out;
+  uint32_t carve_pumps, air_pumps; /* passes pumped (scored), air
+                                      pumps (landings it added to) */
   land_quality_t land_quality; /* of the last landing */
   float land_tilt;             /* rad between board up and the surface */
   float land_catch_age;        /* catch_age when it landed */
@@ -231,5 +249,7 @@ bool skater_bailing(const skater_t *sk);
 bool skater_asleep(const skater_t *sk);
 /* AURA showing: the rider just proved himself (rider_t.prove_tricks). */
 bool skater_aura(const skater_t *sk);
+/* Riding a curved wall (quarter pipe, half pipe or bowl: pumps). */
+bool skater_on_wall(const skater_t *sk);
 
 #endif

@@ -131,6 +131,8 @@ typedef struct {
   uint32_t flip_seq;
   int air_first;
   bool popped;
+  float pump_key_t;   /* s since PUMP_KEY was last pressed (pumping) */
+  bool pump_key_was;  /* ... held last tick */
   float manual_hold;  /* s the stick has been on a manual key, grounded */
   float manual_off;   /* s a manual's key has been let go */
   bool in_air;        /* airborne, not bailing */
@@ -155,7 +157,8 @@ typedef struct {
 
 void tricks_reset(tricks_t *tr, const skater_t *sk);
 /* Before skater_step: reads the stick, grab and arrows; sets in->pop,
- * in->board_free, in->manual, in->flip, in->air_out and in->air_score. */
+ * in->board_free, in->manual, in->flip, in->air_out, in->pump and
+ * in->air_score. */
 void tricks_input(tricks_t *tr, const skater_t *sk, buttons_t held,
                   skater_input_t *in);
 /* After skater_step: follows airs, grinds, manuals, landings and bails;

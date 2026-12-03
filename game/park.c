@@ -474,6 +474,28 @@ float park_surface_radius(int id) {
   return c->kind == COL_QP || c->kind == COL_CORNER ? c->r : 0.0f;
 }
 
+bool park_pump_wall(int id) {
+  if (id < 1) return false;
+  int ci = (id - 1) / PARTS, part = (id - 1) % PARTS;
+  if (ci >= s_lv->n_cols || part == PART_DECK) return false;
+  const lvl_col_t *c = &s_lv->cols[ci];
+  return (c->kind == COL_QP || c->kind == COL_CORNER) &&
+         c->h >= PARK_WALL_MIN_H * c->r;
+}
+
+bool park_surface_coping(int id, vec3_t p, float *y, float *h) {
+  if (id < 1) return false;
+  int ci = (id - 1) / PARTS, part = (id - 1) % PARTS;
+  if (ci >= s_lv->n_cols || part == PART_DECK) return false;
+  const lvl_col_t *c0 = &s_lv->cols[ci];
+  if (c0->kind != COL_QP && c0->kind != COL_CORNER) return false;
+  lvl_col_t tmp;
+  const lvl_col_t *c = qp_at(c0, p, &tmp);
+  *y = c->y0 + c->h;
+  *h = c->h;
+  return true;
+}
+
 bool park_lip_assist(int id, vec3_t *p, vec3_t *v) {
   if (id < 1) return false;
   int ci = (id - 1) / PARTS, part = (id - 1) % PARTS;

@@ -103,6 +103,11 @@ const pose_t k_poses[POSE_COUNT] = {
      {V(0.0f, 0.06f, -0.17f), V(0.0f, 0.06f, 0.17f)},
      {V(0.22f, 1.62f, -0.36f), V(0.20f, 1.60f, 0.36f)},
      V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
+    /* EXTEND: let go of a pump: legs pushed nearly straight, upright,
+     * arms lifted out. */
+    {V(0.0f, 0.865f, 0.0f), 0.0f, 0.0f, 0.0f, {FEET},
+     {V(0.12f, 1.26f, -0.58f), V(0.08f, 1.24f, 0.58f)},
+     V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
 };
 
 /* The push, regular stance (the back foot, index 1, pushes): body and feet

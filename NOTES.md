@@ -1066,6 +1066,36 @@
   storage's end magic (the header's size is the buffer's, the address
   is the magic before it). Unconfirmed: whether it still resets, and
   whether it resets in a session that never saved.
+- 2026-12-03: **Pumping with 2** (tuning.h "Pumping", "Air pump";
+  first built on 8, moved to 2 the same day: `PUMP_KEY`). On a curved
+  wall that rises to vertical (quarter pipe, half pipe, bowl; not
+  kickers, launch ramps or slopes: `park_pump_wall`, height >= 0.9 x
+  radius) the 2 key (always 2, either way round) pumps instead of
+  starting a manual; a 2 held from a pump can't start one on the flat
+  either. Each pass down a wall is scored on timing: press as it starts
+  down, let go at the bottom of the curve (1 within 0.05 s, 0 at 0.25 s
+  off; the missed share of the gain is taken back at the release). The
+  gain is strongest at 45 degrees, nothing on flat or vertical, bigger
+  on bigger walls, and fades with the air it would give above the coping
+  (no fixed top speed). Holding 2 while climbing costs a little speed.
+  Scripted riders level off at: perfect timing 3.1 m of air on the 3 m
+  half pipe, 1.9 on the 2 m round bowl; 0.08 s off 1.7 / 1.0; 0.12 s off
+  at the coping; worse never gets there. New pause-menu item PUMP FADE
+  (on by default, saved as `SAVE_OPT_NO_PUMP_FADE`): OFF drops the fade
+  (perfect: 8.8 m / 6.0 m above the coping, no bails). Air pump: 2
+  pressed within 0.25 s before a re-entry landing and held adds up to
+  +6% to the auto-pump and lifts its cap by up to 10% (8.8 m/s). PUMP! /
+  PERFECT PUMP popup. Flicks: a late 2 in a lip air starts none, nor
+  does a 2 held as a pump down a wall unless pressed within FLICK_WINDOW
+  (a quick 2 -> 8 still pops; 2 held while climbing to the lip still
+  ollies). New POSE_EXTEND after letting go. Tests `test_pump_carve`,
+  `test_air_pump`, `test_pump_tricks`; replay `pump` (air pump + pump
+  down the lab quarter pipe). Goldens: camcorder (menu) re-recorded, the
+  rest unchanged (with 8 as the key the BIG BOWL SESSION bot's fakie
+  flicks changed; with 2 it's as before, 41 s). RAM +56 B (130,382; 690
+  B under budget). Untested on the calculator: the timing feel at 30 fps
+  (the sweet spot is 3 ticks, 1.5 frames), and whether perfect pumping
+  is too strong.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -1096,6 +1126,11 @@ headroom. Milestone 8 (air control, auto-pump, flips, spins), the
 mega ramp's steep lip, PARK DROP / MEGA DROP, the back-wall quarter pipe.
 
 To do:
+- **Pumping with 2 on the calculator:** is the timing learnable at 30
+  fps (PUMP_SWEET 0.05 s, PUMP_TIMING_ZERO 0.25 s), are the levels right
+  (PUMP_ACCEL, PUMP_FADE_AIR_*), and does the air pump's window feel
+  fair? PUMP FADE: OFF on the big bowl and mega area: any tunnelling at
+  very high speed?
 - **Characters and aberration on the calculator:** judge the riders at
   the real screen (Anzu/Edie/Ethan are all dark tops; Anya and Robert
   both white), the character screen's frame time (the park drawn close:
@@ -1157,7 +1192,7 @@ To do:
   flash.
 - Play-test the roads on the calculator: climb and descent feel, HILL
   GAP, LAUNCH, RAIL GAP (only tested by straight scripted rides), sign
-  labels; the big bowl and the sloped arch pipe without a pump key. The
+  labels; the big bowl and the sloped arch pipe (now with pumping on 2). The
   mega area's queue peak (972 of 1408, 69%) is the closest to the 75%
   gate (1056). BIG BOWL SESSION may now be too easy (raise its 4,000
   target after a play-test?).
@@ -1207,9 +1242,8 @@ To do:
   riding is lossless, so a rider who stalls below the coping rocks back
   and forth without slowing until it runs out. The top speed is checked
   at the landing point, a little below the coping (8 m/s there is about
-  2.5 m of air on the park half pipe). Coasting without airs dies out
-  as before: a half pipe needs ~8.5 m/s at its bottom to reach the lip,
-  so get speed on the run-in (the park half pipe's open ends, a deck).
+  2.5 m of air on the park half pipe). Coasting without airs dies out;
+  pumping with 2 is how to build speed without airs.
 - Body flips turn about the board's axle axis (nose over for a
   frontflip, back over the tail for a backflip; mirrored fakie); the
   camera swings to the side for them. The lip-air auto-turn finishes an under-rotated spin, so spins

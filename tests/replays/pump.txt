@@ -1,0 +1,14 @@
+# Air pump and pumping with 2: the ramp replay's air off the quarter pipe,
+# 2 pressed just before touchdown (frame 152; lands 153) and held down
+# the wall (crouched), let go at the bottom of the curve (frame 164): the
+# legs extend; PUMP! shows. Golden images: tests/golden/pump/, a shot
+# every 10 frames (REPLAYS in the Makefile). Readout on (SHIFT, frame 1).
+start lab
+seed 1
+1 SHIFT down
+2 SHIFT up
+2 OK down
+92 OK up
+152 2 down
+164 2 up
+185 end
