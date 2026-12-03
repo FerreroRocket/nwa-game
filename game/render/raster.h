@@ -122,6 +122,7 @@
  * starts at byte ((2 << n) - (2 << (n - 2k))) / 3, n = wlog2 + hlog2.
  * pals: R_TEX_SHADES palettes of 16 RGB565 colours, darkest first. */
 #define R_TEX_LEVELS 6
+#define R_PUDDLE_F0 0.3f /* puddles: sky's share looking straight down */
 typedef struct {
   const uint8_t *texels;
   const color_t *pals;
@@ -136,7 +137,12 @@ typedef struct {
   uint8_t wlog2, hlog2;
   /* 0 (paint): palette entries are RGB565 colours, lit like a surface.
    * 1 (darken): entries are factors k = 0 .. 32 that multiply the colour
-   * already drawn by k / 32 (stains and marks suit any surface). */
+   * already drawn by k / 32 (stains and marks suit any surface).
+   * 2 (reflect, puddles on flat ground): entries are factors too; 1..3
+   * darken (a wet rim), 4..15 paint the sky mirrored at that pixel's row
+   * over dark water (r_camera_t puddle_water, a Fresnel mix,
+   * R_PUDDLE_F0 looking straight down) and the sun's glint, times k / 32.
+   * No scene is mirrored. */
   uint8_t darken;
 } r_texture_t;
 
@@ -164,6 +170,7 @@ typedef struct {
    * sun, by up to sun_haze_k (0: none) at the sun's bearing. */
   color_t sun_haze;
   float sun_haze_k;
+  color_t puddle_water; /* puddles (reflect decals) looked straight into */
   float shade_far; /* shadow overlays (MESH_SHADE) fade out over the last
                       third of this view depth; 0: no fading */
   float tex_far; /* textured surfaces nearer than this view depth (held

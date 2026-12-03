@@ -67881,6 +67881,11 @@ static const lvl_decal_t k_city_decals[] = {
     {118.0f, 0.01f, 8.0f, 0.84852815f, 600, 600, 16384, 0, DECAL_UP, DTEX_OIL_SMALL, DPAL_DARK, 255},
     {145.0f, 0.01f, 25.0f, 2.3478713f, 2100, 1050, 16384, 0, DECAL_UP, DTEX_CRACK_LONG, DPAL_DARK, 255},
     {126.0f, 0.01f, -37.7f, 2.3478713f, 2100, 1050, 16384, 0, DECAL_UP, DTEX_CRACK_LONG, DPAL_DARK, 255},
+    {-9.0f, 0.01f, 18.5f, 1.7888544f, 1600, 800, 16384, 0, DECAL_UP, DTEX_PUDDLE_A, DPAL_PUDDLE, 255},
+    {-21.0f, 0.01f, 10.0f, 1.6970563f, 1200, 1200, 14189, 8192, DECAL_UP, DTEX_PUDDLE_B, DPAL_PUDDLE, 255},
+    {-3.0f, 0.01f, 27.0f, 1.4534442f, 1300, 650, 15396, -5604, DECAL_UP, DTEX_PUDDLE_A, DPAL_PUDDLE, 255},
+    {122.0f, 0.01f, 2.0f, 2.1213202f, 1500, 1500, 16384, 0, DECAL_UP, DTEX_PUDDLE_B, DPAL_PUDDLE, 255},
+    {-62.0f, 0.01f, 2.0f, 2.0124612f, 1800, 900, 16135, 2845, DECAL_UP, DTEX_PUDDLE_A, DPAL_PUDDLE, 255},
 };
 static const lvl_contact_t k_city_contacts[] = {
     {-2400, -3000, 0, 255, 0},
@@ -68374,7 +68379,7 @@ const level_t k_level_city = {
     k_city_holes, 4,
     k_city_fly, 60,
     k_city_signs, 8,
-    k_city_decals, 51,
+    k_city_decals, 56,
     k_city_contacts, 464,
     k_city_shafts, 5};
 

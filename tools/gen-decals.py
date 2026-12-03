@@ -16,7 +16,9 @@ texel (index 0 = transparent). Two kinds (raster.h r_texture_t):
   paint   indices pick colours from a 16-entry palette (an instance may
           swap palettes: one tag in several colours), lit like a surface;
   darken  indices pick factors k/32 that multiply what's already drawn
-          (stains, cracks, wax, skid marks): they suit any surface.
+          (stains, cracks, wax, skid marks): they suit any surface;
+  reflect puddles: indices 1..3 darken (a wet rim), 4..15 show the sky
+          mirrored (and the sun's glint, raster.c) times factor k/32.
 
 Deterministic: one seeded RNG per texture."""
 import math
@@ -506,6 +508,31 @@ def blob():
     return cv
 
 
+def puddle(seed, w, h):
+    """A puddle on flat ground: a lumpy blob (a few overlapping ellipses),
+    reflecting inside (index 4 at the edge up to 15 well in), a wet rim
+    1-2 texels round it (1..3: darker nearer the water)."""
+    rng = random.Random(seed)
+    blobs = []
+    for _ in range(4):
+        cx = w / 2 + rng.uniform(-w * 0.18, w * 0.18)
+        cy = h / 2 + rng.uniform(-h * 0.18, h * 0.18)
+        blobs.append((cx, cy, rng.uniform(0.2, 0.32) * w, rng.uniform(0.2, 0.32) * h))
+
+    def field(x, y):  # > 1 inside
+        return max(1.0 / max(1e-6, ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2)
+                   for cx, cy, rx, ry in blobs)
+    cv = Canvas(w, h)
+    for y in range(h):
+        for x in range(w):
+            f = field(x + 0.5, y + 0.5)
+            if f >= 1.0:
+                cv.px[y][x] = min(15, 4 + int((f - 1.0) * 14))
+            elif f >= 0.62:
+                cv.px[y][x] = 3 if f >= 0.85 else 2 if f >= 0.72 else 1
+    return cv
+
+
 # The skydiver's star pose (game/strike.c k_star, on the skydiver's
 # skeleton, tools/gen-characters.py), seen from the front, in its own
 # units: y up from the soles, z across (m). The outline's quad is
@@ -578,7 +605,10 @@ PALETTES['contact_soft'] = [32, 21, 23, 25, 27, 28, 30, 31, 32]
 # body outline: nearly black
 PALETTES['blob'] = [32, 12, 13, 15, 17, 20, 23, 27, 30]
 PALETTES['outline'] = [32, 3]
-DARK_PALETTES = ('dark', 'contact', 'contact_soft', 'blob', 'outline')
+# puddle: the rim's darkening (1..3), then the reflection's strength
+# (4: at the water's edge .. 15: well in)
+PALETTES['puddle'] = [32, 27, 24, 21, 22, 24, 26, 27, 28, 29, 30, 31, 32, 32, 32, 32]
+DARK_PALETTES = ('dark', 'contact', 'contact_soft', 'blob', 'outline', 'puddle')
 
 # name: (draw, mode, default palette)
 TEXTURES = [
@@ -594,6 +624,8 @@ TEXTURES = [
     ('contact', contact, 'darken', 'contact'),
     ('blob', blob, 'darken', 'blob'),
     ('outline', outline, 'darken', 'outline'),
+    ('puddle_a', lambda: puddle(18, 32, 16), 'reflect', 'puddle'),
+    ('puddle_b', lambda: puddle(19, 32, 32), 'reflect', 'puddle'),
 ]
 PAL_NAMES = list(PALETTES)
 
@@ -652,7 +684,7 @@ def emit():
     c.append("const r_texture_t k_decal_tex[DTEX_COUNT] = {")
     for n, cv, mode, _ in tex:
         c.append(f"    {{tx_{n}, {cv.w.bit_length() - 1}, {cv.h.bit_length() - 1}, "
-                 f"{1 if mode == 'darken' else 0}}},")
+                 f"{dict(paint=0, darken=1, reflect=2)[mode]}}},")
     c.append("};")
     c.append("")
     c.append("const color_t k_decal_pal[DPAL_COUNT][16] = {")
@@ -693,7 +725,10 @@ def preview(path, scale=4):
         for y in range(cv.h):
             for x in range(cv.w):
                 k = cv.px[y][x]
-                if mode == 'darken':
+                if mode == 'reflect' and k >= 4:
+                    f = pal_entries(pal)[k] / 32
+                    col = tuple(int(v * f) for v in (150, 170, 200))
+                elif mode in ('darken', 'reflect'):
                     f = (pal_entries(pal)[k] or 32) / 32 if k else 1.0
                     col = tuple(int(v * f) for v in bg)
                 else:

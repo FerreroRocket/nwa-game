@@ -1207,6 +1207,21 @@
   the worst frame (eye -163,31) has two shafts in view. RAM 130,740 B
   (+56), flash 912,800 B binary (+2.6 KB). Goldens re-recorded (haze).
 
+- 2026-12-03: **Golden hour, part 4: puddles.** A third decal mode,
+  reflect (r_texture_t darken = 2; gen-decals.py `puddle_a/_b`, palette
+  `puddle`): indices 1..3 darken (a wet rim), 4..15 paint per row the sky
+  mirrored (the sky colour at the row's view elevation turned upward,
+  the haze by column) over dark water by a Fresnel term
+  (`R_PUDDLE_F0` + (1 - F0)(1 - |e|)^4), times the index's factor; and
+  the sun's glint: a soft disc toward `sun_disc` at the sun's mirror
+  image on screen (computed in sky_begin). Shifts with the camera; no
+  scene re-render (nothing but sky is mirrored). Reflecting pixels mark
+  z like an overlay so shadows don't darken them. 5 puddles in the city
+  (plaza, west street, park). Test `test_puddle` (glint with the sun
+  ahead, none behind). Bench unchanged (worst 32.5 ms camcorder on; the
+  fly path passes no puddle up close). RAM 130,756 B (+16), flash
+  914,728 B binary (+1.9 KB). Goldens unchanged but the city's.
+
 ## Milestone 7 audit (2026-12-01) and to-dos
 
 Frame times are estimates (`tests/bench.c`, calibrated on one N0120

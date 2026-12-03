@@ -1158,6 +1158,46 @@ static void test_glow_and_haze(void) {
   CHECK(tr >= ar && tg > ag && tb > ab);
 }
 
+/* Puddles (reflect decals): a big one on grey ground ahead, the sun low
+ * ahead: it shows its glint (near-white pixels below the horizon) and
+ * the sky mirrored (pixels unlike the ground, never darker than the
+ * water alone); with the sun behind the eye, no glint. */
+static void test_puddle(void) {
+  static color_t fb[FB_H][FB_W];
+  static const vec3_t gv[] = {{-30, 0, -40}, {30, 0, -40}, {30, 0, 10},
+                              {-30, 0, 10}};
+  static const mesh_tri_t gt[] = {{{0, 2, 1}, RGB565(120, 120, 120)},
+                                  {{0, 3, 2}, RGB565(120, 120, 120)}};
+  const mesh_t ground = {gv, gt, 4, 2, {0, -5, -15}, 40.0f, NULL, 1, NULL, NULL};
+  const mat4_t id = m4_identity();
+  const vec3_t q[4] = {v3(-6, 0.01f, -16), v3(6, 0.01f, -16), v3(6, 0.01f, -2),
+                       v3(-6, 0.01f, -2)};
+  for (int behind = 0; behind < 2; behind++) {
+    r_camera_t cam = test_camera();
+    game_sun_camera(&cam);
+    cam.eye = v3(0, 1.5f, 4);
+    cam.target = v3(0, 0.5f, -10);
+    cam.fog_start = 60;
+    cam.fog_end = 80;
+    cam.light_dir = v3(0, -0.25f, behind ? -1.0f : 1.0f);
+    r_begin(&cam);
+    r_draw(&ground, &id);
+    r_draw_decal(q, v3(0, 1, 0), &k_decal_tex[DTEX_PUDDLE_B],
+                 k_decal_pal[DPAL_PUDDLE], 1.0f);
+    flush(fb);
+    int glint = 0, wet = 0;
+    for (int y = FB_H / 2; y < FB_H; y++)
+      for (int x = 0; x < FB_W; x++) {
+        int r, g, b;
+        unpack565(fb[y][x], &r, &g, &b);
+        if (r >= 29 && g >= 58 && b >= 24) glint++;
+        if (fb[y][x] != RGB565(120, 120, 120)) wet++;
+      }
+    CHECK(wet > 300);
+    CHECK(behind ? glint == 0 : glint > 3);
+  }
+}
+
 static void test_decals(void) {
   static color_t ref[FB_H][FB_W], fb[FB_H][FB_W], bare[FB_H][FB_W];
   static const vec3_t gv[] = {
@@ -1238,7 +1278,8 @@ static void test_decals(void) {
   CHECK(r_stats()->d_queued == 0);
 }
 
-/* Every city decal's texture and palette fit each other. */
+/* Every city decal's texture and palette fit each other (puddles: the
+ * puddle palette). */
 static void test_level_decals(void) {
   const level_t *lv = &k_level_city;
   CHECK(lv->n_decals > 40);
@@ -1247,7 +1288,9 @@ static void test_level_decals(void) {
     const lvl_decal_t *d = &lv->decals[i];
     bad += d->tex >= DTEX_COUNT || d->pal >= DPAL_COUNT || d->face > DECAL_UP;
     if (d->tex < DTEX_COUNT)
-      bad += (k_decal_tex[d->tex].darken != 0) != (d->pal == DPAL_DARK);
+      bad += k_decal_tex[d->tex].darken == 2
+                 ? d->pal != DPAL_PUDDLE
+                 : (k_decal_tex[d->tex].darken != 0) != (d->pal == DPAL_DARK);
   }
   CHECK(bad == 0);
   for (int t = 0; t < DTEX_COUNT; t++) {
@@ -6505,6 +6548,7 @@ int main(int argc, char **argv) {
   RUN(test_decals);
   RUN(test_cast_shadow);
   RUN(test_glow_and_haze);
+  RUN(test_puddle);
   RUN(test_textured_surfaces);
   RUN(test_tex_mips);
   RUN(test_level_decals);

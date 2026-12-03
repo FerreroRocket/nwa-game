@@ -1545,6 +1545,7 @@ void game_sun_camera(r_camera_t *cam) {
   cam->sun_glow_px = SUN_GLOW_PX;
   cam->sun_haze = RGB565_OF(SUN_HAZE_RGB);
   cam->sun_haze_k = SUN_HAZE_K;
+  cam->puddle_water = RGB565_OF(PUDDLE_WATER_RGB);
 }
 
 static void render_scene(void) {

@@ -61,7 +61,7 @@ static uint16_t s_band_first[FB_H + 1];
  * screen triangles, texture coordinates in 1/64 texel. */
 typedef struct {
   const uint8_t *texels;
-  uint8_t wlog2, hlog2, darken;
+  uint8_t wlog2, hlog2, darken; /* r_texture_t.darken: 2 reflects */
   color_t lpal[16];
 } decal_t;
 typedef struct {
@@ -449,6 +449,56 @@ static __attribute__((noinline)) uint32_t decal_row_darken(
     const uint16_t *zp, color_t *cp, int n, float z, float dzdx,
     uint32_t uv, uint32_t duv, const decal_t *d, int32_t bias) {
   return decal_row(zp, cp, n, z, dzdx, uv, duv, d, bias, true);
+}
+
+/* A puddle's row (r_texture_t darken 2) at screen row py from pixel px:
+ * the sky mirrored there (sky_reflect: by the row, the haze by px) and
+ * the sun's glint (pixels gx0 .. gx1 of the row near it, toward
+ * sun_disc). Indices 1..3 darken what's drawn (pal: factors), 4..15
+ * paint the reflection times pal[idx] / 32. */
+static color_t sky_reflect(int px, int py, float *gx, float *gr2);
+static color_t mix565(color_t a, color_t b, int w /* 0..256 */);
+static __attribute__((noinline)) uint32_t decal_row_reflect(
+    uint16_t *zp, color_t *cp, int n, float z, float dzdx,
+    uint32_t uv, uint32_t duv, const decal_t *d, int32_t bias, int px,
+    int py) {
+  const float zmax = s_zmax, depth_scale = s_depth_scale;
+  const uint8_t *tex = d->texels;
+  const color_t *pal = d->lpal;
+  const unsigned rs = UV_FRAC - (d->wlog2 - 1u);
+  const uint32_t rmask = ((1u << d->hlog2) - 1u) << (d->wlog2 - 1u);
+  const uint32_t cmask = (1u << (d->wlog2 - 1u)) - 1u;
+  float gx = 0.0f, gr2;
+  const uint32_t rc = sky_reflect(px, py, &gx, &gr2);
+  uint32_t written = 0;
+  for (int i = 0; i < n; i++, z += dzdx, uv += duv) {
+    const unsigned b = tex[((uv >> rs) & rmask) | ((uv >> (17 + UV_FRAC)) & cmask)];
+    const unsigned idx = (b >> ((uv >> (14 + UV_FRAC)) & 4u)) & 15u;
+    if (!idx) continue;
+    const float zc = z < zmax ? z : zmax;
+    const int32_t dz = (int32_t)(zc * depth_scale);
+    if (dz + bias <= (int32_t)zp[i]) continue;
+    written++;
+    if (idx >= 4) {
+      /* Water mirrors the sky in shade too: marked as a shadow overlay
+       * marks, so none darkens it. */
+      const int32_t mark = (int32_t)zp[i] + 2 * bias + 1;
+      zp[i] = (uint16_t)(mark < 65535 ? mark : 65535);
+    }
+    const uint32_t k = pal[idx];
+    const uint32_t c = idx < 4 ? cp[i] : rc;
+    color_t out = (color_t)((((c & 0xF81Fu) * k >> 5) & 0xF81Fu) |
+                            (((c & 0x07E0u) * k >> 5) & 0x07E0u));
+    if (idx >= 4 && gr2 > 0.0f) {
+      const float dx = (float)(px + i) + 0.5f - gx;
+      if (dx * dx < gr2) {
+        const float t = 1.0f - dx * dx / gr2;
+        out = mix565(out, s_cam.sun_disc, (int)(t * 256.0f));
+      }
+    }
+    cp[i] = out;
+  }
+  return written;
 }
 
 /* One row of a shadow overlay, n pixels from zp / cp: depth z (stepping
@@ -963,7 +1013,11 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
       const uint32_t uv = ((uint32_t)u << 16) + ((uint32_t)v & 0xFFFFu);
       const int n = k1 - k0 + 1;
       const float z = zrow + dzdx * (float)k0;
-      if (dec->darken) {
+      if (dec->darken == 2) {
+        s_stats.d_written += decal_row_reflect(zline + px, line + px, n, z,
+                                               dzdx, uv, duv, dec, dbias, px,
+                                               py);
+      } else if (dec->darken) {
         const uint32_t w = decal_row_darken(zline + px, line + px, n, z, dzdx,
                                             uv, duv, dec, dbias);
         s_stats.d_written += w;
@@ -1516,12 +1570,46 @@ static float s_fwd_y, s_up_y;
 static bool s_sky_flat, s_sun_on;
 static float s_sun_x, s_sun_y;
 
+static bool s_glint_on;
+static float s_glint_x, s_glint_y;
+
+/* What a flat puddle at screen (px, py) mirrors: the sky at the row's
+ * view elevation turned upward (the haze by px), over dark water by a
+ * Fresnel term (more sky at a glancing view); and the sun's mirror image
+ * on that row: its middle *gx and squared half-width *gr2 (0: none). */
+static color_t sky_reflect(int px, int py, float *gx, float *gr2) {
+  const float v = (1.0f - 2.0f * ((float)py + 0.5f) / (float)FB_H) * s_tan_y;
+  const float e = (s_fwd_y + v * s_up_y) / m_sqrtf(1.0f + v * v);
+  const float ae = e < 0.0f ? -e : e; /* the mirrored ray's elevation */
+  float t = ae * (1.0f / SKY_TOP_SIN);
+  if (t > 1.0f) t = 1.0f;
+  t = t * (2.0f - t);
+  int i = px / FOG_SEG_W;
+  i = i < 0 ? 0 : i >= FOG_SEGS ? FOG_SEGS - 1 : i;
+  const color_t sky = mix565(s_fog_seg[i], s_cam.sky_top, (int)(t * 256.0f));
+  float g = 1.0f - ae;
+  g = g * g;
+  g = g * g; /* (1 - |e|)^4 */
+  const float f = R_PUDDLE_F0 + (1.0f - R_PUDDLE_F0) * g;
+  const color_t c = mix565(s_cam.puddle_water, sky, (int)(f * 256.0f));
+  *gr2 = 0.0f;
+  if (s_glint_on) {
+    const float dy = (float)py + 0.5f - s_glint_y, R = s_cam.sun_disc_px * 1.6f;
+    if (dy * dy < R * R) {
+      *gx = s_glint_x;
+      *gr2 = R * R - dy * dy;
+    }
+  }
+  return c;
+}
+
 static void sky_begin(void) {
   /* s_view's rows are the camera's right, up and back in world space. */
   s_up_y = s_view.m[1][1];
   s_fwd_y = -s_view.m[2][1];
   s_sky_flat = s_cam.sky_top == s_cam.sky;
   s_sun_on = false;
+  s_glint_on = false;
   s_fog_hazy = false;
   for (int i = 0; i < FOG_SEGS; i++) s_fog_seg[i] = s_cam.sky;
   if (s_sky_flat) return;
@@ -1543,6 +1631,17 @@ static void sky_begin(void) {
       if (w <= 0) continue;
       s_fog_seg[i] = mix565(s_cam.sky, s_cam.sun_haze, w);
       if (s_fog_seg[i] != s_cam.sky) s_fog_hazy = true;
+    }
+  }
+  /* The sun mirrored in flat water: the same, below the horizon. */
+  {
+    const float my = -(s_view.m[1][0] * d.x - s_view.m[1][1] * d.y + s_view.m[1][2] * d.z);
+    const float mx = s_view.m[0][0] * d.x - s_view.m[0][1] * d.y + s_view.m[0][2] * d.z;
+    const float mz = s_view.m[2][0] * d.x - s_view.m[2][1] * d.y + s_view.m[2][2] * d.z;
+    if (mz < -0.05f) {
+      s_glint_x = (mx / -mz / s_tan_x + 1.0f) * (0.5f * FB_W);
+      s_glint_y = (1.0f + my / -mz / s_tan_y) * (0.5f * FB_H);
+      s_glint_on = true;
     }
   }
   if (vz >= -0.05f) return; /* behind */
@@ -1947,7 +2046,7 @@ void r_draw_decal(const vec3_t corner[4], vec3_t normal,
   d->hlog2 = tex->hlog2;
   d->darken = tex->darken;
   const int fw = s_fog_w[lvl];
-  if (tex->darken) {
+  if (tex->darken) { /* factors (reflect too) */
     for (int i = 0; i < 16; i++) {
       int k = pal[i];
       d->lpal[i] = (color_t)(k + (((32 - k) * fw + 128) >> 8));

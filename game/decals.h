@@ -19,7 +19,9 @@ enum {
   DTEX_CONTACT = 9, /* 8x8 darken */
   DTEX_BLOB = 10, /* 16x16 darken */
   DTEX_OUTLINE = 11, /* 32x32 darken */
-  DTEX_COUNT = 12
+  DTEX_PUDDLE_A = 12, /* 32x16 reflect */
+  DTEX_PUDDLE_B = 13, /* 32x32 reflect */
+  DTEX_COUNT = 14
 };
 enum {
   DPAL_POSTER_WARM = 0,
@@ -30,7 +32,8 @@ enum {
   DPAL_CONTACT_SOFT = 5,
   DPAL_BLOB = 6,
   DPAL_OUTLINE = 7,
-  DPAL_COUNT = 8
+  DPAL_PUDDLE = 8,
+  DPAL_COUNT = 9
 };
 
 extern const r_texture_t k_decal_tex[DTEX_COUNT];

@@ -502,6 +502,9 @@
 #define SHAFT_B 2
 #define SHAFT_SEGS 4
 #define SHAFT_PROFILE {0.7f, 1.0f, 0.9f, 0.6f, 0.15f}
+/* Puddles (reflect decals): the water's own colour, seen straight down
+ * (the sky mirrored takes over toward a glancing view). */
+#define PUDDLE_WATER_RGB 34, 36, 44
 #define SUN_DISC_PX 3.5f
 #define SUN_GLOW_PX 16.0f
 /* The sun's baked shadows on the ground and on big surfaces are overlays
