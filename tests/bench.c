@@ -288,6 +288,8 @@ typedef struct {
       rows, fog_changes, fx_chroma;
   /* textured surfaces */
   double t_src, t_pieces, t_fills, t_rows, t_written;
+  /* shadow overlays (their setups are in fills) and the sky's sun */
+  double s_rows, s_scanned, s_written, sky_sun_px;
 } work_t;
 
 /* The textured surfaces' share (cycle model), split XF / RA. */
@@ -403,7 +405,13 @@ static void device_stages(const work_t *w, const double model[PS_N],
                     d->ra_row * (w->rows + w->g_rows + w->t_rows) +
                     t->row_us * w->t_rows + d->ra_px * w->scanned +
                     t->px_us * w->t_written) / 1000.0;
-  out[PS_DECALS] = model[PS_DECALS] * d->de_k;
+  /* Overlays and the sun as decal-like work at the fitted rates: a row
+   * like a flat row, a pixel stepped like a flat pixel scanned and a
+   * darkened one about as much again; the sun's glow, ~3 pixels' worth. */
+  out[PS_DECALS] = model[PS_DECALS] * d->de_k +
+                   (d->ra_row * w->s_rows +
+                    d->ra_px * (w->s_scanned + w->s_written +
+                                3.0 * w->sky_sun_px)) / 1000.0;
   out[PS_POST] = s_fx_on ? model[PS_POST] * d->fx_k : d->scale_ms;
   out[PS_HUD] = 0.0;
   out[PS_PUSH] = d->push_ms;
@@ -435,12 +443,17 @@ static work_t work_of(uint32_t tests) {
               st->d_scanned, st->d_written, st->d_darkened, st->tris_lit,
               st->g_written, st->px_fog,
               (double)st->px_written - st->g_written - st->px_fog - st->t_written,
-              st->rows, st->fog_changes, 0};
+              st->rows, st->fog_changes, 0,
+              0, 0, 0, 0, 0, 0, 0, 0, 0};
   w.t_src = st->t_src;
   w.t_pieces = st->t_pieces;
   w.t_fills = st->t_fills;
   w.t_rows = st->t_rows;
   w.t_written = st->t_written;
+  w.s_rows = st->s_rows;
+  w.s_scanned = st->s_scanned;
+  w.s_written = st->s_written;
+  w.sky_sun_px = st->sky_sun_px;
   if (s_fx_on) {
     const camfx_stats_t *fx = camfx_stats();
     w.fx_px = fx->px;

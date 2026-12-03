@@ -52,7 +52,7 @@ game/textures.c game/textures.h &: tools/gen-textures.py
 
 # game/characters.[ch]: the riders (data table, meshes, shirt art), drawn
 # by a script (committed).
-game/characters.c game/characters.h &: tools/gen-characters.py
+game/characters.c game/characters.h &: tools/gen-characters.py game/tuning.h
 	@echo "CHARS   game/characters.c"
 	$(Q)python3 tools/gen-characters.py
 
@@ -183,7 +183,7 @@ DESKTOP_BIN := $(DESKTOP_DIR)/game$(EXE)
 # game/meshes.c). It's remade whenever a level or the converter changes.
 # The converter runs tools/pvs.c (chunk visibility) as a host tool.
 PVS_BIN := $(BUILD)/tools/pvs$(EXE)
-game/level_data.c: tools/gen-level.py tools/gen-decals.py tools/gen-textures.py $(LEVELS) game/tricks.h game/meshes.h $(PVS_BIN)
+game/level_data.c: tools/gen-level.py tools/gen-decals.py tools/gen-textures.py $(LEVELS) game/tricks.h game/meshes.h game/tuning.h $(PVS_BIN)
 	@echo "LEVEL   $@"
 	$(Q)PVS_TOOL=$(PVS_BIN) python3 tools/gen-level.py $(LEVELS) > $@.tmp && mv $@.tmp $@
 

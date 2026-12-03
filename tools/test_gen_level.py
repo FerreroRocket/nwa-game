@@ -242,7 +242,7 @@ class Visibility(unittest.TestCase):
         lv = level("building rect=-2,-40,2,40 h=10\n"
                    "bench rect=-30,-1,-28,1\nbench rect=28,-1,30,1\n", head)
         out = "\n".join(emit(lv))
-        chunks = re.findall(r"\{(-?[\d.]+)f, [-\d.]+f, (-?[\d.]+)f, [\d.]+f, \d+, \d+, \d+, \d+\}",
+        chunks = re.findall(r"\{(-?[\d.]+)f, [-\d.]+f, (-?[\d.]+)f, [\d.]+f, \d+, \d+, \d+, \d+, \d+, \d+\}",
                             out.split("k_t_chunks[] = {")[1].split("};")[0])
         xs = [float(x) for x, _ in chunks]
         west, east = xs.index(min(xs)), xs.index(max(xs))
@@ -324,7 +324,7 @@ class Bake(unittest.TestCase):
     def corner_cols(self, m):
         """{point: [colours]} over every Gouraud polygon of m."""
         out = {}
-        for pts, _, cc, _ in m.polys:
+        for pts, _, cc, _, _ in m.polys:
             if cc:
                 for p, c in zip(pts, cc):
                     out.setdefault(p, []).append(c)
@@ -350,7 +350,7 @@ class Bake(unittest.TestCase):
         # per wall strip (each wall is lit by its own facing): the corners
         # on the ground are darker than those at the band's top
         strips = 0
-        for pts, _, cc, _ in m.polys:
+        for pts, _, cc, _, _ in m.polys:
             if not cc or abs(gl.poly_normal(pts)[1]) > 1e-6:
                 continue
             low = [sum(c) for p, c in zip(pts, cc) if p[1] == 0]
@@ -359,10 +359,17 @@ class Bake(unittest.TestCase):
                 strips += 1
                 self.assertLess(max(low), min(band))
         self.assertEqual(strips, 4)
-        # above the band: one colour per polygon
-        for pts, _, c, _ in m.polys:
-            if min(p[1] for p in pts) >= gl.AO_BAND - 1e-6:
-                self.assertIsNone(c)
+        # above the band: no corner as dark as its wall's foot (the strong
+        # sun stretches the bake's one-level steps there into Gouraud)
+        for pts, col, c, _, _ in m.polys:
+            n = gl.poly_normal(pts)
+            if min(p[1] for p in pts) < gl.AO_BAND - 1e-6 or abs(n[1]) > 1e-6:
+                continue
+            foot = [sum(cc) for q, qc, ccs, _, _ in m.polys
+                    if sum(a * b for a, b in zip(gl.unit(gl.poly_normal(q)), gl.unit(n))) > 0.999
+                    for p, cc in zip(q, ccs or [qc] * len(q)) if p[1] == 0]
+            self.assertTrue(foot)
+            self.assertGreaterEqual(min(sum(x) for x in (c or [col])), max(foot))
 
     def test_grind_edges_wear(self):
         lv = self.baked("box rect=-2,-1,2,1 top=0.5 mat=granite grind=ns\n")
@@ -370,7 +377,7 @@ class Bake(unittest.TestCase):
         top = [p for p in m.polys if all(abs(q[1] - 0.5) < 1e-6 for q in p[0])]
         self.assertEqual(len(top), 3)  # two edge strips and the middle
         cc = {}
-        for pts, _, cs, _ in top:
+        for pts, _, cs, _, _ in top:
             for p, c in zip(pts, cs or ()):
                 cc.setdefault(p, []).append(c)
         edge = [c for p, cs in cc.items() if abs(p[2]) == 1 for c in cs]
@@ -387,7 +394,7 @@ class Bake(unittest.TestCase):
         foot = [c for p, cs in cc.items() if p[2] == 3 and p[1] == 0 for c in cs]
         self.assertTrue(foot)
         self.assertLess(max(sum(c) for c in foot), sum(gl.MATS['ramp'][0]) * 0.9)
-        self.assertTrue(all(c is None for _, _, c, _ in far.polys))
+        self.assertTrue(all(c is None for _, _, c, _, _ in far.polys))
 
     def test_emitted_corner_colours(self):
         lv = level("box rect=-1,-1,1,1 top=2\n")
@@ -406,7 +413,7 @@ class Bake(unittest.TestCase):
         # colour (smooth); at the box's vertical corners its walls don't
         def colours_at(m, which=lambda n: True):
             at = {}
-            for pts, col, cc, _ in m.polys:
+            for pts, col, cc, _, _ in m.polys:
                 if not which(gl.unit(gl.poly_normal(pts))):
                     continue
                 for k, p in enumerate(pts):

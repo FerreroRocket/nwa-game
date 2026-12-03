@@ -1135,6 +1135,39 @@
   over the outline). Goldens unchanged but for the new one. RAM +126 B (130,508; 564 B
   under budget), flash 798,460 B binary. Untested on the calculator.
 
+- 2026-12-03: **Golden hour, part 1: baked sun.** A low warm sun (22 deg
+  up, from the west-south-west; tuning.h `SUN_*`, read by gen-level.py
+  and gen-characters.py too). Light = ambient (cool) + sun (warm) x
+  max(0, n.L) x visibility, per channel, in the bake, raster.c's run-time
+  lighting and decals; texture shade palettes are tinted along the same
+  curve (`sun_tint`, texcache.c and gen-characters.py). Shadows
+  (gen-level.py "sun shadows"): casters are hulls of boxes, buildings,
+  slopes and stairs, prisms under the upward faces of quarter pipes and
+  bowls (so a transition doesn't shade itself), pit rims; small props
+  cast none (cost). Curved and far meshes get per-vertex visibility
+  (Gouraud); small or wholly shadowed polygons bake it; big partly
+  shadowed ones, and the ground (per 16 m chunk: the union of the
+  shadows there; ground tiles >= 36 m^2 wholly in shadow are baked),
+  get **shadow overlays**: `MESH_SHADE` meshes whose colour is a
+  per-channel factor, drawn after everything in the band (decals too)
+  where the surface below is within the depth slack either way, each
+  pixel darkened once (z marked), faded by fog and over the last third
+  of `SHADOW_DIST` (36 m). They are the first detail shed: none below
+  `SHADOW_REACH0` of the adaptive reach, none once the queue holds
+  `SHADOW_QUEUE_MAX` (60%) of `R_MAX_TRIS` (near half first). Sky:
+  gradient per row from the view ray's elevation, horizon = fog colour,
+  sun disc + glow in the band clear (geometry hides it). Camcorder grade
+  warmer (amber lift, weaker blue). Bench models the overlays and the
+  sun's glow (charged at the fitted per-row/per-pixel rates; unmeasured
+  on the calculator). Bench, camcorder on (off): worst 32.4 (30.2) ms,
+  was 32.4 (29.2); average 25.5 (23.7), was 24.4 (21.4); stages on,
+  average UP/XF/RA/DE/FX/PU 0.19/5.56/8.39/1.17/4.50/5.70, was
+  0.19/5.28/8.59/0.16/4.50/5.70; queue peak 956 (limit 1056); adaptive
+  distance pulled in more often. City: 3,794 overlay triangles, 11,374
+  surface. RAM 130,668 B (+160; 404 B under budget), flash 907,804 B
+  binary (+109 KB). All goldens re-recorded (light, sky). Untested on
+  the calculator.
+
 ## Milestone 7 audit (2026-12-01) and to-dos
 
 Frame times are estimates (`tests/bench.c`, calibrated on one N0120

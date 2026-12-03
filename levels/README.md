@@ -65,6 +65,13 @@ every other polygon gets one colour. Tuning: `AO_*`, `TINT*`, `WEAR*`,
 `DETAIL` at the top of `tools/gen-level.py`. Ground tiles are left as
 they are.
 
+Sunlight and shadows are baked too, from the sun in `game/tuning.h`
+(`SUN_*`): boxes, buildings, slopes, stairs, quarter pipes, bowls and
+pits cast shadows (props don't). Shadows on the ground and on big
+surfaces are overlay meshes drawn near the camera (`SHADOW_DIST`); the
+rest is in the vertex colours. Tuning: `SHADOW_*` in
+`tools/gen-level.py`.
+
 Chunk visibility is precomputed too (`chunk_pvs`, solved by
 `tools/pvs.c`): per 8 m camera cell, which render chunks drawn boxes,
 buildings and slopes hide completely from every eye under the cell's

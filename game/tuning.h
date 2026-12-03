@@ -453,14 +453,50 @@
 #define CAM_FLIP_SWING DEG2RAD(75.0f)
 #define CAM_FLIP_LAG 0.1f
 #define CAM_FLIP_BACK_LAG 0.3f
-/* The sun: the direction its light travels (need not be unit) and the
- * ambient share of the light (0..1). tools/gen-level.py reads these to
- * bake the level's lighting into its vertex colours (prelit meshes), so
- * the level and everything lit at run time (the rider, props) match. */
-#define SUN_DIR_X 0.4f
-#define SUN_DIR_Y -1.0f
-#define SUN_DIR_Z -0.25f
-#define SUN_AMBIENT 0.4f
+/* The sun, low in the west-south-west (golden hour, 22 degrees up): the
+ * direction its light travels (need not be unit) and the ambient share of
+ * the light (0..1). A surface's colour is its base colour times, per
+ * channel, SUN_AMBIENT * SUN_AMB_* (cool sky light, what a shadow gets)
+ * + (1 - SUN_AMBIENT) * SUN_LIGHT_* * max(0, n.L) * (how much of the sun
+ * reaches it). SUN_AMB_* and SUN_LIGHT_* / SUN_GAIN have a luminance
+ * (0.299 r + 0.587 g + 0.114 b) of 1; SUN_GAIN makes the low sun strong
+ * enough to read against the shadows. tools/gen-level.py reads these to
+ * bake the level's lighting and shadows into its colours (prelit
+ * meshes), texcache.c and tools/gen-characters.py to tint the texture
+ * palettes' shade levels (cool when dark, warm when bright), so the level
+ * and everything lit at run time (the rider, props) match. */
+#define SUN_DIR_X 0.866f
+#define SUN_DIR_Y -0.375f
+#define SUN_DIR_Z -0.330f
+#define SUN_AMBIENT 0.40f
+#define SUN_AMB_R 0.875f
+#define SUN_AMB_G 1.0f
+#define SUN_AMB_B 1.34f
+#define SUN_GAIN 2.05f
+#define SUN_LIGHT_R 2.93f /* SUN_GAIN x (1.43, 0.93, 0.21) */
+#define SUN_LIGHT_G 1.91f
+#define SUN_LIGHT_B 0.44f
+/* The golden-hour sky (raster.h r_camera_t): peach at the horizon (also
+ * the fog's colour, so the distance hazes into it), blue overhead, the
+ * sun's disc and its glow (radii in 160x120 pixels). */
+#define SKY_HORIZON_RGB 236, 180, 136
+#define SKY_TOP_RGB 82, 118, 180
+#define SUN_DISC_RGB 255, 246, 216
+#define SUN_GLOW_RGB 255, 212, 140
+#define RGB565_OF(c) RGB565_OF_(c) /* RGB565_OF(SKY_TOP_RGB) */
+#define RGB565_OF_(r, g, b) RGB565(r, g, b)
+#define SUN_DISC_PX 3.5f
+#define SUN_GLOW_PX 16.0f
+/* The sun's baked shadows on the ground and on big surfaces are overlays
+ * (tools/gen-level.py) drawn within SHADOW_DIST m, fading out over the
+ * last third. When the adaptive draw distance pulls in, so do they: to
+ * nothing at SHADOW_REACH0 of it (surfaces wholly in shadow are baked,
+ * and stay). */
+#define SHADOW_DIST 36.0f
+#define SHADOW_REACH0 0.6f
+/* ... and a chunk's overlays are left out once the triangle queue holds
+ * this share of R_MAX_TRIS (the rider, props and decals come after). */
+#define SHADOW_QUEUE_MAX 0.6f
 #define CAM_FOVY_DEG 60.0f
 #define CAM_NEAR 0.3f
 /* Textured surfaces (level meshes, game/textures.c) are drawn textured
@@ -522,15 +558,15 @@
 #define VHS_VIGNETTE_START 0.15f
 #define VHS_LEVELS 16
 /* Colour grade, per channel (0..1): contrast about mid-grey, then
- * lift + gain * value, clamped. Greenish shadows, a warm cast, weak blue:
- * a cheap tape camera. */
+ * lift + gain * value, clamped. Golden hour on a cheap tape camera:
+ * amber-lifted shadows, warm highlights, weak blue. */
 #define VHS_CONTRAST 1.18f
-#define VHS_LIFT_R 0.02f
-#define VHS_LIFT_G 0.04f
-#define VHS_LIFT_B 0.03f
-#define VHS_GAIN_R 1.02f
-#define VHS_GAIN_G 0.96f
-#define VHS_GAIN_B 0.82f
+#define VHS_LIFT_R 0.04f
+#define VHS_LIFT_G 0.03f
+#define VHS_LIFT_B 0.02f
+#define VHS_GAIN_R 1.04f
+#define VHS_GAIN_G 0.97f
+#define VHS_GAIN_B 0.86f
 /* Scanlines in the 2x scale-up: every second panel row is dimmed by
  * VHS_SCANLINE quarters (0 = off, 1 = 25%, 2 = 50%, 3 = 75%). */
 #define VHS_SCANLINE 1

@@ -20,9 +20,9 @@
  * touch (a stable counting sort) and drawn in submission order within each
  * band, filled with the top-left rule into the 16-bit z-buffer.
  *
- * Shading is per face: base colour * (ambient + diffuse * max(0, n.L)) with
- * one directional light, then per-pixel depth fog that blends into the sky
- * colour. A mesh with per-corner base colours (mesh_t.vcol) has each corner
+ * Shading is per face: base colour * (ambient * amb_rgb + (1 - ambient) *
+ * sun_rgb * max(0, n.L)) per channel with one directional light, then
+ * per-pixel depth fog that blends into the sky colour. A mesh with per-corner base colours (mesh_t.vcol) has each corner
  * lit with its face's shade and the colours interpolated across the
  * triangle (Gouraud: exact per row; along a row the colour and its fog are
  * worked out per 4-pixel span, aligned to screen x, and held across it).
@@ -149,7 +149,19 @@ typedef struct {
   float fog_end;   /* ... and is solid sky here; also the far plane */
   vec3_t light_dir; /* direction the light travels (need not be unit) */
   float ambient;    /* 0..1 */
-  color_t sky;
+  /* Per channel (r, g, b): a face's colour is its base times ambient *
+   * amb_rgb + (1 - ambient) * sun_rgb * max(0, n.L) (tuning.h SUN_*). */
+  float amb_rgb[3], sun_rgb[3];
+  color_t sky; /* at the horizon; the fog's colour */
+  /* The sky: a gradient by the view ray's height, from `sky` at the
+   * horizon to sky_top SKY_TOP_SIN up (straight rows, by the screen's
+   * middle column), and the sun (towards -light_dir) as a disc of
+   * sun_disc_px radius in sun_disc over a glow of sun_glow fading out to
+   * sun_glow_px. sky_top == sky: one colour, no sun. */
+  color_t sky_top, sun_disc, sun_glow;
+  float sun_disc_px, sun_glow_px;
+  float shade_far; /* shadow overlays (MESH_SHADE) fade out over the last
+                      third of this view depth; 0: no fading */
   float tex_far; /* textured surfaces nearer than this view depth (held
                     to fog_start); 0: none */
   /* Mip level of a textured row: log2 of its texel density (texels per
@@ -199,6 +211,12 @@ typedef struct {
   uint32_t d_written; /* ... not transparent, past the depth test: drawn */
   uint32_t d_darkened; /* ... of them by a darken decal (a multiply) */
   uint32_t decals_dropped; /* decals or decal triangles lost: queue full */
+  /* Shadow overlays (mesh.h MESH_SHADE): */
+  uint32_t s_queued;  /* screen triangles queued */
+  uint32_t s_fills;   /* triangle x band setups */
+  uint32_t s_rows;    /* rows */
+  uint32_t s_scanned; /* pixels stepped */
+  uint32_t s_written; /* ... past the depth test: darkened */
   /* Textured surfaces: */
   uint32_t t_src;     /* source triangles drawn textured (some part) */
   uint32_t t_pieces;  /* their pieces after the cuts (>= t_src) */
@@ -209,6 +227,7 @@ typedef struct {
   uint32_t t_scanned; /* pixels stepped */
   uint32_t t_written; /* ... past the depth test (texel + palette) */
   uint32_t t_level_sum; /* mip levels of the rows, summed */
+  uint32_t sky_sun_px; /* sky pixels looked at for the sun's glow */
   /* Time in r_render (platform_perf_micros; 0 in headless runs), not
    * counting emit(): sorting, band clears and triangles; decals. */
   uint32_t us_raster, us_decals;
@@ -228,6 +247,9 @@ void r_debug_tex_slab(float ratio);
 void r_debug_tex_mark(bool on);
 
 void r_begin(const r_camera_t *cam);
+/* How much of the sun reaches the meshes r_draw lights from here on (not
+ * prelit ones): 1 (r_begin's) .. 0 (in shadow: ambient only). */
+void r_set_light_vis(float vis);
 void r_draw(const mesh_t *mesh, const mat4_t *model);
 /* A decal: the quad corner[0..3] = the texture's top-left, top-right,
  * bottom-right and bottom-left corners (world space), lying on (just off) a
@@ -249,6 +271,13 @@ const r_stats_t *r_stats(void);
  * camera of the last r_begin. False if behind the near plane or past
  * fog_end. */
 bool r_project(vec3_t p, float *sx, float *sy, float *iw);
+/* The sky's colour on screen row y without the sun (the camera of the
+ * last r_begin): what an empty pixel there shows. */
+color_t r_sky_row(int y);
+/* Where the sun is on screen (the camera of the last r_begin); false if
+ * it's behind the camera. */
+bool r_sun_screen(float *sx, float *sy);
+
 /* Inside an r_emit_fn: true if what's drawn at (x, y) of this band is
  * nearer than inverse depth iw (from r_project). False off the band. */
 bool r_band_hidden(const surface_t *band, int x, int y, float iw);

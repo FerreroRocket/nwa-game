@@ -21,6 +21,8 @@
 #include "../../platform/platform.h"
 #include "math3d.h"
 
+#define MESH_SHADE 2 /* mesh_t.prelit: a shadow overlay */
+
 typedef struct {
   uint16_t v[3];
   color_t color; /* unlit base colour, RGB565 */
@@ -39,7 +41,10 @@ typedef struct {
   const color_t *vcol;
   /* Nonzero: the colours (tris[].color, vcol) are already lit (baked for
    * the camera's light: level meshes, which never move or turn), so
-   * r_draw uses them as they are. */
+   * r_draw uses them as they are. MESH_SHADE: a shadow overlay, lying on
+   * surfaces drawn before it: each triangle's colour is a factor per
+   * channel (channel / its maximum) that multiplies what's drawn under
+   * it (r_draw: no depth write, never textured). */
   uint8_t prelit;
   /* Textures: 2 bytes per triangle, the texture's index
    * (R_TEX_NONE: flat) and its shade level (0 .. R_TEX_SHADES - 1); and 6

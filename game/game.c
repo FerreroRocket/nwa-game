@@ -91,7 +91,7 @@
 #include "tricks.h"
 #include "tuning.h"
 
-#define SKY RGB565(150, 190, 230)
+#define SKY RGB565_OF(SKY_HORIZON_RGB)
 
 /* Rows rasterised and pushed at a time. ALPHA cycles the listed heights
  * that fit the band buffers (R_BAND_H_MAX, FB_W * 4 B per row). 15 was
@@ -117,6 +117,7 @@ static const int k_band_heights[] = {8, 15, 20};
 /* Level chunks to draw (game_debug_chunk_filter); NULL: all. */
 static const uint8_t *s_chunk_filter;
 static bool s_no_pvs; /* game_debug_pvs(false) */
+static bool s_no_shadow_cap; /* game_debug_shadow_cap(false) */
 
 /* Fly-through benchmark: speed along the level's fly path (m/s); pages of
  * its report card. */
@@ -991,6 +992,7 @@ bool game_debug_fly_done(void) { return s.fly_done; }
 int game_debug_fly_page(void) { return s.fly_page; }
 void game_debug_chunk_filter(const uint8_t *bits) { s_chunk_filter = bits; }
 void game_debug_pvs(bool on) { s_no_pvs = !on; }
+void game_debug_shadow_cap(bool on) { s_no_shadow_cap = !on; }
 void game_debug_frame_time(int64_t us) { s.frame_us_override = us; }
 float game_debug_reach(void) { return s.reach; }
 void game_debug_view(const float eye[3], const float look[3]) {
@@ -1041,20 +1043,45 @@ static const uint8_t *pvs_row(const level_t *lv, vec3_t eye) {
   return NULL;
 }
 
-static void draw_level(const level_t *lv, vec3_t eye, float lod) {
+/* The chunks draw_level drew this frame (for the shadow pass). */
+static uint8_t s_drawn_chunks[(512 + 7) / 8];
+
+static void draw_level(const level_t *lv, vec3_t eye, float lod,
+                       float shade_far) {
   const uint8_t *vis = pvs_row(lv, eye);
+  memset(s_drawn_chunks, 0, sizeof s_drawn_chunks);
+  /* Passes 1 and 2: the shadow overlays of the chunks drawn, over the
+   * whole level: the nearer half of shade_far, then the rest, while the
+   * queue has room (SHADOW_QUEUE_MAX: they're the first detail shed). */
+  for (int pass = 0; pass < (shade_far > 0.0f ? 3 : 1); pass++)
   for (int c = 0; c < lv->n_chunks; c++) {
     const lvl_chunk_t *ch = &lv->chunks[c];
-    if (s_chunk_filter && !(s_chunk_filter[c >> 3] >> (c & 7) & 1)) continue;
-    if (vis && !(vis[c >> 3] >> (c & 7) & 1)) continue; /* behind solid */
-    if (!r_sphere_visible(v3(ch->cx, ch->cy, ch->cz), ch->radius)) continue;
     int first = ch->first, n = ch->n;
-    if (lod > 0.0f && ch->lod_n) {
-      float dx = ch->cx - eye.x, dz = ch->cz - eye.z;
-      float far = lod + ch->radius;
-      if (dx * dx + dz * dz > far * far) {
-        first = ch->lod_first;
-        n = ch->lod_n;
+    if (pass > 0) {
+      if (!(s_drawn_chunks[c >> 3] >> (c & 7) & 1) || !ch->shade_n) continue;
+      const float dx = ch->cx - eye.x, dz = ch->cz - eye.z;
+      const float d2 = dx * dx + dz * dz;
+      const float half = 0.5f * shade_far + ch->radius;
+      const float far = shade_far + ch->radius;
+      if (pass == 1 ? d2 > half * half : (d2 <= half * half || d2 > far * far))
+        continue;
+      first = ch->shade_first;
+      n = ch->shade_n;
+      if (!s_no_shadow_cap &&
+          r_stats()->tris_queued > SHADOW_QUEUE_MAX * R_MAX_TRIS)
+        continue;
+    } else {
+      if (s_chunk_filter && !(s_chunk_filter[c >> 3] >> (c & 7) & 1)) continue;
+      if (vis && !(vis[c >> 3] >> (c & 7) & 1)) continue; /* behind solid */
+      if (!r_sphere_visible(v3(ch->cx, ch->cy, ch->cz), ch->radius)) continue;
+      if (c < 512) s_drawn_chunks[c >> 3] |= (uint8_t)(1u << (c & 7));
+      if (lod > 0.0f && ch->lod_n) {
+        float dx = ch->cx - eye.x, dz = ch->cz - eye.z;
+        float far = lod + ch->radius;
+        if (dx * dx + dz * dz > far * far) {
+          first = ch->lod_first;
+          n = ch->lod_n;
+        }
       }
     }
     for (int i = first; i < first + n; i++) {
@@ -1354,6 +1381,23 @@ static void draw_sign_labels(const surface_t *sf) {
   }
 }
 
+void game_sun_camera(r_camera_t *cam) {
+  cam->light_dir = v3(SUN_DIR_X, SUN_DIR_Y, SUN_DIR_Z); /* low, west */
+  cam->ambient = SUN_AMBIENT;
+  const float amb[3] = {SUN_AMB_R, SUN_AMB_G, SUN_AMB_B};
+  const float sun[3] = {SUN_LIGHT_R, SUN_LIGHT_G, SUN_LIGHT_B};
+  for (int c = 0; c < 3; c++) {
+    cam->amb_rgb[c] = amb[c];
+    cam->sun_rgb[c] = sun[c];
+  }
+  cam->sky = SKY;
+  cam->sky_top = RGB565_OF(SKY_TOP_RGB);
+  cam->sun_disc = RGB565_OF(SUN_DISC_RGB);
+  cam->sun_glow = RGB565_OF(SUN_GLOW_RGB);
+  cam->sun_disc_px = SUN_DISC_PX;
+  cam->sun_glow_px = SUN_GLOW_PX;
+}
+
 static void render_scene(void) {
   r_camera_t cam;
   bool skater = true;
@@ -1399,14 +1443,18 @@ static void render_scene(void) {
   lod *= s.reach * s_lod_k;
   cam.fovy_deg = CAM_FOVY_DEG;
   cam.near = CAM_NEAR;
-  cam.light_dir = v3(SUN_DIR_X, SUN_DIR_Y, SUN_DIR_Z); /* high, front-left */
-  cam.ambient = SUN_AMBIENT;
-  cam.sky = SKY;
+  game_sun_camera(&cam);
   cam.tex_far = s_textures ? TEX_FAR * s_tex_far_k * s.reach : 0.0f;
   cam.tex_lod_bias = s_lod_bias;
   cam.tex_dither = s_lod_dither;
+  /* Shadow overlays: all the way at full reach, none from SHADOW_REACH0
+   * of it down (a heavy scene sheds them first). */
+  {
+    float k = (s.reach - SHADOW_REACH0) / (1.0f - SHADOW_REACH0);
+    cam.shade_far = SHADOW_DIST * (k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k);
+  }
   r_begin(&cam);
-  draw_level(s.lv, cam.eye, lod);
+  draw_level(s.lv, cam.eye, lod, cam.shade_far);
   draw_contacts(s.lv, cam.eye, cam.fog_end);
   draw_decals(s.lv, cam.eye, cam.fog_end);
   s_n_labels = 0;

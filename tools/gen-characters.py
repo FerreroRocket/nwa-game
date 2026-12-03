@@ -400,8 +400,28 @@ class Mesh:
         return c, r * 1.001 + 1e-4
 
 
+def sun_tint(f):
+    """Shade level f's factor per channel (game/texcache.c sun_tint): the
+    light a surface with that much light gets from the golden-hour sun
+    (tuning.h SUN_*), cool when dark (shadow), warm when bright."""
+    import re
+    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            'game', 'tuning.h')).read()
+    v = {k: float(re.search(r'#define %s (-?[0-9.]+)f' % k, src).group(1))
+         for k in ('SUN_AMBIENT', 'SUN_AMB_R', 'SUN_AMB_G', 'SUN_AMB_B',
+                   'SUN_LIGHT_R', 'SUN_LIGHT_G', 'SUN_LIGHT_B')}
+    amb = v['SUN_AMBIENT']
+    A = [amb * v['SUN_AMB_' + c] for c in 'RGB']
+    S = [(1 - amb) * v['SUN_LIGHT_' + c] for c in 'RGB']
+    lum = lambda c: 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+    s_ = max(0.0, (f - lum(A)) / lum(S))
+    L = [A[i] + s_ * S[i] for i in range(3)]
+    return [L[i] * f / lum(L) for i in range(3)]
+
+
 def shade(c, k):
-    return tuple(max(0, min(255, int(v * k + 0.5))) for v in c)
+    t = sun_tint(k)
+    return tuple(max(0, min(255, int(c[i] * t[i] + 0.5))) for i in range(3))
 
 
 class Body:

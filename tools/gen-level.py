@@ -266,7 +266,9 @@ class Mesh:
     name or None)."""
 
     def __init__(self):
-        self.polys = []  # [points, color, corner colours or None, texture]
+        # [points, color, corner colours or None, texture, sun]: sun is
+        # how much of the sun reaches it (1 lit, 0 in shadow: shadow_split)
+        self.polys = []
 
     def poly(self, pts, normal, color):
         pts = [tuple(p) for p in pts]
@@ -276,7 +278,7 @@ class Mesh:
             return  # degenerate: skip
         if d < 0:
             pts = pts[:1] + pts[1:][::-1]
-        self.polys.append([pts, color, None, getattr(color, 'tex', None)])
+        self.polys.append([pts, color, None, getattr(color, 'tex', None), 1.0])
 
     def tri(self, a, b, c, normal, color):
         self.poly((a, b, c), normal, color)
@@ -287,7 +289,7 @@ class Mesh:
     @property
     def tris(self):
         out = []
-        for pts, col, cc, tex in self.polys:
+        for pts, col, cc, tex, _ in self.polys:
             for i in range(1, len(pts) - 1):
                 a, b, c = pts[0], pts[i], pts[i + 1]
                 if not any(abs(v) > 1e-12 for v in tri_area2(a, b, c)):
@@ -313,7 +315,7 @@ class Mesh:
         shared = None
         if pick is not None:
             shared = set()
-            for pts, _, _, tex in self.polys:
+            for pts, _, _, tex, _ in self.polys:
                 if not pick(pts, tex):
                     continue
                 d = [sum((q[i] - p0[i]) * n[i] for i in range(3)) for q in pts]
@@ -322,10 +324,10 @@ class Mesh:
                     if (d[i] > 0 > d[k]) or (d[i] < 0 < d[k]):
                         shared.add(cross(pts[i], pts[k], d[i], d[k]))
         out = []
-        for pts, col, cc, tex in self.polys:
+        for pts, col, cc, tex, sun in self.polys:
             d = [sum((q[i] - p0[i]) * n[i] for i in range(3)) for q in pts]
             if all(x >= -1e-6 for x in d) or all(x <= 1e-6 for x in d):
-                out.append([pts, col, cc, tex])
+                out.append([pts, col, cc, tex, sun])
                 continue
             if (which is not None and not which(unit(poly_normal(pts)))) or \
                     (pick is not None and not pick(pts, tex)):
@@ -338,7 +340,7 @@ class Mesh:
                         x = cross(a, b, da, db)
                         if shared is None or x in shared:
                             q.append(x)
-                out.append([q, col, cc, tex])
+                out.append([q, col, cc, tex, sun])
                 continue
             pos, neg = [], []
             for i in range(len(pts)):
@@ -354,7 +356,7 @@ class Mesh:
                     neg.append(x)
             for q in (pos, neg):
                 if len(q) >= 3:
-                    out.append([q, col, None, tex])
+                    out.append([q, col, None, tex, sun])
         self.polys = out
 
 
@@ -499,13 +501,30 @@ def parse(text):
 
 
 @functools.lru_cache(maxsize=None)
+@functools.lru_cache(maxsize=None)
 def sun(root):
-    """The sun from game/tuning.h: unit vector toward the light, ambient."""
+    """The sun from game/tuning.h: unit vector toward the light, ambient
+    share, ambient tint and direct light colour (per channel)."""
     src = read(os.path.join(root, 'game', 'tuning.h'))
     v = {k: float(re.search(r'#define %s (-?[0-9.]+)f' % k, src).group(1))
-         for k in ('SUN_DIR_X', 'SUN_DIR_Y', 'SUN_DIR_Z', 'SUN_AMBIENT')}
+         for k in ('SUN_DIR_X', 'SUN_DIR_Y', 'SUN_DIR_Z', 'SUN_AMBIENT',
+                   'SUN_AMB_R', 'SUN_AMB_G', 'SUN_AMB_B',
+                   'SUN_LIGHT_R', 'SUN_LIGHT_G', 'SUN_LIGHT_B')}
     d = unit((-v['SUN_DIR_X'], -v['SUN_DIR_Y'], -v['SUN_DIR_Z']))
-    return d, v['SUN_AMBIENT']
+    return (d, v['SUN_AMBIENT'], (v['SUN_AMB_R'], v['SUN_AMB_G'], v['SUN_AMB_B']),
+            (v['SUN_LIGHT_R'], v['SUN_LIGHT_G'], v['SUN_LIGHT_B']))
+
+
+def root_dir():
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def light_factor(l, vis):
+    """Per-channel light on a surface whose normal makes n.L = l with the
+    sun, `vis` of the sun reaching it (0 in shadow)."""
+    _, amb, ac, lc = sun(root_dir())
+    direct = (1.0 - amb) * max(0.0, l) * vis
+    return tuple(amb * ac[i] + direct * lc[i] for i in range(3))
 
 
 def trick_names(root):
@@ -543,6 +562,7 @@ class Level:
         self.signs = []       # (label, x, y, z): sign labels
         self.decals = []      # dicts (k_decal), checked and baked in emit
         self.graffiti = []    # (line, texture, at, face): cut in in emit
+        self.casters = []     # (points, opacity): convex shadow casters
         self.name = None
         self.build(items)
 
@@ -665,8 +685,10 @@ class Level:
             fn = getattr(self, 'k_' + it.kind, None)
             if fn is None:
                 raise LevelError(f"line {it.line}: unknown kind {it.kind!r}")
+            n_meshes = len(self.meshes)
             fn(it)
             it.check_unused()
+            self.add_casters(it, [m for m, _ in self.meshes[n_meshes:]])
         if not self.spawns:
             raise LevelError("a level needs at least one spawn")
         self.open_slope_seams()
@@ -676,6 +698,79 @@ class Level:
             if s[4]:
                 self.rails[s[4]] = i
         self.resolve_game()
+
+    # Items whose meshes are height fields over their footprint: every
+    # upward face of the mesh, down to the bottom of the mesh, is solid.
+    PRISM_KINDS = ('box', 'building', 'slope', 'qp', 'corner', 'stairs')
+
+    def add_casters(self, it, meshes):
+        """Shadow casters (convex point sets, shadow_split) for an item's
+        drawn meshes: the solid under each upward face of a height-field
+        item, explicit boxes and hulls for the rest."""
+        def box(x0, x1, y0, y1, z0, z1, opacity=1.0):
+            self.casters.append(([(x, y, z) for x in (x0, x1) for y in (y0, y1)
+                                  for z in (z0, z1)], opacity, k))
+        k = it.kind
+        if k not in SHADOW_KINDS:
+            return
+        if k in ('box', 'building', 'slope', 'stairs'):
+            # convex, or near enough (stairs, ramps: their hull)
+            for m in meshes:
+                self.casters.append(([q for poly in m.polys for q in poly[0]], 1.0, k))
+        elif k in ('corner', 'qp'):
+            # concave: the solid under each upward face of its far version
+            # (fewer, bigger faces), so a transition doesn't shade itself
+            # (its hull would) and a bowl shades its own floor
+            for m, far in self.meshes[-len(meshes):]:
+                m = far if far is not None else m
+                bottom = min(q[1] for poly in m.polys for q in poly[0])
+                for poly in m.polys:
+                    pts = poly[0]
+                    if unit(poly_normal(pts))[1] <= 0.1 or max(q[1] for q in pts) <= bottom + 1e-3:
+                        continue
+                    self.casters.append((list(pts) + [(q[0], bottom, q[2]) for q in pts], 1.0, k))
+        elif k in self.PRISM_KINDS or k == 'bench':
+            for m in meshes:
+                ys = [q[1] for poly in m.polys for q in poly[0]]
+                bottom = min(ys)
+                if k == 'bench':
+                    bottom = max(ys) - 0.08  # the seat; the legs are thin
+                for poly in m.polys:
+                    pts = poly[0]
+                    n = unit(poly_normal(pts))
+                    if n[1] <= 0.1 or max(q[1] for q in pts) <= bottom + 1e-3:
+                        continue
+                    self.casters.append((list(pts) + [(q[0], bottom, q[2]) for q in pts], 1.0, k))
+        elif k == 'lamp':
+            x, z = it.nums('at', 2)
+            box(x - 0.07, x + 0.07, 0.0, 4.2, z - 0.07, z + 0.07)
+            box(x - 0.25, x + 0.25, 4.2, 4.4, z - 0.25, z + 0.25)
+        elif k == 'rail':
+            for m in meshes:
+                bar = [q for poly in m.polys[:6] for q in poly[0]]
+                self.casters.append((bar, 1.0, k))
+                for i in range(6, len(m.polys), 4):  # posts: 4 sides each
+                    self.casters.append(([q for poly in m.polys[i:i + 4] for q in poly[0]], 1.0, k))
+        elif k in ('tree', 'bush', 'sign'):
+            name, x, y, z, yaw, _ = self.props[-1]
+            m = self.shared[name]
+            th = yaw * math.pi / 2
+            c, sn = math.cos(th), math.sin(th)
+            groups = {}
+            for poly in m.polys:
+                groups.setdefault(tuple(poly[1]), []).extend(poly[0])
+            for col, pts in groups.items():
+                opacity = 0.75 if col in (MATS['leaves'][0], MATS['leaves'][1]) else \
+                    0.85 if col in (MATS['bush'][0], MATS['bush'][1]) else 1.0
+                self.casters.append(([(x + q[0] * c + q[2] * sn, y + q[1],
+                                       z - q[0] * sn + q[2] * c) for q in pts], opacity, k))
+        elif k == 'pit':
+            x0, z0, x1, z1 = it.rect()
+            fl, w = it.num('floor'), 3.0
+            box(x0 - w, x1 + w, fl, 0.0, z0 - w, z0)
+            box(x0 - w, x1 + w, fl, 0.0, z1, z1 + w)
+            box(x0 - w, x0, fl, 0.0, z0, z1)
+            box(x1, x1 + w, fl, 0.0, z0, z1)
 
     def open_slope_seams(self):
         """A slope whose top edge lies on a box's face at the box's top
@@ -909,6 +1004,8 @@ class Level:
                 meshes = [tilt_qp_mesh(m, face, u0, k, base, foot, back,
                                        (u0, u1), sides, s) for m in meshes]
             meshes[0].no_band = True  # its arc has rows of its own
+            for m in meshes:
+                m.soft_shadow = True  # shadows by corner (shadow_split)
             self.add_mesh(meshes[0], lod=True, coarse=meshes[1])
 
     def build_corner(self, it):
@@ -936,9 +1033,9 @@ class Level:
             dt = MATS[it.get('deckmat', 'concrete')][0]
             near = corner_mesh(cx, cz, r0, r, h, base, R, mask, t, dt, s)
             near.no_band = True  # its arc has rows of its own
-            self.add_mesh(near, lod=True,
-                          coarse=corner_mesh(cx, cz, r0, r, h, base, R, mask,
-                                             t, dt, s, coarse=True))
+            far = corner_mesh(cx, cz, r0, r, h, base, R, mask, t, dt, s, coarse=True)
+            near.soft_shadow = far.soft_shadow = True  # (shadow_split)
+            self.add_mesh(near, lod=True, coarse=far)
 
     def k_stairs(self, it):
         x0, z0, x1, z1 = it.rect()
@@ -1427,12 +1524,12 @@ def tilt_qp_mesh(m, face, u0, k, base, foot, back, span, sides, side):
     ground (the back, and the ends if drawn), so nothing shows under it."""
     along_x = face in 'ns'
     out = Mesh()
-    for pts0, col, _, tex in m.polys:
+    for pts0, col, _, tex, sun in m.polys:
         pts = []
         for x, y, z in pts0:
             u = x if along_x else z
             pts.append((x, y + k * (u - u0), z))
-        out.polys.append([pts, col, None, tex])
+        out.polys.append([pts, col, None, tex, sun])
 
     def P(u, w, y):
         return (u, y, w) if along_x else (w, y, u)
@@ -1995,7 +2092,7 @@ def contact_runs(lv, solids):
     return runs
 
 
-def light_mesh(mesh):
+def light_mesh(mesh, shadows=None):
     """Bakes the sun into a level mesh's colours (as raster.c lights a face:
     ambient + the rest * max(0, n.L), per corner), so it's drawn prelit.
     Each corner is lit with its vertex normal: the polygons meeting there
@@ -2006,7 +2103,7 @@ def light_mesh(mesh):
     if getattr(mesh, 'lit', False):
         return
     mesh.lit = True
-    to_sun, amb = sun(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    to_sun = sun(root_dir())[0]
     normals = [unit(poly_normal(poly[0])) for poly in mesh.polys]
     at = {}
     for i, poly in enumerate(mesh.polys):
@@ -2025,8 +2122,11 @@ def light_mesh(mesh):
                     vn = [vn[k] + m[k] for k in range(3)]
             vn = unit(vn)
             l = sum(vn[k] * to_sun[k] for k in range(3))
-            f = amb + (1.0 - amb) * max(0.0, l)
-            out.append(q565([v * f for v in c]))
+            vis = poly[4]
+            if shadows is not None and getattr(mesh, 'soft_shadow', False):
+                vis *= point_vis(shadows, q, tuple(vn))
+            f = light_factor(l, vis)
+            out.append(q565([c[k] * f[k] for k in range(3)]))
         # Gouraud only where it shows: corners at most one RGB565 level
         # apart in every channel take their average.
         steps = (8, 4, 8)
@@ -2035,6 +2135,454 @@ def light_mesh(mesh):
         else:
             poly[1] = q565([sum(c[k] for c in out) / len(out) for k in range(3)])
             poly[2] = None
+
+
+# ------------------------------------------------------------- sun shadows
+#
+# The sun's shadows are baked: every level polygon facing the sun is cut
+# along the outlines of the shadows falling on it, and each piece gets how
+# much of the sun reaches it (Mesh poly[4], used by light_mesh). Casters
+# are convex point sets (Level.add_casters: the solid under each upward
+# face of a box, slope, ramp, bowl or stairs, boxes for lamps and rails,
+# hulls for the parts of trees, bushes and signs). A caster's shadow on a
+# plane is its part on the sun's side of the plane, projected along the
+# sun onto it: a convex polygon, exact for a convex caster.
+SHADOW_MIN_AREA = 0.01  # m^2: shadows overlapping a polygon less are ignored
+SHADOW_CELL = 4.0       # m: caster grid
+SHADOW_LOW = -6.0       # m: lowest receiver (shadows are swept down to it)
+SHADOW_KINDS = ('box', 'building', 'slope', 'stairs', 'qp', 'corner', 'pit')
+SHADOW_DARK_TILE = 36.0  # m^2: ground tiles this big wholly in shadow are baked
+SHADOW_SPLIT_MIN = 1.5  # m: polygons thinner than this aren't cut: they
+                        # take the share of them in sun
+
+
+def hull2d(pts):
+    """Convex hull, counter-clockwise, of 2D points (monotone chain)."""
+    pts = sorted(set(pts))
+    if len(pts) < 3:
+        return pts
+
+    def half(seq):
+        h = []
+        for p in seq:
+            while len(h) >= 2 and ((h[-1][0] - h[-2][0]) * (p[1] - h[-2][1]) -
+                                   (h[-1][1] - h[-2][1]) * (p[0] - h[-2][0])) <= 0:
+                h.pop()
+            h.append(p)
+        return h
+    lo, hi = half(pts), half(pts[::-1])
+    return lo[:-1] + hi[:-1]
+
+
+def area2d(poly):
+    return 0.5 * sum(poly[i][0] * poly[(i + 1) % len(poly)][1] -
+                     poly[(i + 1) % len(poly)][0] * poly[i][1] for i in range(len(poly)))
+
+
+def clip2d(poly, clip):
+    """poly (convex) clipped to the convex counter-clockwise polygon clip."""
+    out = poly
+    for i in range(len(clip)):
+        if not out:
+            break
+        a, b = clip[i], clip[(i + 1) % len(clip)]
+        inp, out = out, []
+        side = [(b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) for p in inp]
+        for j in range(len(inp)):
+            p, q, dp, dq = inp[j], inp[(j + 1) % len(inp)], side[j], side[(j + 1) % len(inp)]
+            if dp >= 0:
+                out.append(p)
+            if (dp > 0 > dq) or (dp < 0 < dq):
+                t = dp / (dp - dq)
+                out.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+    return out
+
+
+class Shadows:
+    """Shadows of a level's casters on the planes of its polygons."""
+
+    def __init__(self, lv):
+        self.to_sun = sun(root_dir())[0]
+        self.casters = lv.casters
+        self.grid = {}
+        L = self.to_sun
+        for k, (pts, *_) in enumerate(self.casters):
+            sw = [(q[0] - L[0] * (q[1] - SHADOW_LOW) / L[1], q[2] - L[2] * (q[1] - SHADOW_LOW) / L[1])
+                  for q in pts] + [(q[0], q[2]) for q in pts]
+            i0, i1 = (int(math.floor(f(p[0] for p in sw) / SHADOW_CELL)) for f in (min, max))
+            j0, j1 = (int(math.floor(f(p[1] for p in sw) / SHADOW_CELL)) for f in (min, max))
+            for j in range(j0, j1 + 1):
+                for i in range(i0, i1 + 1):
+                    self.grid.setdefault((i, j), []).append(k)
+        self.cache = {}
+        self.pcache = {}
+        self.dark_tiles = []  # ground tiles baked in shadow (x0, z0, x1, z1)
+        self.stats = dict(receivers=0, split=0, pieces=0, shadowed=0)
+
+    def near(self, pts):
+        i0 = int(math.floor(min(q[0] for q in pts) / SHADOW_CELL))
+        i1 = int(math.floor(max(q[0] for q in pts) / SHADOW_CELL))
+        j0 = int(math.floor(min(q[2] for q in pts) / SHADOW_CELL))
+        j1 = int(math.floor(max(q[2] for q in pts) / SHADOW_CELL))
+        found = set()
+        for j in range(j0, j1 + 1):
+            for i in range(i0, i1 + 1):
+                found.update(self.grid.get((i, j), ()))
+        return sorted(found)
+
+    @staticmethod
+    def plane_key(pts):
+        n = unit(poly_normal(pts))
+        n = tuple(round(v, 5) + 0.0 for v in n)
+        d = round(sum(n[i] * pts[0][i] for i in range(3)), 4) + 0.0
+        return n, d
+
+    def shadow(self, k, key):
+        """Caster k's shadow on the plane `key`, as points in the plane's
+        basis (counter-clockwise), or None."""
+        ck = (k, key)
+        if ck in self.cache:
+            return self.cache[ck]
+        n, d = key
+        L = self.to_sun
+        ln = sum(L[i] * n[i] for i in range(3))
+        pts = self.casters[k][0]
+        dist = [sum(q[i] * n[i] for i in range(3)) - d for q in pts]
+        res = None
+        if max(dist) > 1e-4 and ln > 1e-6:
+            # the caster's part on the sun's side: its points there, and
+            # where any two of them on either side cross the plane
+            keep = [q for q, e in zip(pts, dist) if e >= 0]
+            for i in range(len(pts)):
+                for j in range(i + 1, len(pts)):
+                    if (dist[i] > 0 > dist[j]) or (dist[i] < 0 < dist[j]):
+                        t = dist[i] / (dist[i] - dist[j])
+                        keep.append(tuple(pts[i][c] + (pts[j][c] - pts[i][c]) * t for c in range(3)))
+            t, b = basis(n)
+            p0 = tuple(n[i] * d for i in range(3))
+            flat = []
+            for q, e in zip(keep, [sum(q[i] * n[i] for i in range(3)) - d for q in keep]):
+                e = max(0.0, e)
+                pr = [q[i] - L[i] * e / ln - p0[i] for i in range(3)]
+                flat.append((round(sum(pr[i] * t[i] for i in range(3)), 6),
+                             round(sum(pr[i] * b[i] for i in range(3)), 6)))
+            h = hull2d(flat)
+            if len(h) >= 3 and area2d(h) > 1e-4:
+                res = h
+        self.cache[ck] = res
+        return res
+
+    def split_poly(self, pts):
+        """[(points, sun)]: the polygon cut along the shadows on it."""
+        n = unit(poly_normal(pts))
+        L = self.to_sun
+        if sum(n[i] * L[i] for i in range(3)) <= 1e-3:
+            return [(pts, 1.0)]  # facing away: no direct light anyway
+        self.stats['receivers'] += 1
+        key = self.plane_key(pts)
+        kn, kd = key
+        t, b = basis(kn)
+        p0 = tuple(kn[i] * kd for i in range(3))
+
+        def flat(q):
+            pr = [q[i] - p0[i] for i in range(3)]
+            return (sum(pr[i] * t[i] for i in range(3)), sum(pr[i] * b[i] for i in range(3)))
+        pieces = [(list(pts), 1.0)]
+        # Small polygons aren't cut: they take the share of them in sun.
+        small = thickness(pts, n) < SHADOW_SPLIT_MIN
+        for k in self.near(pts):
+            S = self.shadow(k, key)
+            if S is None:
+                continue
+            opacity = self.casters[k][1]
+            out = []
+            for q, vis in pieces:
+                if vis <= 0.0:
+                    out.append((q, vis))
+                    continue
+                q2 = [flat(v) for v in q]
+                inter = clip2d(q2, S)
+                ia = area2d(inter) if len(inter) >= 3 else 0.0
+                if ia < SHADOW_MIN_AREA:
+                    out.append((q, vis))
+                    continue
+                newvis = vis * (1.0 - opacity)
+                if ia >= area2d(q2) - 1e-6:
+                    out.append((q, newvis))
+                    continue
+                if small:
+                    out.append((q, vis * (1.0 - opacity * ia / area2d(q2))))
+                    continue
+                # cut along each edge of S that crosses the piece
+                rest = q
+                for i in range(len(S)):
+                    a, c = S[i], S[(i + 1) % len(S)]
+                    e = (c[1] - a[1], -(c[0] - a[0]))  # outward (counter-clockwise S)
+                    P = tuple(p0[j] + t[j] * a[0] + b[j] * a[1] for j in range(3))
+                    N = tuple(t[j] * e[0] + b[j] * e[1] for j in range(3))
+                    outside, inside = cut_poly(rest, P, N)
+                    if outside is not None and inside is not None:
+                        out.append((outside, vis))
+                        rest = inside
+                    elif inside is None:
+                        rest = None
+                        out.append((outside, vis))
+                        break
+                if rest is not None:
+                    out.append((rest, newvis))
+            pieces = out
+        if len(pieces) > 1:
+            self.stats['split'] += 1
+        self.stats['pieces'] += len(pieces)
+        self.stats['shadowed'] += sum(1 for _, v in pieces if v < 1.0)
+        return pieces
+
+
+def point_vis(shadows, p, n):
+    """How much of the sun reaches point p on a surface of normal n."""
+    key = (p, n)
+    if key in shadows.pcache:
+        return shadows.pcache[key]
+    L = shadows.to_sun
+    q0 = tuple(p[i] + n[i] * 0.03 for i in range(3))
+    t, b = basis(L)
+    vis = 1.0
+    if sum(n[i] * L[i] for i in range(3)) > 1e-3:
+        for k in shadows.near([q0]):
+            pts, opacity = shadows.casters[k][:2]
+            dist = [sum((q[i] - q0[i]) * L[i] for i in range(3)) for q in pts]
+            if max(dist) <= 1e-4:
+                continue
+            keep = [q for q, e in zip(pts, dist) if e >= 0]
+            for i in range(len(pts)):
+                for j in range(i + 1, len(pts)):
+                    if (dist[i] > 0 > dist[j]) or (dist[i] < 0 < dist[j]):
+                        tt = dist[i] / (dist[i] - dist[j])
+                        keep.append(tuple(pts[i][c] + (pts[j][c] - pts[i][c]) * tt for c in range(3)))
+            flat = [(sum((q[i] - q0[i]) * t[i] for i in range(3)),
+                     sum((q[i] - q0[i]) * b[i] for i in range(3))) for q in keep]
+            h = hull2d(flat)
+            if len(h) < 3:
+                continue
+            if all((h[(i + 1) % len(h)][0] - h[i][0]) * (-h[i][1]) -
+                   (h[(i + 1) % len(h)][1] - h[i][1]) * (-h[i][0]) > 1e-9 for i in range(len(h))):
+                vis *= 1.0 - opacity
+                if vis <= 0.0:
+                    break
+    shadows.pcache[key] = vis
+    return vis
+
+
+def merge_pieces(polys, n):
+    """Joins neighbouring pieces (same origin and sun) whose union is
+    convex, greedily: undoes cuts that turned out not to separate light
+    from shadow."""
+    changed = True
+    while changed:
+        changed = False
+        edges = {}
+        for i, (pts, tag) in enumerate(polys):
+            if pts is None:
+                continue
+            for k in range(len(pts)):
+                edges[(pts[k], pts[(k + 1) % len(pts)])] = i
+        for i in range(len(polys)):
+            P, tag = polys[i]
+            if P is None:
+                continue
+            for ia in range(len(P)):
+                a, b = P[ia], P[(ia + 1) % len(P)]
+                j = edges.get((b, a))
+                if j is None or j == i or polys[j][0] is None or polys[j][1] != tag:
+                    continue
+                Q = polys[j][0]
+                jb = Q.index(b)
+                rp = P[ia + 1:] + P[:ia + 1]          # b ... a
+                rq = Q[jb:] + Q[:jb]                  # b, a, ... (back to b)
+                m = rp + rq[2:]
+                ok = True
+                for k in range(len(m)):
+                    u, v, w = m[k - 1], m[k], m[(k + 1) % len(m)]
+                    c = tri_area2(u, v, w)
+                    if sum(c[x] * n[x] for x in range(3)) < -1e-9:
+                        ok = False
+                        break
+                if not ok or len(m) > 12:
+                    continue
+                polys[i] = (m, tag)
+                polys[j] = (None, tag)
+                changed = True
+                break
+    return [(p, t) for p, t in polys if p is not None]
+
+
+def cut_poly(pts, P, N):
+    """A convex polygon cut by the plane through P with normal N: (the part
+    on N's side, the rest), either None if empty (as Mesh.split: crossing
+    points from the edge's ends in a fixed order)."""
+    d = [sum((q[i] - P[i]) * N[i] for i in range(3)) for q in pts]
+    if all(x >= -1e-9 for x in d):
+        return pts, None
+    if all(x <= 1e-9 for x in d):
+        return None, pts
+    pos, neg = [], []
+    for i in range(len(pts)):
+        k = (i + 1) % len(pts)
+        a, b, da, db = pts[i], pts[k], d[i], d[k]
+        if da >= 0:
+            pos.append(a)
+        if da <= 0:
+            neg.append(a)
+        if (da > 0 > db) or (da < 0 < db):
+            (p, dp), (q, dq) = sorted(((a, da), (b, db)))
+            tt = dp / (dp - dq)
+            x = tuple(p[j] + (q[j] - p[j]) * tt for j in range(3))
+            pos.append(x)
+            neg.append(x)
+    return (pos if len(pos) >= 3 else None), (neg if len(neg) >= 3 else None)
+
+
+def shadow_split(mesh, shadows, soft=False):
+    """Bakes the shadows falling on a mesh's polygons (once per mesh): a
+    polygon wholly in one shadow, or thinner than SHADOW_SPLIT_MIN, takes
+    the share of it the sun reaches (poly[4], light_mesh). A bigger one
+    that's partly in shadow stays lit, and the shadowed parts become
+    overlays (mesh.overlays: (points, sun)), drawn over it as darkening
+    polygons (raster.h, prelit 2): its outline stays exact without
+    cutting the surface up. Soft meshes (curved ramps and bowls, far
+    versions) get the sun per corner instead (light_mesh)."""
+    if getattr(mesh, 'shadowed', False):
+        return
+    mesh.shadowed = True
+    mesh.overlays = []
+    if soft or getattr(mesh, 'soft_shadow', False):
+        mesh.soft_shadow = True
+        return
+    if getattr(mesh, 'floor', False):
+        # The ground's shadows are ground_overlays, but for tiles wholly
+        # in shadow, baked (lv.dark_tiles: the overlays leave them out).
+        for poly in mesh.polys:
+            xs, zs = [q[0] for q in poly[0]], [q[2] for q in poly[0]]
+            if (max(xs) - min(xs)) * (max(zs) - min(zs)) < SHADOW_DARK_TILE:
+                continue
+            pieces = shadows.split_poly(poly[0])
+            if len(pieces) == 1 and pieces[0][1] < 1.0:
+                poly[4] *= pieces[0][1]
+                shadows.dark_tiles.append((min(xs), min(zs), max(xs), max(zs)))
+        return
+    for poly in mesh.polys:
+        pieces = shadows.split_poly(poly[0])
+        if len(pieces) == 1:
+            poly[4] *= pieces[0][1]
+            continue
+        n = unit(poly_normal(poly[0]))
+        dark = merge_pieces([(list(q), v) for q, v in pieces if v < 1.0], n)
+        for q, v in dark:
+            area2 = math.sqrt(sum(c * c for c in poly_normal(q)))
+            per = sum(math.dist(q[i], q[(i + 1) % len(q)]) for i in range(len(q)))
+            if area2 >= 2e-4 * per:  # not a sliver (under 0.1 mm across)
+                mesh.overlays.append((q, poly[4] * v, n))
+    shadows.stats['overlays'] = shadows.stats.get('overlays', 0) + len(mesh.overlays)
+
+
+def subtract2d(A, P):
+    """The parts of convex A outside convex counter-clockwise P, as convex
+    pieces."""
+    out, rest = [], A
+    for i in range(len(P)):
+        a, b = P[i], P[(i + 1) % len(P)]
+        side = [(b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) for p in rest]
+        if all(x >= -1e-9 for x in side):
+            continue
+        if all(x <= 1e-9 for x in side):
+            return out + [rest]
+        pos, neg = [], []
+        for j in range(len(rest)):
+            p, q, dp, dq = rest[j], rest[(j + 1) % len(rest)], side[j], side[(j + 1) % len(rest)]
+            if dp >= 0:
+                pos.append(p)
+            if dp <= 0:
+                neg.append(p)
+            if (dp > 0 > dq) or (dp < 0 < dq):
+                t = dp / (dp - dq)
+                x = (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+                pos.append(x)
+                neg.append(x)
+        if len(neg) >= 3:
+            out.append(neg)
+        if len(pos) < 3:
+            return out
+        rest = pos
+    return out  # rest is inside P
+
+
+def ground_overlays(lv, shadows, x0, z0, size, cw, chh):
+    """The shadows on the ground (y = 0) as overlays, by render chunk: in
+    each chunk's square the union of the casters' shadows there, in convex
+    pieces. Drawn over whatever ground is there (raster.c: only where
+    the surface lies in their plane), so the ground tiles aren't cut."""
+    key = ((0.0, 1.0, 0.0), 0.0)
+    out = {}
+    for j in range(chh):
+        for i in range(cw):
+            sx0, sz0 = x0 + i * size, z0 + j * size
+            sq = [(sx0, 0.0, sz0), (sx0 + size, 0.0, sz0), (sx0 + size, 0.0, sz0 + size),
+                  (sx0, 0.0, sz0 + size)]
+            t, b = basis(key[0])
+            Q = [(sum(q[c] * t[c] for c in range(3)), sum(q[c] * b[c] for c in range(3))) for q in sq]
+            if area2d(Q) < 0:
+                Q = Q[::-1]
+            pieces = []
+            for k in shadows.near(sq):
+                S = shadows.shadow(k, key)
+                if S is None:
+                    continue
+                Sc = clip2d(S, Q)
+                if len(Sc) < 3 or area2d(Sc) < SHADOW_MIN_AREA:
+                    continue
+                new = [Sc]
+                for P in pieces:
+                    new = [r for A in new for r in subtract2d(A, P)]
+                    if not new:
+                        break
+                pieces += [A for A in new if area2d(A) >= SHADOW_MIN_AREA]
+            # less the tiles baked dark
+            for x0_, z0_, x1_, z1_ in shadows.dark_tiles:
+                if x1_ <= sx0 or x0_ >= sx0 + size or z1_ <= sz0 or z0_ >= sz0 + size:
+                    continue
+                R = [(sum(q[c] * t[c] for c in range(3)), sum(q[c] * b[c] for c in range(3)))
+                     for q in ((x0_, 0, z0_), (x1_, 0, z0_), (x1_, 0, z1_), (x0_, 0, z1_))]
+                if area2d(R) < 0:
+                    R = R[::-1]
+                pieces = [r for A in pieces for r in subtract2d(A, R)
+                          if area2d(r) >= SHADOW_MIN_AREA]
+            if not pieces:
+                continue
+            # back to the world: u = p.t, v = p.b (t, b in the xz plane)
+            def world(u, v):
+                return tuple(round(u * t[c] + v * b[c], 6) + 0.0 for c in range(3))
+            polys = [([world(*q) for q in P], 0.0) for P in pieces]
+            polys = merge_pieces(polys, key[0])
+            out[j * cw + i] = [(q, 0.0, key[0]) for q, _ in polys]
+    return out
+
+
+def overlay_tris(mesh):
+    """A mesh's shadow overlays as triangles for a prelit-2 mesh: the colour
+    is the factor (per channel, RGB565 levels / their maximum) that turns
+    the lit surface into the shadowed one."""
+    to_sun = sun(root_dir())[0]
+    out = []
+    for pts, v, n in getattr(mesh, 'overlays', ()):
+        l = sum(n[k] * to_sun[k] for k in range(3))
+        lit, dark = light_factor(l, 1.0), light_factor(l, v)
+        k = tuple(max(0, min(255, int(255 * dark[c] / lit[c] + 0.5))) for c in range(3))
+        k = (k[0] & 0xF8, k[1] & 0xFC, k[2] & 0xF8)
+        for i in range(1, len(pts) - 1):
+            a, b, c = pts[0], pts[i], pts[i + 1]
+            if any(abs(x) > 1e-12 for x in tri_area2(a, b, c)):
+                out.append(((a, b, c), k, None, None))
+    return out
 
 
 # Chunk visibility (chunk_pvs): for each camera cell (the chunk grid), the
@@ -2307,6 +2855,15 @@ def emit_level(lv, out, mesh_names):
             by_chunk.setdefault(chunk_of((fx0 + fx1) / 2, (fz0 + fz1) / 2),
                                 []).insert(0, (m, m))
     cut_graffiti(lv)
+    # The sun's shadows: cut every level mesh along them (near and far
+    # versions, the ground).
+    shadows = Shadows(lv)
+    for key in sorted(by_chunk):
+        for m, far in by_chunk[key]:
+            shadow_split(m, shadows)
+            if far is not None:
+                shadow_split(far, shadows, soft=far is not m)
+    lv.stats.update({'shadow_' + k: v for k, v in shadows.stats.items()})
     # Bake vertex colours into every level mesh (near and far versions).
     solids = Solids(lv)
     lv.near_index()
@@ -2323,9 +2880,9 @@ def emit_level(lv, out, mesh_names):
     # prelit; shared props are turned per instance, so lit at run time.
     for key in sorted(by_chunk):
         for m, far in by_chunk[key]:
-            light_mesh(m)
+            light_mesh(m, shadows)
             if far is not None:
-                light_mesh(far)
+                light_mesh(far, shadows)
     decal_rows = []
     for d in lv.decals:
         c, u, v, n = d['c'], d['u'], d['v'], d['n']
@@ -2382,10 +2939,22 @@ def emit_level(lv, out, mesh_names):
             insts.append((f"&mesh_{name}", x, y, z, yaw))
             pts += [(x - 8, y - 1, z - 8), (x + 8, y + 4, z + 8)]
         c, r = bounds_sphere(pts)
-        chunks.append((c, r, first, len(insts) - first, 0, 0))
+        chunks.append((c, r, first, len(insts) - first, 0, 0, 0, 0))
+    n_over = 0
+    ground_over = {}
+    if lv.ground != 'none':
+        ground_over = ground_overlays(lv, shadows, x0, z0, chunk, cw, chh)
+        for key in ground_over:
+            by_chunk.setdefault(key, [])
+
+    class _Over:
+        pass
     for key in sorted(by_chunk):
         entries = by_chunk[key]
         tris = [t for m, _ in entries for t in m.tris]
+        g = _Over()
+        g.overlays = ground_over.get(key, [])
+        over = [t for m, _ in entries for t in overlay_tris(m)] + overlay_tris(g)
         lod_tris = [t for _, far in entries if far is not None for t in far.tris]
         props = props_by_chunk.get(key, [])
         first = len(insts)
@@ -2415,14 +2984,23 @@ def emit_level(lv, out, mesh_names):
             for name, x, y, z, yaw, _ in far_props:
                 insts.append((f"&{shared_sym[name]}", x, y, z, yaw))
             lod_n = len(insts) - lod_first
+        # shadow overlays: drawn after all the level (game.c draw_level)
+        shade_first = len(insts)
+        for piece in split_pieces(over):
+            sym = f"{p}_m{len(mesh_defs)}"
+            mesh_defs.append((sym, piece, 2, False))
+            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0))
+            allpts += [q for t in piece for q in t[0]]
+            n_over += len(piece)
+        shade_n = len(insts) - shade_first
         c, r = bounds_sphere(allpts)
-        chunks.append((c, r, first, n, lod_first, lod_n))
+        chunks.append((c, r, first, n, lod_first, lod_n, shade_first, shade_n))
         # boxes round what it draws (near and far pieces, props), for
         # chunk_pvs
         def aabb(pts):
             return tuple(min(q[i] for q in pts) for i in range(3)) + \
                    tuple(max(q[i] for q in pts) for i in range(3))
-        boxes = [aabb(t[0]) for t in tris + lod_tris]
+        boxes = [aabb(t[0]) for t in tris + lod_tris + over]
         for name, x, y, z, yaw, _ in props:
             (cx, cy, cz), r = shared_bounds[name]
             boxes.append((x + cx - r, y + cy - r, z + cz - r,
@@ -2431,7 +3009,8 @@ def emit_level(lv, out, mesh_names):
         whole = tuple(min(b[i] for b in boxes) for i in range(3)) + \
             tuple(max(b[i] for b in boxes) for i in range(3, 6))
         chunk_keys.append((key, [whole] + boxes))
-    lv.stats.update(chunks=len(chunks), pieces=len(mesh_defs), tris=n_tris)
+    lv.stats.update(chunks=len(chunks), pieces=len(mesh_defs), tris=n_tris,
+                    shadow_tris=n_over)
     pvs_rows, pvs_hi, pvs_ceil = [], [], []
     if chunk_keys and len(chunk_keys) == len(chunks):
         pvs_rows, pvs_hi, pvs_ceil, pw, ph = chunk_pvs(lv, chunk_keys)
@@ -2494,9 +3073,9 @@ def emit_level(lv, out, mesh_names):
         out.append("    {0}")
     out.append("};")
     out.append(f"static const lvl_chunk_t {p}_chunks[] = {{")
-    for c, r, first, n, lf, ln in chunks:
+    for c, r, first, n, lf, ln, sf, sn in chunks:
         out.append(f"    {{{cfloat(c[0])}, {cfloat(c[1])}, {cfloat(c[2])}, {cfloat(r)}, "
-                   f"{first}, {n}, {lf}, {ln}}},")
+                   f"{first}, {n}, {lf}, {ln}, {sf}, {sn}}},")
     out.append("};")
 
     stride = (len(chunks) + 7) // 8

@@ -2521,6 +2521,7 @@ static void test_pvs_conservative(void) {
   title_init(0);
   game_set_camcorder(false);
   game_debug_fly("city");
+  game_debug_shadow_cap(false); /* else what's hidden changes it */
   park_set_level(lv);
   uint32_t rng = 12345u;
 #define RND() (rng = rng * 1664525u + 1013904223u, (float)(rng >> 8) / 16777216.0f)
@@ -2573,6 +2574,7 @@ static void test_pvs_conservative(void) {
   }
 #undef RND
   game_debug_pvs(true);
+  game_debug_shadow_cap(true);
   CHECK(tested >= 3000);
   CHECK(bad == 0);
   CHECK(same >= tested - tested / 1000);

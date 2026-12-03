@@ -74,11 +74,14 @@ typedef struct {
 
 /* A render chunk: its instances, culled as a whole by a bounding sphere.
  * Beyond the level zone's LOD distance the LOD instances are drawn
- * instead (if any). */
+ * instead (if any). Its shadow overlays (mesh.h MESH_SHADE: the sun's
+ * shadows on the ground and on big surfaces, tools/gen-level.py) are
+ * drawn after the whole level, over what's there. */
 typedef struct {
   float cx, cy, cz, radius;
   uint16_t first, n;
   uint16_t lod_first, lod_n;
+  uint16_t shade_first, shade_n;
 } lvl_chunk_t;
 
 typedef struct {

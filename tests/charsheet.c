@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "../game/characters.h"
+#include "../game/game_debug.h"
 #include "../game/meshes.h"
 #include "../game/render/raster.h"
 #include "../game/render/text.h"
@@ -65,9 +66,8 @@ static void render(int c, vec3_t view, float dist, float up, float look,
   cam.near = CAM_NEAR;
   cam.fog_start = 40.0f;
   cam.fog_end = 60.0f;
-  cam.light_dir = v3(SUN_DIR_X, SUN_DIR_Y, SUN_DIR_Z);
-  cam.ambient = SUN_AMBIENT;
-  cam.sky = SKY;
+  game_sun_camera(&cam);
+  cam.sky = cam.sky_top = SKY; /* flat: the background is found by it */
   cam.tex_far = TEX_FAR;
   cam.tex_lod_bias = TEX_LOD_BIAS;
   cam.tex_dither = 0;

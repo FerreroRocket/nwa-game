@@ -4,6 +4,7 @@
 #define GAME_DEBUG_H
 
 #include "challenge.h"
+#include "render/raster.h"
 #include "rig.h"
 #include "save.h"
 #include "skater.h"
@@ -21,6 +22,8 @@ bool game_on_lift(void);
 int game_marker(void);
 /* Starts the fly-through of a level (the benchmark); done once its path
  * has been flown. */
+/* The sun, its light and the sky (tuning.h) on a camera. */
+void game_sun_camera(r_camera_t *cam);
 void game_debug_fly(const char *level);
 bool game_debug_fly_done(void);
 /* The fly-through report card's page (0-based). */
@@ -47,6 +50,9 @@ void game_debug_tex_far(float k);
 void game_debug_tex_lod(float bias, int dither);
 /* Chunk visibility (level.h pvs) on (the default) or off. */
 void game_debug_pvs(bool on);
+/* false: shadow overlays aren't shed when the triangle queue fills
+ * (SHADOW_QUEUE_MAX), so the image doesn't depend on what else is queued. */
+void game_debug_shadow_cap(bool on);
 /* During a fly-through: the camera's eye and look-at point, until the next
  * tick moves them. */
 void game_debug_view(const float eye[3], const float look[3]);
