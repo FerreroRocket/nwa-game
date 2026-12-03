@@ -44,6 +44,9 @@ static bool in_ram(uint32_t a) {
 }
 
 static bool storage_usable(void) {
+#ifdef NO_STORAGE /* test build: never touch Epsilon's storage */
+  if (1) return false;
+#endif
   uint8_t model = extapp_calculatorModel();
   if (model != 1 && model != 2) return false;
   uint32_t hdr = extapp_userlandAddress();

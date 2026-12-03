@@ -68,7 +68,11 @@ EADK_LDFLAGS = $(eval EADK_LDFLAGS := $$(shell $(NWLINK) eadk-ldflags-device))$(
 
 DEVICE_CFLAGS = $(EADK_CFLAGS) $(BAND_CFLAGS) -std=c11 -Os -Wall -Wextra -ggdb \
   -fno-math-errno -fdata-sections -ffunction-sections \
-  -flto -fno-fat-lto-objects -fwhole-program -fvisibility=internal
+  -flto -fno-fat-lto-objects -fwhole-program -fvisibility=internal \
+  $(DEVICE_EXTRA_CFLAGS)
+# Diagnostic build that never touches Epsilon's storage (saves are
+# session-only): make device DEVICE_DIR=build/nostorage \
+#   DEVICE_EXTRA_CFLAGS=-DNO_STORAGE  (install: make run with the same)
 DEVICE_LDFLAGS = $(EADK_LDFLAGS) --specs=nano.specs -lm -Wl,-Map=$(DEVICE_DIR)/$(APP).map \
   -Wl,-e,main -Wl,-u,eadk_app_name -Wl,-u,eadk_app_icon -Wl,-u,eadk_api_level \
   -Wl,--gc-sections -flinker-output=nolto-rel
