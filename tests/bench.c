@@ -289,7 +289,7 @@ typedef struct {
   /* textured surfaces */
   double t_src, t_pieces, t_fills, t_rows, t_written;
   /* shadow overlays (their setups are in fills) and the sky's sun */
-  double s_rows, s_scanned, s_written, sky_sun_px;
+  double s_rows, s_scanned, s_written, sky_sun_px, sky_haze_px;
 } work_t;
 
 /* The textured surfaces' share (cycle model), split XF / RA. */
@@ -411,7 +411,8 @@ static void device_stages(const work_t *w, const double model[PS_N],
   out[PS_DECALS] = model[PS_DECALS] * d->de_k +
                    (d->ra_row * w->s_rows +
                     d->ra_px * (w->s_scanned + w->s_written +
-                                3.0 * w->sky_sun_px)) / 1000.0;
+                                3.0 * w->sky_sun_px + w->sky_haze_px)) /
+                       1000.0;
   out[PS_POST] = s_fx_on ? model[PS_POST] * d->fx_k : d->scale_ms;
   out[PS_HUD] = 0.0;
   out[PS_PUSH] = d->push_ms;
@@ -444,7 +445,7 @@ static work_t work_of(uint32_t tests) {
               st->g_written, st->px_fog,
               (double)st->px_written - st->g_written - st->px_fog - st->t_written,
               st->rows, st->fog_changes, 0,
-              0, 0, 0, 0, 0, 0, 0, 0, 0};
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
   w.t_src = st->t_src;
   w.t_pieces = st->t_pieces;
   w.t_fills = st->t_fills;
@@ -454,6 +455,7 @@ static work_t work_of(uint32_t tests) {
   w.s_scanned = st->s_scanned;
   w.s_written = st->s_written;
   w.sky_sun_px = st->sky_sun_px;
+  w.sky_haze_px = st->sky_haze_px;
   if (s_fx_on) {
     const camfx_stats_t *fx = camfx_stats();
     w.fx_px = fx->px;

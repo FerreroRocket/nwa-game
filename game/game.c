@@ -1096,6 +1096,50 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod,
   }
 }
 
+/* Light shafts (level.h lvl_shaft_t) near enough (SHAFT_DIST) and in
+ * view: a strip along each, turned to face the eye, in SHAFT_SEGS pieces
+ * that fade toward the ground, a narrow core over a wide glow; fading
+ * out when the eye comes within SHAFT_NEAR of it. */
+static void draw_shafts(const level_t *lv, vec3_t eye) {
+  static const float k_seg[SHAFT_SEGS + 1] = SHAFT_PROFILE;
+  for (int i = 0; i < lv->n_shafts; i++) {
+    const lvl_shaft_t *sh = &lv->shafts[i];
+    const vec3_t a = v3(sh->x0, sh->y0, sh->z0), b = v3(sh->x1, sh->y1, sh->z1);
+    const vec3_t ab = v3_sub(b, a);
+    const float len = m_sqrtf(v3_dot(ab, ab));
+    const vec3_t mid = v3_add(a, v3_scale(ab, 0.5f));
+    if (!r_sphere_visible(mid, 0.5f * len + sh->half_w)) continue;
+    /* the eye's distance from the shaft's axis (the segment) */
+    float t = v3_dot(v3_sub(eye, a), ab) / (len * len);
+    t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+    const vec3_t off = v3_sub(eye, v3_add(a, v3_scale(ab, t)));
+    const float dist = m_sqrtf(v3_dot(off, off));
+    if (dist > SHAFT_DIST) continue;
+    float k = dist < SHAFT_NEAR ? (dist - 1.0f) / (SHAFT_NEAR - 1.0f) : 1.0f;
+    if (dist > 0.8f * SHAFT_DIST) k *= (SHAFT_DIST - dist) / (0.2f * SHAFT_DIST);
+    if (k <= 0.0f) continue;
+    vec3_t side = v3_cross(ab, v3_sub(eye, mid));
+    if (v3_dot(side, side) < 1e-6f) continue;
+    side = v3_normalize(side);
+    for (int strip = 0; strip < 2; strip++) {
+      const vec3_t w = v3_scale(side, strip ? sh->half_w * 0.45f : sh->half_w);
+      for (int g = 0; g < SHAFT_SEGS; g++) {
+        const float f0 = (float)g / SHAFT_SEGS, f1 = (float)(g + 1) / SHAFT_SEGS;
+        const float kk = k * 0.5f * (k_seg[g] + k_seg[g + 1]) * 0.5f;
+        const int r = (int)(kk * SHAFT_R), gg = (int)(kk * SHAFT_G),
+                  bb = (int)(kk * SHAFT_B);
+        if (r <= 0 && gg <= 0 && bb <= 0) continue;
+        const color_t add = (color_t)((r << 11) | (gg << 5) | bb);
+        const vec3_t p0 = v3_add(a, v3_scale(ab, f0)),
+                     p1 = v3_add(a, v3_scale(ab, f1));
+        const vec3_t q[4] = {v3_sub(p0, w), v3_add(p0, w), v3_add(p1, w),
+                             v3_sub(p1, w)};
+        r_draw_glow(q, 4, add);
+      }
+    }
+  }
+}
+
 /* Decals near enough to see (DECAL_DIST, tuning.h) and facing the eye.
  * Drawn after the level: they lie on its surfaces. */
 static void draw_decals(const level_t *lv, vec3_t eye, float fog_end) {
@@ -1499,6 +1543,8 @@ void game_sun_camera(r_camera_t *cam) {
   cam->sun_glow = RGB565_OF(SUN_GLOW_RGB);
   cam->sun_disc_px = SUN_DISC_PX;
   cam->sun_glow_px = SUN_GLOW_PX;
+  cam->sun_haze = RGB565_OF(SUN_HAZE_RGB);
+  cam->sun_haze_k = SUN_HAZE_K;
 }
 
 static void render_scene(void) {
@@ -1560,6 +1606,7 @@ static void render_scene(void) {
   draw_level(s.lv, cam.eye, lod, cam.shade_far);
   draw_contacts(s.lv, cam.eye, cam.fog_end);
   draw_decals(s.lv, cam.eye, cam.fog_end);
+  draw_shafts(s.lv, cam.eye);
   s_n_labels = 0;
   s_zzz.on = false;
   if (s.state == ST_PLAY) {

@@ -485,6 +485,23 @@
 #define SUN_GLOW_RGB 255, 212, 140
 #define RGB565_OF(c) RGB565_OF_(c) /* RGB565_OF(SKY_TOP_RGB) */
 #define RGB565_OF_(r, g, b) RGB565(r, g, b)
+/* Toward the sun the fog and the horizon brighten and warm: toward
+ * SUN_HAZE_RGB by SUN_HAZE_K x cos^6 of the bearing between the view and
+ * the sun (per 8-px screen column, raster.c fog_target). */
+#define SUN_HAZE_RGB 255, 232, 172
+#define SUN_HAZE_K 1.0f
+/* Light shafts (levels: `shaft`; game.c draw_shafts): drawn within
+ * SHAFT_DIST m (fading over the last fifth), fading out nearer than
+ * SHAFT_NEAR m; light added at most (SHAFT_R, _G, _B) of (31, 63, 31)
+ * (each of the two strips half), along the shaft by SHAFT_PROFILE (top
+ * to ground, at SHAFT_SEGS + 1 points). */
+#define SHAFT_DIST 70.0f
+#define SHAFT_NEAR 12.0f
+#define SHAFT_R 10
+#define SHAFT_G 13
+#define SHAFT_B 2
+#define SHAFT_SEGS 4
+#define SHAFT_PROFILE {0.7f, 1.0f, 0.9f, 0.6f, 0.15f}
 #define SUN_DISC_PX 3.5f
 #define SUN_GLOW_PX 16.0f
 /* The sun's baked shadows on the ground and on big surfaces are overlays

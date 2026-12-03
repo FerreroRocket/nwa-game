@@ -1186,6 +1186,27 @@
   910,200 B binary (+2.4 KB). Goldens re-recorded (rider shadows, rider
   lit by the sky in shade).
 
+- 2026-12-03: **Golden hour, part 3: sun-tinted fog, light shafts.**
+  Fog and the horizon brighten and warm toward the sun: per frame, 20
+  screen columns (8 px) get a target colour, the horizon mixed toward
+  `SUN_HAZE_RGB` by cos^6 of the bearing to the sun (raster.c sky_begin,
+  no trig); each fogged triangle (flat, Gouraud) fogs toward its
+  middle's column; the sky's rows blend between the columns' middles (2 px
+  steps; only on hazy rows). Light shafts: `shaft` lines in the level
+  (top in a gap; the converter runs it along the sun to the ground and
+  checks top and middle are lit: one candidate was rejected), 5 in the
+  city (found by a search: lit, shade 2-3 m either side). Drawn
+  (game.c draw_shafts) within 70 m, fading out nearer than 12 m, as a
+  strip turned to the eye in 4 pieces (a core over a wider glow), new
+  triangle kind `TK_ADD` (r_draw_glow): light added per channel,
+  saturating, depth-tested, no z write, after the shadow overlays (which
+  now mark z just past their slack, not 65535, so the add pass still
+  sees depth). Tests `test_glow_and_haze`. Bench, camcorder on (off):
+  worst 32.5 (30.3) ms, average 25.6 (23.9); stages on UP/XF/RA/DE/FX/PU
+  0.18/5.70/8.47/1.34/4.21/5.70 (part 2: 0.18/5.72/8.49/1.20/4.21/5.70);
+  the worst frame (eye -163,31) has two shafts in view. RAM 130,740 B
+  (+56), flash 912,800 B binary (+2.6 KB). Goldens re-recorded (haze).
+
 ## Milestone 7 audit (2026-12-01) and to-dos
 
 Frame times are estimates (`tests/bench.c`, calibrated on one N0120

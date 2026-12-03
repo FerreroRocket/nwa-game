@@ -561,6 +561,7 @@ class Level:
         self.props = []       # (shared name, x, y, z, yaw, drawn far away)
         self.signs = []       # (label, x, y, z): sign labels
         self.decals = []      # dicts (k_decal), checked and baked in emit
+        self.shafts = []      # (line, top, bottom, half width)
         self.graffiti = []    # (line, texture, at, face): cut in in emit
         self.casters = []     # (points, opacity): convex shadow casters
         self.name = None
@@ -1387,6 +1388,16 @@ class Level:
             line=it.line, tex=tex, pal=pal, n=n, w=w, h=h, face=face,
             hw=hw, hh=hh, rc=rc, rs=rs,
             c=[c[i] + n[i] * DECAL_LIFT for i in range(3)], u=u, v=v))
+
+    def k_shaft(self, it):
+        top = tuple(it.nums('at', 3, required=True))
+        w = it.num('w', 3.0)
+        if w <= 0 or top[1] <= 0:
+            raise LevelError(f"line {it.line}: shaft: w= and the top's height must be > 0")
+        d = [-c for c in sun(root_dir())[0]]  # the way the light goes
+        t = top[1] / -d[1]
+        bottom = tuple(top[i] + d[i] * t for i in range(3))
+        self.shafts.append((it.line, top, bottom, w / 2))
 
     def k_graffiti(self, it):
         tex = it.get('tex', required=True)
@@ -2858,6 +2869,12 @@ def emit_level(lv, out, mesh_names):
     # The sun's shadows: cut every level mesh along them (near and far
     # versions, the ground).
     shadows = Shadows(lv)
+    for line, top, bottom, _ in lv.shafts:
+        # sunlight through a gap: lit at its top and down its middle
+        for f in (0.0, 0.5):
+            q = tuple(top[i] + (bottom[i] - top[i]) * f for i in range(3))
+            if point_vis(shadows, q, shadows.to_sun) < 0.5:
+                raise LevelError(f"line {line}: shaft: no sun at {tuple(round(v, 1) for v in q)}")
     for key in sorted(by_chunk):
         for m, far in by_chunk[key]:
             shadow_split(m, shadows)
@@ -3131,6 +3148,9 @@ def emit_level(lv, out, mesh_names):
           ["{%d, %d, %d, %d, %d}" % (round(x * 100), round(z * 100), round(y * 100),
                                      round(ln * 10), d | (soft << 2))
            for x, z, y, ln, d, soft in contacts])
+    table(f"{p}_shafts", 'lvl_shaft_t',
+          ["{%s}" % ", ".join(cfloat(v) for v in top + bottom + (hw,))
+           for _, top, bottom, hw in lv.shafts])
     table(f"{p}_holes", 'lvl_hole_t',
           ["{%s}" % ", ".join(cfloat(v) for v in h) for h in lv.holes])
     out.append(f"const level_t {p.replace('k_', 'k_level_', 1)} = {{")
@@ -3147,7 +3167,8 @@ def emit_level(lv, out, mesh_names):
     out.append(f"    {p}_fly, {len(lv.fly)},")
     out.append(f"    {p}_signs, {len(lv.signs)},")
     out.append(f"    {p}_decals, {len(decal_rows)},")
-    out.append(f"    {p}_contacts, {len(contacts)}}};")
+    out.append(f"    {p}_contacts, {len(contacts)},")
+    out.append(f"    {p}_shafts, {len(lv.shafts)}}};")
 
 
 def lum(c):

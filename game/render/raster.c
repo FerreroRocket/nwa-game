@@ -17,7 +17,7 @@ static uint16_t s_band_z[R_BAND_H_MAX * FB_W];
  * need fog and its kind: flat (color[0] is the colour), Gouraud (corners
  * differ), textured (color[0] indexes s_ttris) or a shadow overlay
  * (color[0] is its factor, mesh.h MESH_SHADE). 32 bytes. */
-enum { TK_FLAT, TK_GOURAUD, TK_TEX, TK_SHADE };
+enum { TK_FLAT, TK_GOURAUD, TK_TEX, TK_SHADE, TK_ADD };
 typedef struct {
   float iw[3];
   int16_t x[3], y[3];
@@ -143,6 +143,7 @@ typedef struct {
                          unused; fog blended per span); NULL: flat */
   const dtri_t *dt;   /* a decal triangle (solid, fog and vc unused) */
   bool shade;         /* a shadow overlay: solid is the factor */
+  bool add;           /* light added (r_draw_glow): solid is the light */
   const ttri_t *tt;   /* a textured triangle (solid, fog and vc unused) */
 } shade_t;
 
@@ -185,11 +186,11 @@ typedef struct {
   int hr, hg, hb; /* rounding: +-(FOG_LEVELS - 1) / 2, the sign of d */
 } fog_mix_t;
 
-static void fog_mix_init(fog_mix_t *m, color_t solid) {
+static void fog_mix_init(fog_mix_t *m, color_t solid, color_t to) {
   int r1, g1, b1;
   const int h = (FOG_LEVELS - 1) / 2;
   unpack(solid, &m->r0, &m->g0, &m->b0);
-  unpack(s_cam.sky, &r1, &g1, &b1);
+  unpack(to, &r1, &g1, &b1);
   m->dr = r1 - m->r0;
   m->dg = g1 - m->g0;
   m->db = b1 - m->b0;
@@ -210,6 +211,19 @@ static color_t fog_mix(const fog_mix_t *m, int i) {
  * way to the sky, as the palettes do, in 1/256ths. */
 static uint16_t s_fog_w[FOG_LEVELS];
 static int s_sky_r, s_sky_g, s_sky_b;
+
+/* The fog's colour by screen column, FOG_SEG_W px at a time (sky_begin):
+ * the sky's horizon, brighter and warmer looking toward the sun
+ * (r_camera_t sun_haze). A triangle fogs toward its middle's column. */
+#define FOG_SEG_W 8
+#define FOG_SEGS (FB_W / FOG_SEG_W)
+static color_t s_fog_seg[FOG_SEGS];
+static bool s_fog_hazy; /* the columns differ */
+
+static color_t fog_target(const int32_t X[3]) {
+  int x = (X[0] + X[1] + X[2]) / (3 * SUBPIX) / FOG_SEG_W;
+  return s_fog_seg[x < 0 ? 0 : x >= FOG_SEGS ? FOG_SEGS - 1 : x];
+}
 
 /* A pixel's fog level from its inverse depth zc (> 0, clamped to s_zmax):
  * the view depth 1 / zc mapped from fog_start .. fog_end onto 0 ..
@@ -455,10 +469,33 @@ static __attribute__((noinline)) uint32_t shade_row(
     const uint32_t c = *cp;
     *cp = (color_t)((((c >> 11) * kr >> 5) << 11) |
                     ((((c >> 5) & 63u) * kg >> 6) << 5) | ((c & 31u) * kb >> 5));
-    /* Marked (as near as can be), so overlapping overlays darken it
-     * once. Nothing depth-tested is drawn over the band after the
-     * overlays. */
-    *zp = 65535;
+    /* Marked just past the slack, so another overlay on this surface
+     * (the same plane: the same slack) leaves it, and it's darkened
+     * once; the additive pass after still sees about its depth. */
+    const int32_t mark = d + 2 * bias + 1;
+    *zp = (uint16_t)(mark < 65535 ? mark : 65535);
+    written++;
+  }
+  return written;
+}
+
+/* A row of added light (r_draw_glow): where it's nearer than what's
+ * drawn, each channel plus (ar, ag, ab), saturating. */
+static __attribute__((noinline)) uint32_t add_row(
+    const uint16_t *zp, color_t *cp, int n, float z, float dzdx,
+    uint32_t ar, uint32_t ag, uint32_t ab) {
+  const float zmax = s_zmax, depth_scale = s_depth_scale;
+  uint32_t written = 0;
+  const uint16_t *zend = zp + n;
+  for (; zp < zend; zp++, cp++, z += dzdx) {
+    const float zc = z < zmax ? z : zmax;
+    if ((int32_t)(zc * depth_scale) <= (int32_t)*zp) continue;
+    const uint32_t c = *cp;
+    uint32_t r = (c >> 11) + ar, g = ((c >> 5) & 63u) + ag, b = (c & 31u) + ab;
+    if (r > 31u) r = 31u;
+    if (g > 63u) g = 63u;
+    if (b > 31u) b = 31u;
+    *cp = (color_t)((r << 11) | (g << 5) | b);
     written++;
   }
   return written;
@@ -535,6 +572,7 @@ typedef struct {
   float zrow, dzdx, dzdy;
   uint32_t rb, g, drb, dg, drb_y, dg_y;
   bool fog;
+  color_t fog_to; /* fog_target */
 } grows_t;
 
 /* Fills a Gouraud triangle's rows (the per-row work of fill_triangle,
@@ -549,8 +587,8 @@ static __attribute__((noinline)) void gouraud_rows(const grows_t *t,
   float zrow = t->zrow;
   uint32_t rb_row = t->rb, g_row = t->g;
   uint32_t wr = 0, cov = 0, rows = 0, spans = 0, fogged = 0;
-  const gconst_t k = {s_zmax, s_depth_scale, s_fog_t, s_sky_r, s_sky_g,
-                      s_sky_b};
+  const gconst_t k = {s_zmax, s_depth_scale, s_fog_t, t->fog_to >> 11,
+                      (t->fog_to >> 5) & 63, t->fog_to & 31};
   int fog_lvl = 0;
   for (int py = t->ry0; py <= t->ry1; py++) {
     int k0 = 0, k1 = t->span;
@@ -796,6 +834,20 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
     }
     s_stats.s_fills++;
   }
+  /* Added light: faded by the fog at the triangle's farthest corner. */
+  uint32_t akr = 0, akg = 0, akb = 0;
+  if (sh->add) {
+    float zf = z0 < z1 ? z0 : z1;
+    if (z2 < zf) zf = z2;
+    const int fw = s_fog_w[zf > 0.0f ? fog_level(zf) : FOG_LEVELS - 1];
+    int r, g, b;
+    unpack(sh->solid, &r, &g, &b);
+    akr = (uint32_t)((r * (256 - fw) + 128) >> 8);
+    akg = (uint32_t)((g * (256 - fw) + 128) >> 8);
+    akb = (uint32_t)((b * (256 - fw) + 128) >> 8);
+    if (!(akr | akg | akb)) return;
+    s_stats.s_fills++;
+  }
 
   if (sh->vc) {
     const grows_t t = {{row0 + bias0, row1 + bias1, row2 + bias2},
@@ -804,7 +856,7 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
                        px0, span, ry0, ry1, band_y0,
                        zrow, dzdx, dzdy,
                        rb_row, g_row, drb, dg, drb_y, dg_y,
-                       sh->fog};
+                       sh->fog, sh->fog ? fog_target(X) : 0};
     uint32_t written = 0, covered = 0;
     gouraud_rows(&t, &written, &covered);
     s_stats.pixels_covered += covered;
@@ -821,7 +873,7 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
   fog_mix_t fm = {0};
   color_t c = solid; /* the colour at fog level lvl (fogged) */
   if (fog) {
-    fog_mix_init(&fm, solid);
+    fog_mix_init(&fm, solid, fog_target(X));
     c = fog_mix(&fm, 0);
   }
   const float *const fog_t = s_fog_t;
@@ -882,6 +934,13 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
       s_stats.t_scanned += (uint32_t)n;
       covered += (uint32_t)n;
       scanned += (uint32_t)n;
+    } else if (k0 <= k1 && sh->add) {
+      const int off = (py - band_y0) * FB_W, px = px0 + k0, n = k1 - k0 + 1;
+      s_stats.s_written += add_row(&s_band_z[off + px], &s_band_px[off + px],
+                                   n, zrow + dzdx * (float)k0, dzdx, akr, akg,
+                                   akb);
+      s_stats.s_rows++;
+      s_stats.s_scanned += (uint32_t)n;
     } else if (k0 <= k1 && sh->shade) {
       const int off = (py - band_y0) * FB_W, px = px0 + k0, n = k1 - k0 + 1;
       s_stats.s_written += shade_row(&s_band_z[off + px], &s_band_px[off + px],
@@ -974,10 +1033,12 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
 
 static int32_t snap(float v) { return (int32_t)floorf(v * SUBPIX + 0.5f); }
 
-/* Set while r_draw queues a shadow overlay's triangles. */
-static bool s_queue_shade;
+/* Set while r_draw queues a shadow overlay's triangles (and with
+ * s_queue_add, r_draw_glow's). */
+static bool s_queue_shade, s_queue_add;
 
 static void sky_begin(void);
+static color_t mix565(color_t a, color_t b, int w /* 0..256 */);
 
 /* Queue a screen triangle for r_render. Triangles that would fill nothing
  * (zero area, off screen) are not queued. tex: a textured one, col[0] its
@@ -1007,7 +1068,7 @@ static bool queue_triangle_k(const int32_t X[3], const int32_t Y[3],
   if (tex) {
     t->kind = TK_TEX;
   } else if (s_queue_shade) {
-    t->kind = TK_SHADE;
+    t->kind = s_queue_add ? TK_ADD : TK_SHADE;
     s_stats.s_queued++;
   } else {
     t->kind = col[0] != col[1] || col[0] != col[2] ? TK_GOURAUD : TK_FLAT;
@@ -1461,11 +1522,29 @@ static void sky_begin(void) {
   s_fwd_y = -s_view.m[2][1];
   s_sky_flat = s_cam.sky_top == s_cam.sky;
   s_sun_on = false;
+  s_fog_hazy = false;
+  for (int i = 0; i < FOG_SEGS; i++) s_fog_seg[i] = s_cam.sky;
   if (s_sky_flat) return;
   const vec3_t d = s_to_light;
   const float vx = s_view.m[0][0] * d.x + s_view.m[0][1] * d.y + s_view.m[0][2] * d.z;
   const float vy = s_view.m[1][0] * d.x + s_view.m[1][1] * d.y + s_view.m[1][2] * d.z;
   const float vz = s_view.m[2][0] * d.x + s_view.m[2][1] * d.y + s_view.m[2][2] * d.z;
+  /* Haze: per column, the cosine c between the sun and the column's ray
+   * (both flattened onto the camera's horizontal plane), toward the
+   * sun's colour by sun_haze_k c^6 (narrow: the sun's quarter). */
+  const float sl = m_sqrtf(vx * vx + vz * vz);
+  if (s_cam.sun_haze_k > 0.0f && sl > 1e-3f) {
+    for (int i = 0; i < FOG_SEGS; i++) {
+      const float rx = (2.0f * ((float)i + 0.5f) / (float)FOG_SEGS - 1.0f) * s_tan_x;
+      float c = (rx * vx - vz) / (sl * m_sqrtf(1.0f + rx * rx));
+      if (c <= 0.0f) continue;
+      c *= c;
+      const int w = (int)(s_cam.sun_haze_k * c * c * c * 256.0f + 0.5f);
+      if (w <= 0) continue;
+      s_fog_seg[i] = mix565(s_cam.sky, s_cam.sun_haze, w);
+      if (s_fog_seg[i] != s_cam.sky) s_fog_hazy = true;
+    }
+  }
   if (vz >= -0.05f) return; /* behind */
   s_sun_x = (vx / -vz / s_tan_x + 1.0f) * (0.5f * FB_W);
   s_sun_y = (1.0f - vy / -vz / s_tan_y) * (0.5f * FB_H);
@@ -1482,17 +1561,28 @@ static color_t mix565(color_t a, color_t b, int w /* 0..256 */) {
   return (color_t)((ar << 11) | (ag << 5) | ab);
 }
 
-color_t r_sky_row(int y) {
-  if (s_sky_flat) return s_cam.sky;
+/* How far row y's sky is from the horizon colour to the top's, 0..256. */
+static int sky_row_w(int y) {
+  if (s_sky_flat) return 0;
   /* The ray through the row's middle: forward + v tan_y up, |.| =
    * sqrt(1 + (v tan_y)^2). */
   const float v = (1.0f - 2.0f * ((float)y + 0.5f) / (float)FB_H) * s_tan_y;
   const float e = (s_fwd_y + v * s_up_y) / m_sqrtf(1.0f + v * v);
   float t = e * (1.0f / SKY_TOP_SIN);
-  if (t <= 0.0f) return s_cam.sky;
+  if (t <= 0.0f) return 0;
   if (t > 1.0f) t = 1.0f;
   t = t * (2.0f - t); /* eased: leaves the horizon quickly */
-  return mix565(s_cam.sky, s_cam.sky_top, (int)(t * 256.0f + 0.5f));
+  return (int)(t * 256.0f + 0.5f);
+}
+
+color_t r_sky_row(int y) {
+  return mix565(s_cam.sky, s_cam.sky_top, sky_row_w(y));
+}
+
+color_t r_sky_at(int x, int y) {
+  int i = x / FOG_SEG_W;
+  i = i < 0 ? 0 : i >= FOG_SEGS ? FOG_SEGS - 1 : i;
+  return mix565(s_fog_seg[i], s_cam.sky_top, sky_row_w(y));
 }
 
 bool r_sun_screen(float *sx, float *sy) {
@@ -1505,9 +1595,41 @@ bool r_sun_screen(float *sx, float *sy) {
 static void sky_clear(int y0, int rows) {
   for (int r = 0; r < rows; r++) {
     const int y = y0 + r;
-    const color_t c = r_sky_row(y);
+    const int w = sky_row_w(y);
     color_t *row = &s_band_px[r * FB_W];
-    for (int x = 0; x < FB_W; x++) row[x] = c;
+    if (s_fog_hazy && w < 256) {
+      /* Linear between the columns' middles (8.8 fixed point per
+       * channel), flat past the first and last; a plain fill where
+       * neighbours agree. */
+      color_t prev = mix565(s_fog_seg[0], s_cam.sky_top, w);
+      for (int x = 0; x < FOG_SEG_W / 2; x++) row[x] = prev;
+      for (int i = 0; i < FOG_SEGS - 1; i++) {
+        const color_t next = mix565(s_fog_seg[i + 1], s_cam.sky_top, w);
+        color_t *p = &row[i * FOG_SEG_W + FOG_SEG_W / 2];
+        if (next == prev) {
+          for (int x = 0; x < FOG_SEG_W; x++) p[x] = prev;
+        } else {
+          int r0, g0, b0, r1, g1, b1;
+          unpack(prev, &r0, &g0, &b0);
+          unpack(next, &r1, &g1, &b1);
+          /* in steps of 2 px (from the step's middle) */
+          const int dr = ((r1 - r0) << 9) / FOG_SEG_W,
+                    dg = ((g1 - g0) << 9) / FOG_SEG_W,
+                    db = ((b1 - b0) << 9) / FOG_SEG_W;
+          int r = (r0 << 8) + dr / 4, g = (g0 << 8) + dg / 4, b = (b0 << 8) + db / 4;
+          for (int x = 0; x < FOG_SEG_W; x += 2, r += dr, g += dg, b += db)
+            p[x] = p[x + 1] =
+                (color_t)((((r + 128) >> 8) << 11) | (((g + 128) >> 8) << 5) |
+                          ((b + 128) >> 8));
+          s_stats.sky_haze_px += FOG_SEG_W / 2;
+        }
+        prev = next;
+      }
+      for (int x = FB_W - FOG_SEG_W / 2; x < FB_W; x++) row[x] = prev;
+    } else {
+      const color_t c = mix565(s_cam.sky, s_cam.sky_top, w);
+      for (int x = 0; x < FB_W; x++) row[x] = c;
+    }
     if (!s_sun_on) continue;
     /* The sun's glow and disc on this row. */
     const float dy = (float)y + 0.5f - s_sun_y, R = s_cam.sun_glow_px;
@@ -1524,7 +1646,7 @@ static void sky_clear(int y0, int rows) {
         row[x] = s_cam.sun_disc;
       } else if (d2 < R * R) {
         const float k = 1.0f - m_sqrtf(d2) / R;
-        row[x] = mix565(c, s_cam.sun_glow, (int)(k * k * 256.0f));
+        row[x] = mix565(row[x], s_cam.sun_glow, (int)(k * k * 256.0f));
       }
     }
     s_stats.sky_sun_px += (uint32_t)(x1 - x0 + 1);
@@ -1715,6 +1837,24 @@ void r_draw_shadow(const mesh_t *mesh, const mat4_t *model, float ground_y,
   s_queue_shade = false;
 }
 
+void r_draw_glow(const vec3_t *q, int n, color_t add) {
+  if (!s_begun || n < 3 || n > 4 || !add) return;
+  vec4_t c[4];
+  uint8_t o[4];
+  for (int i = 0; i < n; i++) {
+    c[i] = m4_mul_point(&s_vp, q[i]);
+    o[i] = outcode(&c[i]);
+  }
+  const color_t lit[3] = {add, add, add};
+  s_queue_shade = s_queue_add = true;
+  for (int i = 1; i + 1 < n; i++) {
+    s_stats.tris_tested++;
+    if (draw_clipped_v(&c[0], &c[i], &c[i + 1], o[0], o[i], o[i + 1], lit))
+      s_stats.tris_drawn++;
+  }
+  s_queue_shade = s_queue_add = false;
+}
+
 void r_draw_decal(const vec3_t corner[4], vec3_t normal,
                   const r_texture_t *tex, const color_t pal[16],
                   float bright) {
@@ -1880,7 +2020,7 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
     bool shades = false;
     for (int k = 0; k < n_active; k++) {
       const stri_t *t = &s_tris[act[k]];
-      if (t->kind == TK_SHADE) { /* after the decals */
+      if (t->kind == TK_SHADE || t->kind == TK_ADD) { /* after the decals */
         shades = true;
         continue;
       }
@@ -1893,6 +2033,7 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
       sh.fog = t->fog;
       sh.dt = NULL;
       sh.shade = false;
+      sh.add = false;
       fill_triangle(X, Y, t->iw, &sh, y0, y1);
     }
     /* Decals, over everything in the band. */
@@ -1908,16 +2049,17 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
     }
     /* Shadow overlays, over everything (decals too), in submission
      * order. */
-    for (int k = 0; shades && k < n_active; k++) {
-      const stri_t *t = &s_tris[act[k]];
-      if (t->kind != TK_SHADE) continue;
-
-      const int32_t X[3] = {t->x[0], t->x[1], t->x[2]};
-      const int32_t Y[3] = {t->y[0], t->y[1], t->y[2]};
-      const shade_t sh = {.solid = t->color[0], .fog = t->fog != 0,
-                          .shade = true};
-      fill_triangle(X, Y, t->iw, &sh, y0, y1);
-    }
+    /* ... then added light. */
+    for (int pass = 0; shades && pass < 2; pass++)
+      for (int k = 0; k < n_active; k++) {
+        const stri_t *t = &s_tris[act[k]];
+        if (t->kind != (pass ? TK_ADD : TK_SHADE)) continue;
+        const int32_t X[3] = {t->x[0], t->x[1], t->x[2]};
+        const int32_t Y[3] = {t->y[0], t->y[1], t->y[2]};
+        const shade_t sh = {.solid = t->color[0], .fog = t->fog != 0,
+                            .shade = !pass, .add = pass != 0};
+        fill_triangle(X, Y, t->iw, &sh, y0, y1);
+      }
 
     const uint32_t t2 = platform_perf_micros();
     s_stats.us_decals += t2 - t1;

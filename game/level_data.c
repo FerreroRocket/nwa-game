@@ -68348,6 +68348,13 @@ static const lvl_contact_t k_city_contacts[] = {
     {12800, -2400, 0, 30, 1},
     {12800, -1300, 0, 10, 1},
 };
+static const lvl_shaft_t k_city_shafts[] = {
+    {-174.5f, 12.0f, 26.5f, -146.788f, 0.0f, 15.94f, 1.5f},
+    {-147.5f, 8.0f, 24.5f, -129.02533f, 0.0f, 17.46f, 1.5f},
+    {100.5f, 9.0f, 6.5f, 121.284f, 0.0f, -1.42f, 1.25f},
+    {10.5f, 6.0f, 36.5f, 24.356f, 0.0f, 31.22f, 1.25f},
+    {-31.5f, 6.0f, 32.5f, -17.644f, 0.0f, 27.22f, 1.25f},
+};
 static const lvl_hole_t k_city_holes[] = {
     {-229.5f, 15.5f, -200.5f, 44.5f},
     {-269.5f, -10.5f, -180.5f, 2.5f},
@@ -68368,7 +68375,8 @@ const level_t k_level_city = {
     k_city_fly, 60,
     k_city_signs, 8,
     k_city_decals, 51,
-    k_city_contacts, 464};
+    k_city_contacts, 464,
+    k_city_shafts, 5};
 
 static const lvl_col_t k_lab_cols[] = {
     {2, 2, 7, 0, -3.0f, -9.2f, 3.0f, -6.0f, 0.0f, 2.0f, 2.0f, 2.0f, -6.0f, -8.0f, -9.2f, 0.0f},
@@ -68588,6 +68596,9 @@ static const lvl_decal_t k_lab_decals[] = {
 static const lvl_contact_t k_lab_contacts[] = {
     {0}
 };
+static const lvl_shaft_t k_lab_shafts[] = {
+    {0}
+};
 static const lvl_hole_t k_lab_holes[] = {
     {0}
 };
@@ -68605,5 +68616,6 @@ const level_t k_level_lab = {
     k_lab_fly, 6,
     k_lab_signs, 0,
     k_lab_decals, 0,
-    k_lab_contacts, 0};
+    k_lab_contacts, 0,
+    k_lab_shafts, 0};
 

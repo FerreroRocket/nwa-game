@@ -160,6 +160,10 @@ typedef struct {
    * sun_glow_px. sky_top == sky: one colour, no sun. */
   color_t sky_top, sun_disc, sun_glow;
   float sun_disc_px, sun_glow_px;
+  /* Haze: the fog and the horizon go toward sun_haze looking toward the
+   * sun, by up to sun_haze_k (0: none) at the sun's bearing. */
+  color_t sun_haze;
+  float sun_haze_k;
   float shade_far; /* shadow overlays (MESH_SHADE) fade out over the last
                       third of this view depth; 0: no fading */
   float tex_far; /* textured surfaces nearer than this view depth (held
@@ -228,6 +232,7 @@ typedef struct {
   uint32_t t_written; /* ... past the depth test (texel + palette) */
   uint32_t t_level_sum; /* mip levels of the rows, summed */
   uint32_t sky_sun_px; /* sky pixels looked at for the sun's glow */
+  uint32_t sky_haze_px; /* sky pixels blended between haze columns */
   /* Time in r_render (platform_perf_micros; 0 in headless runs), not
    * counting emit(): sorting, band clears and triangles; decals. */
   uint32_t us_raster, us_decals;
@@ -258,6 +263,11 @@ void r_draw(const mesh_t *mesh, const mat4_t *model);
  * plane, each pixel darkened once (with the level's overlays too). */
 void r_draw_shadow(const mesh_t *mesh, const mat4_t *model, float ground_y,
                    color_t k);
+/* Light added (a light shaft): the convex polygon q[0..n-1] (3 or 4
+ * corners, world space) adds `add`'s channels (saturating) wherever it's
+ * nearer than what's drawn, after everything else in the band, faded by
+ * the fog. No depth write. */
+void r_draw_glow(const vec3_t *q, int n, color_t add);
 /* A decal: the quad corner[0..3] = the texture's top-left, top-right,
  * bottom-right and bottom-left corners (world space), lying on (just off) a
  * surface drawn with r_draw, facing `normal` (unit; seen from behind it
@@ -281,6 +291,8 @@ bool r_project(vec3_t p, float *sx, float *sy, float *iw);
 /* The sky's colour on screen row y without the sun (the camera of the
  * last r_begin): what an empty pixel there shows. */
 color_t r_sky_row(int y);
+/* The sky's colour at pixel (x, y) (the haze toward the sun included). */
+color_t r_sky_at(int x, int y);
 /* Where the sun is on screen (the camera of the last r_begin); false if
  * it's behind the camera. */
 bool r_sun_screen(float *sx, float *sy);

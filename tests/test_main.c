@@ -1096,6 +1096,68 @@ static void test_cast_shadow(void) {
   }
 }
 
+static void unpack565(color_t c, int *r, int *g, int *b) {
+  *r = c >> 11;
+  *g = (c >> 5) & 63;
+  *b = c & 31;
+}
+
+/* Added light (r_draw_glow): a glowing quad at z = 0 over a grey ground,
+ * half hidden by a wall nearer the eye. Where it shows, each channel goes
+ * up by exactly its light (no fog, no saturation here); the wall's
+ * pixels never change. And the haze (sun_haze): the sky at the horizon
+ * looking toward the sun is brighter than looking away. */
+static void test_glow_and_haze(void) {
+  static color_t a[FB_H][FB_W], b[FB_H][FB_W];
+  static const vec3_t gv[] = {{-10, 0, -10}, {10, 0, -10}, {10, 0, 10},
+                              {-10, 0, 10}, {-3, 0, 2}, {0, 0, 2},
+                              {0, 3, 2}, {-3, 3, 2}};
+  static const mesh_tri_t gt[] = {{{0, 2, 1}, RGB565(200, 200, 200)},
+                                  {{0, 3, 2}, RGB565(200, 200, 200)},
+                                  {{4, 5, 6}, RGB565(40, 40, 160)},
+                                  {{4, 6, 7}, RGB565(40, 40, 160)}};
+  const mesh_t scene = {gv, gt, 8, 4, {0, 0, 0}, 15.0f, NULL, 1, NULL, NULL};
+  r_camera_t cam = test_camera();
+  cam.eye = v3(0, 2, 8);
+  cam.target = v3(0, 1, 0);
+  const mat4_t id = m4_identity();
+  const vec3_t q[4] = {v3(-1.5f, 0.2f, 0), v3(1.5f, 0.2f, 0), v3(1.5f, 2.5f, 0),
+                       v3(-1.5f, 2.5f, 0)};
+  for (int pass = 0; pass < 2; pass++) {
+    r_begin(&cam);
+    r_draw(&scene, &id);
+    if (pass) r_draw_glow(q, 4, (color_t)((4 << 11) | (8 << 5) | 4));
+    flush(pass ? b : a);
+  }
+  int lit = 0, wrong = 0;
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) {
+      if (a[y][x] == RGB565(40, 40, 160)) wrong += b[y][x] != a[y][x];
+      if (a[y][x] == b[y][x]) continue;
+      lit++;
+      wrong += b[y][x] != (color_t)(a[y][x] + ((4 << 11) | (8 << 5) | 4));
+    }
+  CHECK(lit > 500 && wrong == 0);
+
+  /* haze: the sun low in the -x direction */
+  cam = test_camera();
+  game_sun_camera(&cam);
+  cam.light_dir = v3(1, -0.4f, 0);
+  color_t toward, away;
+  cam.eye = v3(0, 1, 0);
+  cam.target = v3(-10, 1, 0);
+  r_begin(&cam);
+  toward = r_sky_at(FB_W / 2, FB_H / 2);
+  cam.target = v3(10, 1, 0);
+  r_begin(&cam);
+  away = r_sky_at(FB_W / 2, FB_H / 2);
+  CHECK(away == cam.sky);
+  int tr, tg, tb, ar, ag, ab;
+  unpack565(toward, &tr, &tg, &tb);
+  unpack565(away, &ar, &ag, &ab);
+  CHECK(tr >= ar && tg > ag && tb > ab);
+}
+
 static void test_decals(void) {
   static color_t ref[FB_H][FB_W], fb[FB_H][FB_W], bare[FB_H][FB_W];
   static const vec3_t gv[] = {
@@ -6442,6 +6504,7 @@ int main(int argc, char **argv) {
   RUN(test_prelit_and_shading_lod);
   RUN(test_decals);
   RUN(test_cast_shadow);
+  RUN(test_glow_and_haze);
   RUN(test_textured_surfaces);
   RUN(test_tex_mips);
   RUN(test_level_decals);

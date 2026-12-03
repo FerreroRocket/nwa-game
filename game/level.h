@@ -186,6 +186,13 @@ typedef struct {
   uint8_t len, flags;
 } lvl_contact_t;
 
+/* A light shaft (game.c draw_shafts): sunlight through a gap, from its top
+ * (x0, y0, z0) along the sun to the ground (x1, y1, z1), half_w wide each
+ * way. */
+typedef struct {
+  float x0, y0, z0, x1, y1, z1, half_w;
+} lvl_shaft_t;
+
 typedef struct {
   const char *name;
   float x0, z0, x1, z1; /* bounds: the world ends here (walls) */
@@ -239,6 +246,8 @@ typedef struct {
   uint16_t n_decals;
   const lvl_contact_t *contacts;
   uint16_t n_contacts;
+  const lvl_shaft_t *shafts;
+  uint8_t n_shafts;
 } level_t;
 
 extern const level_t k_level_lab;  /* the test park (tests, replays) */

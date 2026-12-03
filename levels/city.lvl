@@ -671,3 +671,12 @@ fly eye=-100,7.5,46 look=-77,5,46
 fly eye=-77,7,44 look=-77,1,10
 fly eye=-77,3,4 look=-50,1,0
 fly eye=-60,3,0 look=0,1,0
+
+# ========================================================== light shafts
+# Low sun through gaps (levels/README.md `shaft`): tops in sunlight with
+# shade either side, found by testing points against the shadows.
+shaft at=-174.5,12,26.5 w=3
+shaft at=-147.5,8,24.5 w=3
+shaft at=100.5,9,6.5 w=2.5
+shaft at=10.5,6,36.5 w=2.5
+shaft at=-31.5,6,32.5 w=2.5
