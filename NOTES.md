@@ -1045,6 +1045,9 @@
   (trans_bail 1) bails. Test `test_quirk_ryan`; replay `characters`
   takes one more RIGHT (ten riders), goldens re-recorded. RAM +8 B
   (130,238), flash 783,132 B binary.
+- 2026-12-03: Ryan survives 1 in 4 push-offs: push_bail 0.75, rolled
+  only for a push kicking off below QUIRK_RIDE_SPEED (from a standstill);
+  once rolling, pushes are safe. Everything else still bails.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -1360,8 +1363,10 @@ To do:
   - ANYA: BIG BOWL SESSION failed on 20 of 24 seeds (15% per transition
     event); others fail sometimes.
   - ETHAN: BIG BOWL SESSION failed on 9 of 24 seeds (falls after 10 s).
-  - RYAN: every challenge is impossible (he falls on every push, landing,
-    lock-on and drop-in); with QUIRKS OFF he rides like anyone.
+  - RYAN: every challenge is impossible except, in principle, those
+    that need only rolling on the flat (none do: each needs a landing,
+    lock-on or drop-in, all of which bail); with QUIRKS OFF he rides like
+    anyone.
   - STEFAN, JONNY, EDIE, MCSHANE: every bot passes. Edie can clear gaps
     with flip tricks instead of ollies.
 - Quirk caveats: a crashout or nap that comes up mid-air or mid-grind

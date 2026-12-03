@@ -4974,7 +4974,7 @@ static void test_character_data(void) {
   CHECK(k_characters[character_named("MCSHANE")].height > 1.05f);
   /* McShane is otherwise neutral: no downsides. */
   r = rider_of("RYAN");
-  CHECK(r->push_bail == 1.0f && r->land_chance == 0.0f &&
+  CHECK(r->push_bail == 0.75f && r->land_chance == 0.0f &&
         r->ollie_chance == 0.0f && r->grind_chance == 0.0f &&
         r->trans_bail == 1.0f);
   r = rider_of("MCSHANE");
@@ -5279,30 +5279,39 @@ static void test_quirk_event_details(void) {
         sk.wall_hits > 0);
 }
 
-/* Ryan can't skate: every push from a standstill bails as it kicks off,
- * before he gets going; an ollie and a kickflip both bail on landing.
- * With the neutral rider the same pushes get him rolling. */
+/* Ryan can't skate: pushing off from a standstill he falls as the kick
+ * starts, before he gets going, 3 times in 4 (once rolling, pushes are
+ * safe); an ollie and a kickflip both bail on landing. The neutral rider
+ * always gets rolling. */
 static void test_quirk_ryan(void) {
+  const int n = 400;
+  int stood[2] = {0, 0};
   for (int k = 0; k < 2; k++) {
     const rider_t *r = k ? &k_rider_neutral : rider_of("RYAN");
-    skater_t sk;
-    memset(&sk, 0, sizeof sk);
-    park_set_level(&k_level_lab);
-    skater_reset(&sk, 12.0f, 20.0f, 0.0f);
-    skater_set_rider(&sk, r);
-    float top = 0.0f;
-    int t = 0;
-    for (; t < 2 * TICK_HZ && !skater_bailing(&sk); t++) {
-      skater_step(&sk, inp(true, false, false, false));
-      if (skater_speed(&sk) > top) top = skater_speed(&sk);
-    }
-    if (k) {
-      CHECK(!skater_bailing(&sk) && top > 3.0f);
-    } else {
-      CHECK(skater_bailing(&sk) && sk.bail_reason == BAIL_PUSH);
-      CHECK(t * TICK_DT <= PUSH_STEP_TIME + 2.0f * TICK_DT && top < 0.5f);
+    for (int i = 0; i < n; i++) {
+      skater_t sk;
+      memset(&sk, 0, sizeof sk);
+      park_set_level(&k_level_lab);
+      sk.rng = 0xC0FFEEu ^ ((uint32_t)i * 2654435761u);
+      skater_reset(&sk, 12.0f, 20.0f, 0.0f);
+      skater_set_rider(&sk, r);
+      float top = 0.0f;
+      int t = 0;
+      for (; t < 2 * TICK_HZ && !skater_bailing(&sk); t++) {
+        skater_step(&sk, inp(true, false, false, false));
+        if (skater_speed(&sk) > top) top = skater_speed(&sk);
+      }
+      if (!skater_bailing(&sk)) {
+        stood[k]++;
+        CHECK(top > 3.0f); /* the push-offs after the first are safe */
+      } else {
+        CHECK(sk.bail_reason == BAIL_PUSH);
+        CHECK(t * TICK_DT <= PUSH_STEP_TIME + 2.0f * TICK_DT && top < 0.5f);
+      }
     }
   }
+  printf("quirks: Ryan stays on %d of %d push-offs (25%%)\n", stood[0], n);
+  CHECK(stood[0] > 72 && stood[0] < 128 && stood[1] == n);
   bail_reason_t why = BAIL_NONE;
   CHECK(flicks_landed(rider_of("RYAN"), 2, 8, 20, &why) == 0 &&
         why == BAIL_LUCK);

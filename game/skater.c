@@ -622,8 +622,10 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   vec3_t roll_dir = sk->fakie ? v3_scale(sk->fwd, -1.0f) : sk->fwd;
   bool kicking = sk->push_t >= PUSH_STEP_TIME &&
                  sk->push_t < PUSH_STEP_TIME + PUSH_TIME - 1e-4f;
-  /* The kick's first tick: a rider who can't push falls off. */
+  /* The kick's first tick, pushing off from a standstill: a rider who
+   * can't push may fall off (rolling already, pushing is safe). */
   const bool push_fall = kicking && sk->push_t < PUSH_STEP_TIME + dt &&
+                         speed < QUIRK_RIDE_SPEED &&
                          happens(sk, sk->rider.push_bail);
   if (sk->push_t >= 0.0f) {
     sk->push_t += dt;

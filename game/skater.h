@@ -88,7 +88,8 @@ typedef struct {
                          ramp's wall, a re-entry landing, a drop-in */
   float ollie_max_pop; /* > 0: an ollie popped faster (m/s) always bails
                           on landing */
-  float push_bail;    /* bail chance as each push kicks off */
+  float push_bail;    /* bail chance as a push kicks off from a standstill
+                         (slower than QUIRK_RIDE_SPEED) */
   float pop_height;   /* x pop height (the pop speed x its square root) */
   float push_speed;   /* x PUSH_MAX_SPEED */
   float pump_speed;   /* x PUMP_TOP_SPEED */

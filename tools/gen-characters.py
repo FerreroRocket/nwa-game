@@ -130,9 +130,9 @@ CHARACTERS = [
          trousers=dict(fit='slim', colour=LIGHT_JEANS),
          shoes=((210, 210, 206), (120, 120, 124)),
          accessories=[], quirks=dict(
-             push_bail=1.0, land_chance=0.0, ollie_chance=0.0,
+             push_bail=0.75, land_chance=0.0, ollie_chance=0.0,
              grind_chance=0.0, trans_bail=1.0),
-         quirk="CAN'T SKATE. FALLS PUSHING OFF"),
+         quirk="CAN'T SKATE. 1 IN 4 PUSH-OFFS STAND"),
 ]
 
 HAT_STRAW = (212, 188, 126)
