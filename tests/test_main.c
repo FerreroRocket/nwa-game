@@ -4722,33 +4722,70 @@ static void test_calculator_save_store(void) {
   }
   CHECK(ok);
   CHECK(fs_count(SAVE_STORE_A) == 1 && fs_count(SAVE_STORE_B) == 1);
+  /* Once both records exist, saving moves no record: a script written
+   * after them stays at the same address, byte for byte (Epsilon caches
+   * record pointers). */
+  CHECK(fs_write("later.py", "\0x=2", 5));
+  const uint8_t *later = fs_find("later.py");
+  const uint32_t used = s_fs.used;
+  for (uint32_t i = 301; i <= 310; i++) {
+    save_clear(&a);
+    a.best_session = i;
+    save_encode(&a, rec);
+    CHECK(save_store_write(&k_fs_ops, rec, SAVE_BYTES));
+    uint32_t m = save_store_read(&k_fs_ops, buf, sizeof buf);
+    CHECK(m == SAVE_BYTES && save_decode(&b, buf, m) && b.best_session == i);
+    CHECK(fs_find("later.py") == later && s_fs.used == used &&
+          !memcmp(later + 2, "later.py\0\0x=2", 14));
+  }
+  CHECK(fs_erase("later.py"));
   size_t len;
   const char *py = fs_read("hello.py", &len);
   CHECK(py && len == 9 && !memcmp(py, "\0print(1)", 9));
-  /* Storage full: the save fails and the last good one stays. */
+  /* Storage full: in place needs no room, so saving still works. */
   s_fs.fail_writes = true;
   save_clear(&a);
   a.best_session = 999;
   save_encode(&a, rec);
-  CHECK(!save_store_write(&k_fs_ops, rec, SAVE_BYTES));
+  CHECK(save_store_write(&k_fs_ops, rec, SAVE_BYTES));
   s_fs.fail_writes = false;
   uint32_t n = save_store_read(&k_fs_ops, buf, sizeof buf);
-  CHECK(n && save_decode(&b, buf, n) && b.best_session == 300);
+  CHECK(n && save_decode(&b, buf, n) && b.best_session == 999);
   /* Damage to the newest record: it reads back, and the game's own
    * checks (version, size, CRC) turn it away: a fresh save, no crash. */
-  n = save_store_read(&k_fs_ops, buf, sizeof buf);
   buf[20] ^= 0x10;
   CHECK(save_check(buf, n) == SAVE_CORRUPT);
-  /* Duplicates (the library appends): left over, they're all cleared. */
+
+  /* A first save into a full storage fails, and the last good one (the
+   * other slot) stays. */
+  memset(&s_fs, 0, sizeof s_fs);
+  s_fs.cap = sizeof s_fs.mem;
+  save_clear(&a);
+  a.best_session = 1;
+  save_encode(&a, rec);
+  CHECK(save_store_write(&k_fs_ops, rec, SAVE_BYTES)); /* A */
+  s_fs.fail_writes = true;
+  a.best_session = 2;
+  save_encode(&a, rec);
+  CHECK(!save_store_write(&k_fs_ops, rec, SAVE_BYTES)); /* B: no room */
+  s_fs.fail_writes = false;
+  n = save_store_read(&k_fs_ops, buf, sizeof buf);
+  CHECK(n && save_decode(&b, buf, n) && b.best_session == 1);
+  /* Wrong-sized leftovers of a name (the library appends): cleared, and
+   * the save written fresh. */
+  memset(&s_fs, 0, sizeof s_fs);
+  s_fs.cap = sizeof s_fs.mem;
+  CHECK(fs_write(SAVE_STORE_A, "\x05garbage", 8));
   CHECK(fs_write(SAVE_STORE_A, "\x05garbage", 8));
   CHECK(fs_write(SAVE_STORE_B, "\x06garbage", 8));
-  for (int i = 0; i < 2; i++) {
+  for (int k = 0; k < 2; k++) {
+    a.best_session = 50 + (uint32_t)k;
     save_encode(&a, rec);
     CHECK(save_store_write(&k_fs_ops, rec, SAVE_BYTES));
   }
   CHECK(fs_count(SAVE_STORE_A) == 1 && fs_count(SAVE_STORE_B) == 1);
   n = save_store_read(&k_fs_ops, buf, sizeof buf);
-  CHECK(n == SAVE_BYTES && save_decode(&b, buf, n) && b.best_session == 999);
+  CHECK(n == SAVE_BYTES && save_decode(&b, buf, n) && b.best_session == 51);
 }
 
 /* A save from a newer version of the game: the game starts fresh and

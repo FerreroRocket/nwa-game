@@ -11,7 +11,10 @@ in) directly in RAM, finding it through the userland header at fixed
 addresses. Things to know (from reading the source):
 
 - `extapp_fileWrite` always appends: it doesn't replace a record of the
-  same name. `platform/eadk/save_store.c` erases first.
+  same name, and `extapp_fileErase` moves every later record down (behind
+  Epsilon's cached record pointer). `platform/eadk/save_store.c`
+  overwrites an existing record's bytes in place instead, and erases and
+  appends only to create one (or replace one of the wrong size).
 - Only the storage magic is checked on the N0120; `save_store.c` also
   checks the userland header's magic before trusting the addresses.
 - It writes Epsilon's RAM buffer, so a record lasts as long as Epsilon's

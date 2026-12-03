@@ -47,6 +47,19 @@ bool save_store_write(const store_ops_t *ops, const void *data,
   const char *target = s == 0 ? SAVE_STORE_B : SAVE_STORE_A;
   rec[0] = (char)(s < 0 ? 1 : gen[s] + 1);
   memcpy(rec + 1, data, len);
+  /* The usual case: the slot is there and the same size. Overwrite its
+   * bytes where they are, so no record in Epsilon's storage moves
+   * (Epsilon caches a pointer to the last record it looked up; an erase
+   * would move every record after ours behind its back). Reads find the
+   * same (first) copy of a name that this writes. The generation goes
+   * last: a write cut short leaves the slot the older one. */
+  size_t n = 0;
+  char *p = (char *)ops->read(target, &n); /* (in RAM: writable) */
+  if (p && n == 1 + len) {
+    memcpy(p + 1, rec + 1, len);
+    p[0] = rec[0];
+    return true;
+  }
   /* The library can hold duplicates of a name: clear them all. */
   for (int i = 0; i < 8 && ops->exists(target); i++) ops->erase(target);
   return ops->write(target, rec, 1 + len);

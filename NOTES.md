@@ -1055,6 +1055,17 @@
   challenge start. Replay `characters` takes one more RIGHT (ten riders).
   RAM 130,230 -> 130,326 B (746 B under budget; `base` is 72 B), flash
   783,584 B binary.
+- 2026-12-03: **Reported: the calculator resets on exiting the app or
+  turning it off with the app running.** Not reproducible off the device.
+  Found and fixed a likely cause: each save erased a record and appended
+  it again, which moves every record after it (Python scripts too)
+  behind Epsilon's cached record pointer (`FileSystem::
+  m_lastRecordRetrievedPointer`, read from Epsilon master). Saves now
+  overwrite an existing slot in place (`save_store.c`); nothing moves
+  (unit-tested). Ruled out: the library's zero-fill doesn't reach the
+  storage's end magic (the header's size is the buffer's, the address
+  is the magic before it). Unconfirmed: whether it still resets, and
+  whether it resets in a session that never saved.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -1209,9 +1220,11 @@ To do:
   addresses (checked before use, else session-only with "NO STORAGE" on
   the title). Records live in Epsilon's RAM storage like Python scripts:
   they survive off/on (checked on the N0120), probably not a reset or a
-  firmware update (unchecked). The library writes behind Epsilon's back:
-  if scripts are added after our records, a save moves their bytes and
-  Epsilon's record cache isn't told (no problem seen, untested).
+  firmware update (unchecked). The library writes behind Epsilon's back;
+  since 2026-12-03 a save overwrites its record in place (nothing moves),
+  but creating the records the first time still appends.
+- Resets on exiting the app / off with it running (reported 2026-12-03):
+  in-place saves are the fix tried; check on the calculator.
 - Frame time: FLY-THROUGH TEST on the N0120 gives 15-21 ms, peaks ~25
   (limit 33); `make bench`'s estimate (18.7 avg, 26.1 worst) tracks it.
 - **No full pipe (7d skipped):** riding past vertical onto a ceiling

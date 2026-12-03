@@ -5,7 +5,9 @@
  * Two records, SAVE_STORE_A and SAVE_STORE_B, each a generation byte then
  * the game's record. Reading takes the newer one (generations compare
  * modulo 256). Saving replaces only the older (or missing) one, so the
- * newest good record is never touched while writing.
+ * newest good record is never touched while writing. Once a slot exists
+ * it is overwritten in place, so saving never moves any record in
+ * Epsilon's storage (Epsilon caches record pointers).
  *
  * Written against store_ops_t so the host tests run it on a fake storage;
  * on the calculator the ops are NumWorks Extapp Storage (extapp_storage/),
