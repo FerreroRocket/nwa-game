@@ -4952,7 +4952,7 @@ static void test_character_data(void) {
   r = rider_of("GEORGE");
   CHECK(r->land_chance == 0.25f && r->grind_chance == 0.25f &&
         r->ollie_chance == 0.9f && r->bail_drama > 1.0f &&
-        r->event == QUIRK_EV_CRASHOUT && r->event_every == 60.0f &&
+        r->event == QUIRK_EV_CRASHOUT && r->event_every == 30.0f &&
         r->event_chance == 0.5f);
   r = rider_of("STEFAN");
   CHECK(r->event == QUIRK_EV_SLEEP && r->event_every == 120.0f &&
@@ -5163,13 +5163,14 @@ static void test_quirk_transitions(void) {
 }
 
 /* The random events over long seeded rides: George crashes out on half of
- * his 60 s rolls, Stefan falls asleep on half of his 120 s ones, Ethan
+ * his 30 s rolls, Stefan falls asleep on half of his 120 s ones, Ethan
  * falls 45 s after a respawn on average and never within 10 s. */
 static void test_quirk_events(void) {
   flat_ride_t f;
   /* George: 120 rolls. */
-  flat_ride(rider_of("GEORGE"), 1, 120.0f * 60.0f, false, &f);
-  float rolls = f.ride / 60.0f;
+  const float g_every = rider_of("GEORGE")->event_every;
+  flat_ride(rider_of("GEORGE"), 1, 120.0f * g_every, false, &f);
+  float rolls = f.ride / g_every;
   printf("quirks: George %d crashouts in %.0f rolls (50%%), %d other bails\n",
          f.bails[BAIL_CRASHOUT], rolls, f.bails[BAIL_LUCK]);
   CHECK(f.bails[BAIL_CRASHOUT] > (int)(0.5f * rolls) - 17 &&

@@ -3873,7 +3873,7 @@ const character_t k_characters[CHARACTER_COUNT] = {
      {.land_chance = 0.25f, .ollie_chance = 0.9f, .grind_chance = 0.25f, .trans_bail = 0.0f,
       .ollie_max_pop = 0.0f, .pop_height = 1.0f, .push_speed = 1.0f, .pump_speed = 1.0f,
       .carve = 1.0f, .spin = 1.0f, .land_limit = 1.0f, .bail_drama = 1.5f,
-      .bail_slide = 1.0f, .event = QUIRK_EV_CRASHOUT, .event_every = 60.0f, .event_chance = 0.5f},
+      .bail_slide = 1.0f, .event = QUIRK_EV_CRASHOUT, .event_every = 30.0f, .event_chance = 0.5f},
      "LANDS 1 IN 4 TRICKS. CRASHES OUT", 1.06f},
     {"STEFAN",
      {0.38f, 0.36f, 0.3f, 0.31f, 0.02f, 0.1f, 0.07f,

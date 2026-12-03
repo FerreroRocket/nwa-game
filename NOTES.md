@@ -1003,7 +1003,7 @@
   moved). Replays, recordings, unit tests and the bench force quirks off
   (`game_set_quirks`), like the camcorder. *Riders:* ANZU pop height x0.5;
   GEORGE tricks 25%, lock-ons 25% (fail = bail), ollies 90%, bail_drama
-  1.5, CRASHOUT (60 s of riding, 50%: stops dead, board thrown up and
+  1.5, CRASHOUT (30 s of riding, 50%; was 60 s at first: stops dead, board thrown up and
   spinning, CRASHOUT banner across the top, respawn after 2.5 s); STEFAN
   SLEEP (120 s, 50%: POSE_SLUMP, drawn Zs over him, no control, rolls on,
   bails on a wall or below 0.4 m/s, wakes after 3 s, each OK press -0.35
@@ -1031,6 +1031,9 @@
   goldens `characters`, `camcorder` (menu item) re-recorded. **RAM**
   130,126 -> 130,230 B (842 B under budget). **Flash** 772,564 ->
   779,092 B binary. Bench unchanged.
+
+- 2026-12-03: George crashes out twice as often: a 50% roll every 30 s
+  of riding (was 60 s), about one a minute.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 

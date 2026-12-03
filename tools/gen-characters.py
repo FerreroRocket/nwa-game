@@ -66,7 +66,7 @@ CHARACTERS = [
          shoes=((40, 40, 48), WHITE_SOLE),
          accessories=[], quirks=dict(
              land_chance=0.25, grind_chance=0.25, ollie_chance=0.9,
-             bail_drama=1.5, event='CRASHOUT', event_every=60.0,
+             bail_drama=1.5, event='CRASHOUT', event_every=30.0,
              event_chance=0.5),
          quirk="LANDS 1 IN 4 TRICKS. CRASHES OUT"),
     dict(name='STEFAN', height=1.0, legs=1.0, arms=1.0, torso=1.0, width=1.0,
