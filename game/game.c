@@ -47,8 +47,8 @@
  * UP/DOWN on the character screen; on by default, saved).
  * ALI STRIKE (strike.h): every few minutes of free skate a skydiver
  * without a parachute lands face first next to the rider and leaves an
- * outline; an ollie over it is an ALI GAP (+500). The pause menu's ALI
- * STRIKE item turns it on or off (on by default, saved).
+ * outline; an ollie over it is an ALI GAP (+500). Always on in play
+ * (no option); replays and tests turn its clock off.
  * The pause menu's PUMP FADE item: ON (default, saved), pumping (2)
  * gains less the higher above the coping it would carry the rider; OFF,
  * only drag and the landings' losses hold it back.
@@ -176,7 +176,8 @@ static struct {
   bool camcorder;     /* the camcorder filter is on (saved option) */
   bool quirks;        /* character quirks are on (saved option) */
   bool pump_fade;     /* pumping's gain fades (saved option, PUMP FADE) */
-  bool ali_strike;    /* ALI STRIKE's clock runs (saved option) */
+  bool ali_strike;    /* ALI STRIKE's clock runs (always, but in replays
+                         and tests: game_set_ali_strike) */
   int ch;             /* the chosen character (saved option) */
   int ch_was;         /* ... when the character screen opened (BACK) */
   bool quirks_was;    /* ... and quirks */
@@ -284,7 +285,7 @@ void game_init(uint32_t seed) {
   s.camcorder = (s.save.options & SAVE_OPT_CAMCORDER) != 0;
   s.quirks = !(s.save.options & SAVE_OPT_NO_QUIRKS);
   s.pump_fade = !(s.save.options & SAVE_OPT_NO_PUMP_FADE);
-  s.ali_strike = !(s.save.options & SAVE_OPT_NO_ALI_STRIKE);
+  s.ali_strike = true;
   strike_init(seed);
   s.ch = (int)((s.save.options & SAVE_OPT_CHAR_MASK) >> SAVE_OPT_CHAR_SHIFT);
   if (s.ch >= CHARACTER_COUNT) s.ch = 0;
@@ -357,7 +358,6 @@ enum {
   ACT_TRAVEL,
   ACT_END,
   ACT_QUIRKS,
-  ACT_ALI_STRIKE,
   ACT_PUMP_FADE,
   ACT_CAMCORDER,
   ACT_QUIT
@@ -385,8 +385,6 @@ static int menu_items(const char *items[], int acts[], int max) {
       acts[n] = ACT_CHALLENGES, items[n++] = "CHALLENGES";
       acts[n] = ACT_TRAVEL, items[n++] = "TRAVEL";
       if (s.chal.active >= 0) acts[n] = ACT_END, items[n++] = "END CHALLENGE";
-      acts[n] = ACT_ALI_STRIKE;
-      items[n++] = s.ali_strike ? "ALI STRIKE: ON" : "ALI STRIKE: OFF";
       acts[n] = ACT_PUMP_FADE;
       items[n++] = s.pump_fade ? "PUMP FADE: ON" : "PUMP FADE: OFF";
       acts[n] = ACT_QUIRKS;
@@ -530,12 +528,6 @@ static bool menu_select(void) {
           if (s.quirks) s.save.options &= ~SAVE_OPT_NO_QUIRKS;
           else s.save.options |= SAVE_OPT_NO_QUIRKS;
           set_rider();
-          store_save();
-          break;
-        case ACT_ALI_STRIKE: /* toggles in place */
-          s.ali_strike = !s.ali_strike;
-          if (s.ali_strike) s.save.options &= ~SAVE_OPT_NO_ALI_STRIKE;
-          else s.save.options |= SAVE_OPT_NO_ALI_STRIKE;
           store_save();
           break;
         case ACT_PUMP_FADE: /* toggles in place */

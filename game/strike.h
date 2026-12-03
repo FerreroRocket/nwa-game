@@ -55,7 +55,7 @@ typedef struct {
 typedef struct {
   const skater_t *sk;
   vec3_t eye, look; /* the chase camera */
-  bool timer;       /* the option is on: the clock runs */
+  bool timer;       /* the clock runs (off in replays and tests) */
   bool may;         /* nothing excludes a strike now (no challenge, lift,
                        bail, quirk event; rolling on the ground) */
   bool gaps;        /* ALI GAPs count (no challenge running) */
@@ -72,7 +72,7 @@ void strike_clear(void);
 /* The rider moved away (a spawn): the skydiver goes; the outline stays. */
 void strike_cancel(void);
 /* Due now (debug key, replays' `strike`): falls as soon as it may, the
- * option on or off. */
+ * clock on or off. */
 void strike_call(void);
 /* One tick of free skating; STRIKE_EV_* bits. */
 unsigned strike_step(const strike_in_t *in);

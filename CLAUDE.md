@@ -45,7 +45,7 @@ game/            all game code; platform-independent C11
                  rig) falls next to the rider every 2-5 min of free
                  skate (own seeded rng); flat in-view spot, shadow,
                  impact (shake, camfx_glitch, HUD), outline decal for
-                 60 s, ALI GAP; pause-menu option, saved
+                 60 s, ALI GAP; always on (no option)
   save.c         save record (versioned, CRC) via platform_save_read/write
   tuning.h       every physics and camera tuning constant
   skater.c       board physics: push, carve, powerslide, friction, riding

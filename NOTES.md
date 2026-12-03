@@ -1119,19 +1119,20 @@
   it. ALI GAP: an air that popped passing within 0.9 m of the outline's
   middle and landing: +500 and "ALI GAP! +500" (not in challenges). The
   skydiver is `k_skydiver` (gen-characters.py SKYDIVER: orange jumpsuit,
-  yellow chest band, goggles; not pickable). Pause menu ALI STRIKE: ON/OFF
-  (above PUMP FADE; saved, `SAVE_OPT_NO_ALI_STRIKE`). Replays, recordings
-  and tests run with its clock off; replays' `<frame> strike` and F8 on
-  the desktop call one (option on or off). Tests: `test_strike_rate`
+  yellow chest band, goggles; not pickable). Always on: no option (a
+  pause-menu ALI STRIKE: ON/OFF, saved as options bit 3, was removed the
+  same day; the bit is ignored and not to be reused). Replays,
+  recordings and tests run with its clock off; replays' `<frame>
+  strike` and F8 on the desktop call one. Tests: `test_strike_rate`
   (waits 120-299 s, mean 180.0 over 10000; 37 in 2 h standing about,
   129-289 s apart), `test_strike_excluded` (quirk-rider fuzz in the city:
   462 starts, none in an excluded state; challenge and lift rides held
   back), `test_strike_spots` (119 of 153 random city/lab places, 58 riding:
   flat, on screen at the shadow and at impact, 3-6 m, clear of the rider),
   `test_strike_sequence` (phases, HUD, shake, glitch, ALI GAP, outline
-  life, one at a time, option saved), `test_replay_strike_lines`; replay
-  `ali_strike` (lab: strike, ollie over the outline). Goldens: camcorder
-  (menu item) re-recorded, the rest unchanged. RAM +126 B (130,508; 564 B
+  life, one at a time, on even with an old save's bit 3 set),
+  `test_replay_strike_lines`; replay `ali_strike` (lab: strike, ollie
+  over the outline). Goldens unchanged but for the new one. RAM +126 B (130,508; 564 B
   under budget), flash 798,460 B binary. Untested on the calculator.
 
 ## Milestone 7 audit (2026-12-01) and to-dos

@@ -33,8 +33,8 @@ typedef struct {
 /* Pumping never fades (PUMP FADE: OFF; tuning.h). Clear = fades,
  * the default. */
 #define SAVE_OPT_NO_PUMP_FADE (1u << 2)
-/* ALI STRIKE (strike.h) is off. Clear = on, the default. */
-#define SAVE_OPT_NO_ALI_STRIKE (1u << 3)
+/* Bit 3 was ALI STRIKE: OFF for a day (2026-12-03); it's always on now
+ * and the bit is ignored. Don't reuse it. */
 /* Bits 8-15: the chosen character (characters.h; 0 = the first, and any
  * number past the last loads as 0). */
 #define SAVE_OPT_CHAR_SHIFT 8

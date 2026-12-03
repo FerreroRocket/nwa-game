@@ -6244,7 +6244,7 @@ static void test_strike_spots(void) {
  * the fall, the impact (HUD, shake, the camcorder glitch), lying, up,
  * walking off and gone; an ollie over the outline is an ALI GAP (+500);
  * the outline lasts a minute, fading; one at a time; a new session
- * clears it. And the option: the pause menu's ALI STRIKE, saved. */
+ * clears it. And there's no option: the real game always has it on. */
 static void test_strike_sequence(void) {
   replay_t r;
   char err[256];
@@ -6307,33 +6307,17 @@ static void test_strike_sequence(void) {
   CHECK(game_state() == 1 && strike_state()->phase == STRIKE_NONE &&
         strike_state()->outline_t < 0.0f);
 
-  /* The option: on by default, ALI STRIKE in the pause menu (RESUME,
-   * RESTART, CHALLENGES, TRAVEL, ALI STRIKE in the lab) turns it off,
-   * saved, and off it stays at the next start. */
+  /* No option: the real game strikes within 5 minutes, even with a
+   * save from the day it had one, saved off (bit 3, now ignored). */
   save_t sv;
-  s_save_len = 0;
+  save_clear(&sv);
+  sv.options |= 1u << 3;
+  uint8_t buf[SAVE_BYTES];
+  save_encode(&sv, buf);
+  CHECK(platform_save_write(buf, SAVE_BYTES));
   (game_init)(0);
   game_start_level("lab");
-  CHECK(!(game_save()->options & SAVE_OPT_NO_ALI_STRIKE));
-  game_frame(0);
-  game_frame(BTN_BACK);
-  for (int k = 0; k < 4; k++) {
-    game_frame(0);
-    game_frame(BTN_DOWN);
-  }
-  game_frame(0);
-  game_frame(BTN_OK);
-  CHECK(game_state() == 2);
-  CHECK(save_load(&sv) == SAVE_OK && (sv.options & SAVE_OPT_NO_ALI_STRIKE));
-  (game_init)(0);
-  game_start_level("lab");
-  CHECK(game_save()->options & SAVE_OPT_NO_ALI_STRIKE);
-  const uint32_t w0 = (uint32_t)strike_state()->wait;
-  for (int k = 0; k < 6 * 60 * TICK_HZ; k++) game_update(0);
-  CHECK(strike_state()->strikes == 0 && (uint32_t)strike_state()->wait == w0);
-  /* ... and called anyway (F8, replays), it falls. */
-  game_ali_strike_now();
-  for (int k = 0; k < 3 * TICK_HZ; k++) game_update(0);
+  for (int k = 0; k < 5 * 60 * TICK_HZ + 3 * TICK_HZ; k++) game_update(0);
   CHECK(strike_state()->strikes == 1);
   s_save_len = 0;
 }

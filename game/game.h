@@ -31,13 +31,12 @@ void game_set_camcorder(bool on);
 void game_set_quirks(bool on);
 
 /* ALI STRIKE (game/strike.h): turns its clock on or off for this run
- * without saving it (the saved option, on by default, applies at
- * game_init). Desktop replays and recordings turn it off, so nothing
- * falls out of the sky unless they ask (game_ali_strike_now, the pause
- * menu). */
+ * (it's always on in the game; there is no option). Desktop replays and
+ * recordings turn it off, so nothing falls out of the sky unless they
+ * ask (game_ali_strike_now). */
 void game_set_ali_strike(bool on);
 /* Calls an ALI STRIKE in free skate: it falls as soon as it may (the
- * rider rolling, a spot found), the option on or off. The desktop's F8
+ * rider rolling, a spot found), its clock on or off. The desktop's F8
  * and replays' `<frame> strike` lines. */
 void game_ali_strike_now(void);
 
