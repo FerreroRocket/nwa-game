@@ -48,7 +48,7 @@ WHITE_SOLE = (232, 230, 222)
 #   NEUTRAL. quirk: one short line for the character screen.
 NEUTRAL = dict(land_chance=1.0, ollie_chance=1.0, grind_chance=1.0,
                trans_bail=0.0, ollie_max_pop=0.0, push_bail=0.0,
-               pop_height=1.0,
+               prove_tricks=0, pop_height=1.0,
                push_speed=1.0, pump_speed=1.0, carve=1.0, spin=1.0,
                land_limit=1.0, bail_drama=1.0, bail_slide=1.0,
                event='NONE', event_every=0.0, event_chance=0.0)
@@ -130,10 +130,9 @@ CHARACTERS = [
          trousers=dict(fit='slim', colour=LIGHT_JEANS),
          shoes=((210, 210, 206), (120, 120, 124)),
          accessories=[], quirks=dict(
-             push_bail=0.75, land_chance=0.0, ollie_chance=0.0,
-             grind_chance=0.0, trans_bail=1.0, event='AURA',
-             event_every=30.0, event_chance=0.5),
-         quirk="CAN'T SKATE. HAS AURA"),
+             push_bail=0.75, land_chance=0.25, ollie_chance=0.25,
+             grind_chance=0.25, prove_tricks=2),
+         quirk="1 IN 4: PUSH, 2 TRICKS. THEN AURA"),
 ]
 
 HAT_STRAW = (212, 188, 126)
@@ -685,7 +684,8 @@ def main():
         c.append(f"      {p}foot, {p}foot, {p}upper_arm, {p}upper_arm, {p}forearm, {p}forearm}},")
         q = dict(NEUTRAL, **ch['quirks'])
         assert set(q) == set(NEUTRAL), ch['name']
-        fields = [f".{k} = QUIRK_EV_{v}" if k == 'event' else f".{k} = {fmt(v)}"
+        fields = [f".{k} = QUIRK_EV_{v}" if k == 'event' else
+                  f".{k} = {v}" if isinstance(v, int) else f".{k} = {fmt(v)}"
                   for k, v in q.items()]
         rows = [", ".join(fields[j:j + 4]) for j in range(0, len(fields), 4)]
         c.append("     {" + ",\n      ".join(rows) + "},")

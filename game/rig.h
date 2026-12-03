@@ -56,9 +56,6 @@ enum {
   POSE_BAIL,
   POSE_SLUMP,    /* asleep on the board (QUIRK_EV_SLEEP) */
   POSE_CRASHOUT, /* off the board, standing, having thrown it */
-  POSE_AURA_CROSS, /* AURA (QUIRK_EV_AURA): arms crossed, chin up */
-  POSE_AURA_POINT, /* ... one finger to the sky */
-  POSE_AURA_HEAD,  /* ... hands behind the head, leaning back */
   POSE_COUNT,
   RIG_PUSH = POSE_COUNT /* rig target: the push cycle */
 };

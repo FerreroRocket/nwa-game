@@ -4974,9 +4974,10 @@ static void test_character_data(void) {
   CHECK(k_characters[character_named("MCSHANE")].height > 1.05f);
   /* McShane is otherwise neutral: no downsides. */
   r = rider_of("RYAN");
-  CHECK(r->push_bail == 0.75f && r->land_chance == 0.0f &&
-        r->ollie_chance == 0.0f && r->grind_chance == 0.0f &&
-        r->trans_bail == 1.0f);
+  CHECK(r->push_bail == 0.75f && r->land_chance == 0.25f &&
+        r->ollie_chance == 0.25f && r->grind_chance == 0.25f &&
+        r->prove_tricks == 2 && r->trans_bail == 0.0f &&
+        r->event == QUIRK_EV_NONE);
   r = rider_of("MCSHANE");
   rider_t mc = *r;
   mc.push_speed = mc.pump_speed = 1.0f;
@@ -5279,15 +5280,22 @@ static void test_quirk_event_details(void) {
         sk.wall_hits > 0);
 }
 
-/* Ryan can't skate: pushing off from a standstill he falls as the kick
- * starts, before he gets going, 3 times in 4 (once rolling, pushes are
- * safe); an ollie and a kickflip both bail on landing. The neutral rider
- * always gets rolling. */
+/* Ryan, after each (re)spawn: the first push stands 1 time in 4 (else
+ * BAIL_PUSH as it kicks off), tricks land and lock-ons hold 1 in 4; once
+ * the push and two tricks have, AURA shows and he rides as the neutral
+ * rider until the next bail, which brings it all back. */
+static bool ryan_proven(const skater_t *sk) {
+  return sk->push_proven && sk->tricks_proven >= 2 &&
+         !memcmp(&sk->rider, &k_rider_neutral, sizeof(rider_t));
+}
+
 static void test_quirk_ryan(void) {
+  const rider_t *ryan = rider_of("RYAN");
   const int n = 400;
+  /* The first push off from a standstill. */
   int stood[2] = {0, 0};
   for (int k = 0; k < 2; k++) {
-    const rider_t *r = k ? &k_rider_neutral : rider_of("RYAN");
+    const rider_t *r = k ? &k_rider_neutral : ryan;
     for (int i = 0; i < n; i++) {
       skater_t sk;
       memset(&sk, 0, sizeof sk);
@@ -5303,119 +5311,119 @@ static void test_quirk_ryan(void) {
       }
       if (!skater_bailing(&sk)) {
         stood[k]++;
-        CHECK(top > 3.0f); /* the push-offs after the first are safe */
+        CHECK(top > 3.0f); /* the pushes after the first are safe */
+        CHECK(k || (sk.push_proven && sk.tricks_proven == 0));
       } else {
         CHECK(sk.bail_reason == BAIL_PUSH);
         CHECK(t * TICK_DT <= PUSH_STEP_TIME + 2.0f * TICK_DT && top < 0.5f);
       }
     }
   }
-  printf("quirks: Ryan stays on %d of %d push-offs (25%%)\n", stood[0], n);
-  CHECK(stood[0] > 72 && stood[0] < 128 && stood[1] == n);
+  /* Tricks before he has proved himself: 1 in 4. */
   bail_reason_t why = BAIL_NONE;
-  CHECK(flicks_landed(rider_of("RYAN"), 2, 8, 20, &why) == 0 &&
-        why == BAIL_LUCK);
-  CHECK(flicks_landed(rider_of("RYAN"), 2, 7, 20, &why) == 0);
-  /* and he never locks onto a rail and stays on */
-  trick_sim_t m;
-  grind_sim_reset(&m, 4.1f, 0.66f, v3(0.0f, 0.0f, -5.0f), 0.0f, false);
-  skater_set_rider(&m.sk, rider_of("RYAN"));
-  grind_sim_lock(&m, 0);
-  CHECK(skater_bailing(&m.sk) && m.sk.bail_reason == BAIL_LUCK);
-}
+  int flips = flicks_landed(ryan, 2, 7, n, &why);
+  CHECK(why == BAIL_LUCK);
+  int ollies = flicks_landed(ryan, 2, 8, n, &why);
+  int locks = 0;
+  for (int i = 0; i < n; i++) {
+    trick_sim_t m;
+    grind_sim_reset(&m, 4.1f, 0.66f, v3(0.0f, 0.0f, -5.0f), 0.0f, false);
+    m.sk.rng = 99u + (uint32_t)i * 2654435761u;
+    skater_set_rider(&m.sk, ryan);
+    grind_sim_lock(&m, 0);
+    locks += !skater_bailing(&m.sk);
+  }
+  printf("quirks: Ryan stays on %d of %d first push-offs, lands %d kickflips, "
+         "%d ollies, holds %d lock-ons (each 25%%)\n",
+         stood[0], n, flips, ollies, locks);
+  CHECK(stood[0] > 72 && stood[0] < 128 && stood[1] == n);
+  CHECK(flips > 72 && flips < 128 && ollies > 72 && ollies < 128);
+  CHECK(locks > 72 && locks < 128);
 
-/* Ryan's AURA: standing about, a 50% roll every 30 s; each lasts
- * AURA_TIME, held still whatever is pressed; in the game the rider cycles
- * through the three poses and AURA glows across the top. */
-static void test_quirk_aura(void) {
-  const rider_t *r = rider_of("RYAN");
-  CHECK(r->event == QUIRK_EV_AURA && r->event_every == 30.0f &&
-        r->event_chance == 0.5f);
-  park_set_level(&k_level_lab);
+  /* The whole run: push, ollie, ollie from a standstill, many seeds: all
+   * three stand 1 time in 64. Proven: AURA, and nothing bails him. */
+  const int runs = 3000;
+  int proven = 0, auras = 0;
+  for (int i = 0; i < runs; i++) {
+    trick_sim_t m;
+    quirk_sim(&m, ryan, 7000u + (uint32_t)i, 0.0f);
+    for (int t = 0; t < TICK_HZ && !skater_bailing(&m.sk); t++) { /* push */
+      skater_input_t in = inp(true, false, false, false);
+      tricks_input(&m.tr, &m.sk, BTN_OK, &in);
+      skater_step(&m.sk, in);
+      tricks_after_step(&m.tr, &m.sk);
+    }
+    for (int k = 0; k < 2 && !skater_bailing(&m.sk); k++)
+      trick_sim_flick(&m, 2, 8, 0);
+    if (!ryan_proven(&m.sk)) {
+      CHECK(!skater_aura(&m.sk));
+      continue;
+    }
+    proven++;
+    auras += skater_aura(&m.sk);
+    if (proven > 5) continue;
+    /* Rides as anyone: kickflips land, pushes are fine. */
+    for (int k = 0; k < 6; k++) {
+      trick_sim_flick(&m, 2, 7, 0);
+      CHECK(!skater_bailing(&m.sk) && ryan_proven(&m.sk));
+      trick_sim_frames(&m, 0, 10);
+    }
+    CHECK(!skater_aura(&m.sk)); /* the message has gone (AURA_TIME) */
+    /* The next bail (here a wall-less respawn) puts him back. */
+    skater_respawn(&m.sk);
+    CHECK(!memcmp(&m.sk.rider, ryan, sizeof(rider_t)) &&
+          !m.sk.push_proven && m.sk.tricks_proven == 0);
+  }
+  printf("quirks: Ryan proved himself in %d of %d runs (1 in 64: %d)\n",
+         proven, runs, runs / 64);
+  CHECK(proven > 25 && proven < 70 && auras == proven);
+
+  /* No AURA on a clock any more: standing about for two minutes. */
   skater_t sk;
   memset(&sk, 0, sizeof sk);
-  sk.rng = 0xA0BAu;
   skater_reset(&sk, 12.0f, 20.0f, 0.0f);
-  skater_set_rider(&sk, r);
-  int auras = 0;
-  float free_t = 0.0f, aura_s = 0.0f;
-  bool was = false;
-  for (int i = 0; i < 100 * 30 * TICK_HZ * 5 / 4; i++) {
-    skater_step(&sk, inp(false, false, false, false));
-    if (skater_aura(&sk)) aura_s += TICK_DT;
-    else free_t += TICK_DT;
-    if (skater_aura(&sk) && !was) auras++;
-    was = skater_aura(&sk);
-  }
-  float rolls = free_t / 30.0f;
-  printf("quirks: Ryan's AURA %d times in %.0f rolls (50%%), %.2f s each\n",
-         auras, rolls, aura_s / (auras ? auras : 1));
-  CHECK(auras > (int)(0.5f * rolls) - 17 && auras < (int)(0.5f * rolls) + 17);
-  CHECK(near_eq(aura_s / auras, AURA_TIME, 2.0f * TICK_DT));
-  CHECK(sk.bails == 0);
-
-  /* Held still: rolling slowly into it, then pushing and carving. */
-  rider_t now = *r;
-  now.event_every = 0.1f;
-  now.event_chance = 1.0f;
-  now.push_bail = 0.0f;
-  skater_reset(&sk, 12.0f, 20.0f, 0.0f);
-  skater_set_rider(&sk, &now);
-  sk.vel = v3(0.0f, 0.0f, -0.6f);
-  for (int i = 0; i < 20 && !skater_aura(&sk); i++)
-    skater_step(&sk, inp(false, false, false, false));
-  CHECK(skater_aura(&sk) && skater_speed(&sk) == 0.0f);
-  vec3_t p0 = sk.pos, f0 = sk.fwd;
-  int t = 0;
-  for (; skater_aura(&sk) && t < 10 * TICK_HZ; t++)
-    skater_step(&sk, inp(true, true, false, false));
-  CHECK(v3_length(v3_sub(sk.pos, p0)) < 1e-4f && v3_dot(f0, sk.fwd) > 0.9999f);
-  CHECK(near_eq((float)t * TICK_DT, AURA_TIME, 2.0f * TICK_DT));
-  /* rolling fast it waits until he slows */
-  skater_reset(&sk, 12.0f, 20.0f, 0.0f);
-  skater_set_rider(&sk, &now);
-  sk.vel = v3(0.0f, 0.0f, -3.0f);
-  for (int i = 0; i < TICK_HZ; i++) {
-    sk.pos = v3(12.0f, 0.0f, 20.0f);
+  skater_set_rider(&sk, ryan);
+  for (int i = 0; i < 120 * TICK_HZ; i++) {
     skater_step(&sk, inp(false, false, false, false));
     CHECK(!skater_aura(&sk));
   }
-  CHECK(sk.event_due);
 
-  /* In the game: poses cycle, AURA on screen. */
+  /* In the game: proving shows AURA across the top. */
   static color_t fb[FB_H][FB_W];
   title_init(0);
   game_set_quirks(true);
   game_debug_character(character_named("RYAN"));
   CHECK(game_start_level("city"));
   skater_t *gs = (skater_t *)game_skater(); /* (a test may) */
-  game_frame(0);
-  gs->ride_t = 30.0f - TICK_DT;
-  int tries = 0;
-  while (!skater_aura(gs) && tries++ < 60) {
-    gs->ride_t = 30.0f - TICK_DT;
-    game_frame(0);
-  }
-  CHECK(skater_aura(gs));
-  int seen = 0;
-  for (int f = 0; f < (int)(AURA_TIME * 30.0f) && skater_aura(gs); f++) {
-    int tg = game_rig()->target;
-    if (tg >= POSE_AURA_CROSS && tg <= POSE_AURA_HEAD)
-      seen |= 1 << (tg - POSE_AURA_CROSS);
-    if (f == 10) {
-      CHECK(render_game(fb));
-      int glow = 0;
-      for (int y = 0; y < 50; y++)
-        for (int x = 0; x < FB_W; x++)
-          glow += fb[y][x] == RGB565(70, 30, 110);
-      printf("quirks: AURA on screen, %d glow px\n", glow);
-      CHECK(glow > 100);
-    }
-    game_frame(BTN_OK | BTN_NUM(2));
-  }
-  CHECK(seen == 7 && !skater_aura(gs) && gs->bails == 0);
+  gs->push_proven = true; /* push and one trick done ... */
+  gs->tricks_proven = 1;
+  gs->rider.ollie_chance = 1.0f; /* ... and this ollie lands */
+  gs->vel = v3(0.0f, 0.0f, 3.0f);
+  game_frame(BTN_NUM(2));
+  game_frame(BTN_NUM(8));
+  for (int i = 0; i < 60 && !gs->landings; i++) game_frame(0);
+  CHECK(gs->landings == 1 && gs->bails == 0 && skater_aura(gs));
   CHECK(render_game(fb));
   int glow = 0;
+  for (int y = 0; y < 50; y++)
+    for (int x = 0; x < FB_W; x++) glow += fb[y][x] == RGB565(70, 30, 110);
+  printf("quirks: AURA on screen, %d glow px\n", glow);
+  CHECK(glow > 100);
+  for (int i = 0; i < (int)(AURA_TIME * 30.0f) + 2; i++) game_frame(0);
+  CHECK(!skater_aura(gs) && render_game(fb));
+  /* Starting a challenge keeps the proof (only a bail loses it). */
+  CHECK(ryan_proven(gs));
+  /* pause, DOWN x3 to CHALLENGES (RESUME, RESTART, TELEPORT TO TOP), OK,
+   * the first challenge, OK (its card), OK (start) */
+  const buttons_t keys[] = {BTN_BACK, BTN_DOWN, BTN_DOWN, BTN_DOWN,
+                            BTN_OK,   BTN_OK,   BTN_OK};
+  for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+    game_frame(0);
+    game_frame(keys[i]);
+  }
+  CHECK(game_state() == 1 && game_chal()->active == 0);
+  CHECK(ryan_proven(game_skater()));
+  glow = 0;
   for (int y = 0; y < 50; y++)
     for (int x = 0; x < FB_W; x++) glow += fb[y][x] == RGB565(70, 30, 110);
   CHECK(glow == 0);
@@ -5602,7 +5610,6 @@ int main(int argc, char **argv) {
   RUN(test_quirk_events);
   RUN(test_quirk_event_details);
   RUN(test_quirk_ryan);
-  RUN(test_quirk_aura);
   RUN(test_quirk_screens);
   RUN(test_pvs_conservative);
   RUN(test_adaptive_reach);

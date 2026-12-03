@@ -322,13 +322,9 @@
 #define SLEEP_STOP_SPEED 0.4f
 #define SLEEP_MASH 0.35f
 #define QUIRK_FALL_GRACE 10.0f
-/* AURA: the clock runs all the time on the board (not bailing), moving
- * or not; one that comes up waits until the rider is on the ground and
- * slower than QUIRK_RIDE_SPEED. Then for AURA_TIME s he is held still,
- * no input works, and he strikes a new pose every AURA_POSE_TIME s
- * (rig.h POSE_AURA_*) under a big AURA on the screen. */
-#define AURA_TIME 4.0f
-#define AURA_POSE_TIME 1.0f
+/* AURA (rider_t.prove_tricks): shown for AURA_TIME s once the rider has
+ * proved himself (the first push and the tricks after a respawn). */
+#define AURA_TIME 3.0f
 #define QUIRK_CLIMB_VY 0.5f
 
 /* Rider poses (rig.c): cross-fade times into a new pose. */

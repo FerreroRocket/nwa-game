@@ -118,8 +118,6 @@ typedef enum { MENU_TITLE, MENU_PAUSE, MENU_CHALLENGES, MENU_TRAVEL } menu_t;
 typedef enum { CARD_INTRO, CARD_FAILED, CARD_FLY } card_t;
 /* Asleep (QUIRK_EV_SLEEP): the cross-fade into the slump is slow. */
 #define SLUMP_BLEND_TIME 0.5f
-/* AURA: the snap into each pose. */
-#define AURA_BLEND_TIME 0.15f
 /* Character select: the rider turns on the spot (rad/s) at the city's
  * PREVIEW_SPAWN, seen from PREVIEW_DIST m away (PREVIEW_ANGLE rad round
  * from the way the spawn faces: the park behind the rider), PREVIEW_EYE_H
@@ -221,12 +219,19 @@ static void start_session(const level_t *lv, int spawn) {
   s.state = ST_PLAY;
 }
 
-/* Moves the skater to spawn i, keeping the session (score, challenge). */
+/* Moves the skater to spawn i, keeping the session (score, challenge)
+ * and a rider's proof (rider_t.prove_tricks: only a bail loses it). */
 static void move_to_spawn(int spawn) {
   const lvl_spawn_t *sp = &s.lv->spawns[spawn];
   uint32_t total = s.tricks.total;
+  const rider_t rider = s.sk.rider;
+  const bool push_proven = s.sk.push_proven;
+  const int tricks_proven = s.sk.tricks_proven;
   skater_reset(&s.sk, sp->x, sp->z, sp->yaw);
   set_rider();
+  s.sk.rider = rider;
+  s.sk.push_proven = push_proven;
+  s.sk.tricks_proven = tricks_proven;
   if (sp->y != 0.0f) {
     s.sk.pos.y = sp->y;
     for (int i = 0; i < 2; i++) s.sk.safe_pos[i].y = sp->y;
@@ -642,10 +647,6 @@ static void update_rig(void) {
   } else if (skater_asleep(sk)) {
     target = POSE_SLUMP;
     blend = SLUMP_BLEND_TIME;
-  } else if (skater_aura(sk)) { /* a new pose every AURA_POSE_TIME */
-    int k = (int)((AURA_TIME - sk->aura_t) / AURA_POSE_TIME);
-    target = POSE_AURA_CROSS + k % 3;
-    blend = AURA_BLEND_TIME;
   } else if (tr->ride_id >= 0) {
     target = k_tricks[tr->ride_id].pose;
   } else if (sk->grind >= 0) {
@@ -775,7 +776,7 @@ static void update_play(buttons_t held, buttons_t pressed) {
   if (pressed & BTN_EXE) skater_respawn(&s.sk);
   /* Asleep, the trick keys do nothing (the skater ignores the rest). */
   tricks_input(&s.tricks, &s.sk,
-               skater_asleep(&s.sk) || skater_aura(&s.sk) ? 0 : held, &in);
+               skater_asleep(&s.sk) ? 0 : held, &in);
   skater_step(&s.sk, in);
   tricks_after_step(&s.tricks, &s.sk);
   if (s.sk.respawns != s.respawns_seen) {

@@ -11,7 +11,7 @@ static const vec3_t k_gravity = {0.0f, -GRAVITY, 0.0f};
 const rider_t k_rider_neutral = {
     .land_chance = 1.0f, .ollie_chance = 1.0f, .grind_chance = 1.0f,
     .trans_bail = 0.0f, .ollie_max_pop = 0.0f, .push_bail = 0.0f,
-    .pop_height = 1.0f,
+    .prove_tricks = 0, .pop_height = 1.0f,
     .push_speed = 1.0f, .pump_speed = 1.0f, .carve = 1.0f, .spin = 1.0f,
     .land_limit = 1.0f, .bail_drama = 1.0f, .bail_slide = 1.0f,
     .event = QUIRK_EV_NONE, .event_every = 0.0f, .event_chance = 0.0f};
@@ -88,7 +88,7 @@ void skater_reset(skater_t *sk, float x, float z, float yaw) {
   uint32_t rng = sk->rng;
   *sk = zero;
   sk->rng = rng;
-  sk->rider = k_rider_neutral; /* any rider: skater_set_rider after this */
+  sk->rider = sk->base = k_rider_neutral; /* skater_set_rider after this */
   sk->pos = v3(x, 0.0f, z);
   sk->vel = v3(0.0f, 0.0f, 0.0f);
   sk->up = v3(0.0f, 1.0f, 0.0f);
@@ -134,7 +134,7 @@ void skater_respawn(skater_t *sk) {
   sk->airs_out = keep.airs_out;
   sk->respawns = keep.respawns + 1;
   sk->land_quality = keep.land_quality;
-  sk->rider = keep.rider;
+  sk->rider = sk->base = keep.base; /* (proving again, if it was proven) */
   sk->ride_t = keep.ride_t;
   sk->event_due = keep.event_due;
 }
@@ -143,6 +143,9 @@ void skater_set_rider(skater_t *sk, const rider_t *r) {
   sk->rider = *r;
   if (!(sk->rider.bail_drama > 0.0f)) sk->rider.bail_drama = 1.0f;
   if (!(sk->rider.bail_slide >= 1.0f)) sk->rider.bail_slide = 1.0f;
+  sk->base = sk->rider;
+  sk->push_proven = false;
+  sk->tricks_proven = 0;
   sk->sleep_t = 0.0f;
   sk->aura_t = 0.0f;
   sk->event_due = false;
@@ -205,6 +208,19 @@ static bool happens(skater_t *sk, float p) {
   if (p <= 0.0f) return false;
   if (p >= 1.0f) return true;
   return (float)(rng_next(sk) >> 8) * (1.0f / 16777216.0f) < p;
+}
+
+/* A push or trick that the rider's chances let stand: once the first
+ * push and prove_tricks tricks have, AURA, and the neutral rider until the
+ * next bail (the respawn brings back sk->base). */
+static void proved(skater_t *sk, bool push) {
+  if (sk->rider.prove_tricks <= 0) return;
+  if (push) sk->push_proven = true;
+  else sk->tricks_proven++;
+  if (sk->push_proven && sk->tricks_proven >= sk->rider.prove_tricks) {
+    sk->rider = k_rider_neutral;
+    sk->aura_t = AURA_TIME;
+  }
 }
 
 /* A landing that would stand: does the rider make it (rider_t)? A trick
@@ -625,11 +641,14 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   vec3_t roll_dir = sk->fakie ? v3_scale(sk->fwd, -1.0f) : sk->fwd;
   bool kicking = sk->push_t >= PUSH_STEP_TIME &&
                  sk->push_t < PUSH_STEP_TIME + PUSH_TIME - 1e-4f;
-  /* The kick's first tick, pushing off from a standstill: a rider who
-   * can't push may fall off (rolling already, pushing is safe). */
-  const bool push_fall = kicking && sk->push_t < PUSH_STEP_TIME + dt &&
-                         speed < QUIRK_RIDE_SPEED &&
-                         happens(sk, sk->rider.push_bail);
+  /* The first kick since the (re)spawn: a rider who can't push may fall
+   * off; one that stands counts towards proving him. */
+  bool push_fall = false;
+  if (kicking && sk->push_t < PUSH_STEP_TIME + dt && !sk->push_proven &&
+      sk->rider.push_bail > 0.0f) {
+    push_fall = happens(sk, sk->rider.push_bail);
+    if (!push_fall) proved(sk, true);
+  }
   if (sk->push_t >= 0.0f) {
     sk->push_t += dt;
     if (sk->push_t >= PUSH_CYCLE - 1e-4f) sk->push_t = -1.0f;
@@ -930,6 +949,8 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
       start_bail(sk, BAIL_TILT);
     else if (happens(sk, 1.0f - sk->rider.grind_chance))
       start_bail(sk, BAIL_LUCK);
+    else
+      proved(sk, false);
     return;
   }
 
@@ -983,6 +1004,7 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
       start_bail(sk, bail);
       return;
     }
+    if (in.air_trick || sk->air_pop > 0.0f) proved(sk, false);
     bool sketchy = sk->catch_age < LAND_LATE_CATCH ||
                    cos_tilt < m_cosf(LAND_CLEAN_TILT) || yaw_sketchy ||
                    flip_rem > 0.0f;
@@ -1051,11 +1073,9 @@ static bool quirk_step(skater_t *sk, skater_input_t *in) {
     if (sk->sleep_t < 0.0f) sk->sleep_t = 0.0f;
     *in = none;
   }
-  if (sk->aura_t > 0.0f) { /* held where he stands */
+  if (sk->aura_t > 0.0f) { /* the AURA message, fading out */
     sk->aura_t -= dt;
     if (sk->aura_t < 0.0f) sk->aura_t = 0.0f;
-    *in = none;
-    if (sk->grounded) sk->vel = v3(0.0f, 0.0f, 0.0f);
   }
   const float speed = v3_length(sk->vel);
   const bool on_ground = sk->grounded && sk->grind < 0 && !sk->manual;
@@ -1079,22 +1099,6 @@ static bool quirk_step(skater_t *sk, skater_input_t *in) {
         sk->push_t = -1.0f;
         *in = none;
       }
-    }
-  } else if (r->event == QUIRK_EV_AURA) {
-    if (sk->aura_t <= 0.0f) {
-      sk->ride_t += dt;
-      if (sk->ride_t >= r->event_every && r->event_every > 0.0f) {
-        sk->ride_t -= r->event_every;
-        if (happens(sk, r->event_chance)) sk->event_due = true;
-      }
-    }
-    if (sk->event_due && on_ground && speed < QUIRK_RIDE_SPEED &&
-        sk->aura_t <= 0.0f) {
-      sk->event_due = false;
-      sk->aura_t = AURA_TIME;
-      sk->push_t = -1.0f;
-      sk->vel = v3(0.0f, 0.0f, 0.0f);
-      *in = none;
     }
   } else if (r->event == QUIRK_EV_FALL) {
     if (on_ground && speed >= QUIRK_RIDE_SPEED &&
@@ -1143,8 +1147,6 @@ void skater_step(skater_t *sk, skater_input_t in) {
   } else {
     air_step(sk, in, steer);
   }
-  if (sk->aura_t > 0.0f && sk->grounded && sk->bail_t < 0.0f)
-    sk->vel = v3(0.0f, 0.0f, 0.0f); /* not even a slope moves him */
   /* Asleep: rolling into anything, or to a stop, bails. */
   if (sk->sleep_t > 0.0f && sk->bail_t < 0.0f &&
       (sk->wall_hits != hits0 ||

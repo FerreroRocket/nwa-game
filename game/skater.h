@@ -74,8 +74,6 @@ typedef enum {
   QUIRK_EV_SLEEP,    /* ... of falling asleep: no control, rolls on */
   QUIRK_EV_FALL,     /* rolling: a fall, event_every s apart on average
                         (counted from a respawn) */
-  QUIRK_EV_AURA,     /* every event_every s on the board (moving or not),
-                        event_chance of AURA: held still, striking poses */
 } quirk_event_t;
 
 /* A rider's stats (character.h; QUIRKS OFF: k_rider_neutral for all).
@@ -90,8 +88,12 @@ typedef struct {
                          ramp's wall, a re-entry landing, a drop-in */
   float ollie_max_pop; /* > 0: an ollie popped faster (m/s) always bails
                           on landing */
-  float push_bail;    /* bail chance as a push kicks off from a standstill
-                         (slower than QUIRK_RIDE_SPEED) */
+  float push_bail;    /* bail chance as the first push after a (re)spawn
+                         kicks off */
+  int prove_tricks;   /* > 0: once the first push and this many tricks
+                         (landings that roll, lock-ons) after a (re)spawn
+                         stand, AURA: the rider rides neutral until the
+                         next bail */
   float pop_height;   /* x pop height (the pop speed x its square root) */
   float push_speed;   /* x PUSH_MAX_SPEED */
   float pump_speed;   /* x PUMP_TOP_SPEED */
@@ -170,13 +172,16 @@ typedef struct {
   uint32_t rng;        /* balance wobble and bail scatter (seeded) */
   /* The rider (character.h): skater_reset makes it k_rider_neutral,
    * respawns keep it (skater_set_rider sets it). */
-  rider_t rider;
+  rider_t rider;       /* in effect (neutral once proven: prove_tricks) */
+  rider_t base;        /* the character's, back at each respawn */
+  bool push_proven;    /* the first push since the (re)spawn stood */
+  int tricks_proven;   /* ... and this many tricks */
   /* Quirks (rider_t.event, tuning.h "Quirks"). Respawns keep ride_t. */
   float ride_t;        /* s of riding towards the next event roll */
   float spawn_t;       /* s since the last reset or respawn */
   bool event_due;      /* a roll came up: the event starts when it can */
   float sleep_t;       /* > 0: asleep, s left */
-  float aura_t;        /* > 0: AURA (QUIRK_EV_AURA), s left */
+  float aura_t;        /* > 0: AURA showing (proven), s left */
   bool push_was;       /* in.push last tick (pressing OK wakes) */
   bool climbing;       /* riding up a transition (trans_bail rolled) */
   float air_pop;       /* this air's pop speed (m/s; 0: not popped) */
@@ -224,7 +229,7 @@ bool skater_on_surface(const skater_t *sk);
 bool skater_bailing(const skater_t *sk);
 /* Asleep (QUIRK_EV_SLEEP): no control. */
 bool skater_asleep(const skater_t *sk);
-/* AURA (QUIRK_EV_AURA): standing still, no control. */
+/* AURA showing: the rider just proved himself (rider_t.prove_tricks). */
 bool skater_aura(const skater_t *sk);
 
 #endif

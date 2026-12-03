@@ -1058,6 +1058,21 @@
   colour, purple outline). Quirk line "CAN'T SKATE. HAS AURA". Test
   `test_quirk_aura`: 60 auras in 117 rolls, 4.02 s each, held still,
   waits while rolling, all three poses, on screen. RAM +8 B.
+- 2026-12-03: **Ryan reworked: prove it, then AURA.** The timed AURA
+  event and its three poses are gone. After each (re)spawn the first push
+  stands 1 in 4 (push_bail 0.75, any speed now), and tricks (landings
+  that roll: tricks, ollies; lock-ons) stand 1 in 4. Once the push and
+  `prove_tricks` (2) tricks have, AURA glows for AURA_TIME (3 s) and his
+  stats in effect become `k_rider_neutral` until the next bail (or quick
+  reset): the respawn restores `skater_t.base`, the character's own.
+  Lifts, teleports, travel and starting a challenge keep the proof;
+  a new session (SKATE, RESTART, a new character) starts unproved. His
+  old auto-bails (every landing, trans_bail 1) are gone: before proving,
+  drop-ins and walls ride normally. Test `test_quirk_ryan`: 103/400
+  push-offs, 103/400 kickflips and ollies, 109/400 lock-ons; 46 of 3000
+  push-ollie-ollie runs prove him (1 in 64 = 46.9); proven he lands every
+  kickflip; AURA on screen, then gone; no AURA on a clock. RAM +80 B
+  (`base`: 130,326 B, 746 B under budget).
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
@@ -1373,10 +1388,10 @@ To do:
   - ANYA: BIG BOWL SESSION failed on 20 of 24 seeds (15% per transition
     event); others fail sometimes.
   - ETHAN: BIG BOWL SESSION failed on 9 of 24 seeds (falls after 10 s).
-  - RYAN: every challenge is impossible except, in principle, those
-    that need only rolling on the flat (none do: each needs a landing,
-    lock-on or drop-in, all of which bail); with QUIRKS OFF he rides like
-    anyone.
+  - RYAN: none impossible: once he has proved himself (first push and
+    two tricks at 1 in 4 each, 1 in 64 together) he rides as anyone until
+    a bail. Starting a challenge, lifts, TELEPORT TO TOP and TRAVEL keep
+    the proof (move_to_spawn), so prove it in free skate first.
   - STEFAN, JONNY, EDIE, MCSHANE: every bot passes. Edie can clear gaps
     with flip tricks instead of ollies.
 - Quirk caveats: a crashout or nap that comes up mid-air or mid-grind

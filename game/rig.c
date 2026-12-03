@@ -103,21 +103,6 @@ const pose_t k_poses[POSE_COUNT] = {
      {V(0.0f, 0.06f, -0.17f), V(0.0f, 0.06f, 0.17f)},
      {V(0.22f, 1.62f, -0.36f), V(0.20f, 1.60f, 0.36f)},
      V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
-    /* AURA_CROSS: standing tall, leaning back a touch, arms folded
-     * across the chest (each hand to the other side). */
-    {V(0.0f, 0.88f, 0.0f), -0.10f, 0.0f, 0.0f, {FEET},
-     {V(0.20f, 1.22f, 0.10f), V(0.21f, 1.18f, -0.10f)},
-     V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
-    /* AURA_POINT: the front hand straight up at the sky, the back hand
-     * on the hip, the body turned to the nose. */
-    {V(0.0f, 0.88f, 0.0f), -0.05f, 0.08f, 0.3f, {FEET},
-     {V(0.12f, 1.90f, -0.22f), V(0.10f, 0.98f, 0.24f)},
-     V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
-    /* AURA_HEAD: hands clasped behind the head, elbows out, leaning
-     * back, hips forward. */
-    {V(0.04f, 0.86f, 0.0f), -0.22f, 0.0f, 0.0f, {FEET},
-     {V(-0.12f, 1.58f, -0.10f), V(-0.12f, 1.58f, 0.10f)},
-     V(0.0f, 0.0f, 0.0f), V(0.0f, 0.0f, 0.0f), NO_GRAB},
 };
 
 /* The push, regular stance (the back foot, index 1, pushes): body and feet
