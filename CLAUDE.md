@@ -271,9 +271,10 @@ template) and Epsilon master `ea4d93b`
   (64 KiB-aligned) and the end of the 4 MiB slot (less kernel, extra-data and
   persisting-bytes sectors). They are **shared by all installed apps** and
   allocated in 64 KiB sectors. The total is at most ~3.8 MiB minus Epsilon's
-  size, so **2.5 MB is very likely too generous.** **Working budget: ≤ 1 MiB,
-  enforced by `make device`** (`FLASH_BUDGET_KB`). Raise it only after
-  measuring on a real calculator.
+  size, so **2.5 MB is very likely too generous.** **Working budget: ≤ 1.5 MiB,
+  enforced by `make device`** (`FLASH_BUDGET_KB`; 1 MiB until night mode,
+  2026-12-04, raised after the owner reported plenty of flash free on
+  their calculator). Raise it only after measuring on a real calculator.
 - `nwlink nwa-elf/nwa-bin` link with placeholder bounds (8 MiB flash, 256 KiB
   RAM), so a successful link proves nothing about fitting. That is why the
   budget check exists.

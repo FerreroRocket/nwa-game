@@ -485,6 +485,42 @@
 #define SUN_GLOW_RGB 255, 212, 140
 #define RGB565_OF(c) RGB565_OF_(c) /* RGB565_OF(SKY_TOP_RGB) */
 #define RGB565_OF_(r, g, b) RGB565(r, g, b)
+/* Night (the NIGHT option; a second baked lighting set): light =
+ * NIGHT_AMBIENT * NIGHT_AMB_* (cool) + NIGHT_MOON_K * NIGHT_MOON_* *
+ * max(0, n.M) (the moon, travelling NIGHT_MOON_DIR_*; no shadows) + each
+ * street lamp's: LAMP_K * LAMP_* * w(d) * max(0, n.l) toward the lamp
+ * (LAMP_H m up, its light going from there), w(d) = (1 - (d /
+ * LAMP_RANGE)^2)^2 within LAMP_RANGE, blocked by what's in the way.
+ * NIGHT_AMB_* and LAMP_* have a luminance of 1. tools/gen-level.py bakes
+ * it (the night colours, mesh_t.night), texcache.c tints the texture
+ * palettes by it (cool when dark, sodium-warm when bright), game.c lights
+ * the rider and props by it, and pools of lamp light on the ground are
+ * light decals (raster.h). */
+#define NIGHT_AMBIENT 0.22f
+#define NIGHT_AMB_R 0.70f
+#define NIGHT_AMB_G 0.98f
+#define NIGHT_AMB_B 1.87f
+#define NIGHT_MOON_K 0.16f
+#define NIGHT_MOON_R 0.80f
+#define NIGHT_MOON_G 0.98f
+#define NIGHT_MOON_B 1.30f
+#define NIGHT_MOON_DIR_X -0.40f
+#define NIGHT_MOON_DIR_Y -0.80f
+#define NIGHT_MOON_DIR_Z 0.45f
+#define LAMP_R 1.48f
+#define LAMP_G 0.88f
+#define LAMP_B 0.36f
+#define LAMP_K 1.5f
+#define LAMP_H 4.15f
+#define LAMP_RANGE 11.0f
+/* A lamp's head at night: drawn this colour (lit up) */
+#define LAMP_HEAD_RGB 255, 226, 160
+/* The night sky: dark blue overhead, a little lighter at the horizon (the
+ * fog's colour), and puddles' dark water. */
+#define NIGHT_SKY_HORIZON_RGB 40, 46, 74
+#define NIGHT_SKY_TOP_RGB 8, 12, 30
+#define NIGHT_PUDDLE_WATER_RGB 8, 10, 16
+
 /* Toward the sun the fog and the horizon brighten and warm: toward
  * SUN_HAZE_RGB by SUN_HAZE_K x cos^6 of the bearing between the view and
  * the sun (per 8-px screen column, raster.c fog_target). */

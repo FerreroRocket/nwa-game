@@ -175,6 +175,7 @@ static struct {
   save_t save;
   bool save_locked;   /* the stored save is from a newer version */
   bool camcorder;     /* the camcorder filter is on (saved option) */
+  bool night;         /* night: the second lighting set (saved option) */
   bool quirks;        /* character quirks are on (saved option) */
   bool pump_fade;     /* pumping's gain fades (saved option, PUMP FADE) */
   bool ali_strike;    /* ALI STRIKE's clock runs (always, but in replays
@@ -284,6 +285,7 @@ void game_init(uint32_t seed) {
    * of the game starts fresh too, and is left alone. */
   s.save_locked = save_load(&s.save) == SAVE_NEWER;
   s.camcorder = (s.save.options & SAVE_OPT_CAMCORDER) != 0;
+  s.night = (s.save.options & SAVE_OPT_NIGHT) != 0;
   s.quirks = !(s.save.options & SAVE_OPT_NO_QUIRKS);
   s.pump_fade = !(s.save.options & SAVE_OPT_NO_PUMP_FADE);
   s.ali_strike = true;
@@ -293,6 +295,7 @@ void game_init(uint32_t seed) {
   s.rec_ticks = 0;
   camfx_init();
   texcache_init();
+  if (s.night) texcache_set_night(true);
   /* The title screen shows the city behind it. */
   start_session(&k_level_city, 0);
   s.state = ST_TITLE;
@@ -308,6 +311,11 @@ void game_init(uint32_t seed) {
 }
 
 void game_set_camcorder(bool on) { s.camcorder = on; }
+
+void game_set_night(bool on) {
+  s.night = on;
+  texcache_set_night(on);
+}
 
 void game_set_ali_strike(bool on) { s.ali_strike = on; }
 void game_ali_strike_now(void) { strike_call(); }
@@ -349,7 +357,7 @@ bool game_start_level(const char *name) {
 /* --------------------------------------------------------------- menus */
 
 /* Pause menu actions (at most PAUSE_MAX items listed). */
-#define PAUSE_MAX 12
+#define PAUSE_MAX 14
 enum {
   ACT_START,
   ACT_RESUME,
@@ -361,6 +369,7 @@ enum {
   ACT_QUIRKS,
   ACT_PUMP_FADE,
   ACT_CAMCORDER,
+  ACT_NIGHT,
   ACT_QUIT
 };
 
@@ -386,6 +395,8 @@ static int menu_items(const char *items[], int acts[], int max) {
       acts[n] = ACT_CHALLENGES, items[n++] = "CHALLENGES";
       acts[n] = ACT_TRAVEL, items[n++] = "TRAVEL";
       if (s.chal.active >= 0) acts[n] = ACT_END, items[n++] = "END CHALLENGE";
+      acts[n] = ACT_NIGHT;
+      items[n++] = s.night ? "NIGHT: ON" : "NIGHT: OFF";
       acts[n] = ACT_PUMP_FADE;
       items[n++] = s.pump_fade ? "PUMP FADE: ON" : "PUMP FADE: OFF";
       acts[n] = ACT_QUIRKS;
@@ -541,6 +552,12 @@ static bool menu_select(void) {
           s.camcorder = !s.camcorder;
           if (s.camcorder) s.save.options |= SAVE_OPT_CAMCORDER;
           else s.save.options &= ~SAVE_OPT_CAMCORDER;
+          store_save();
+          break;
+        case ACT_NIGHT: /* toggles in place */
+          game_set_night(!s.night);
+          if (s.night) s.save.options |= SAVE_OPT_NIGHT;
+          else s.save.options &= ~SAVE_OPT_NIGHT;
           store_save();
           break;
         default:
@@ -1091,9 +1108,16 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod,
         mat4_t r = m4_rotate_y((float)in->yaw * (0.5f * M_PI_F));
         m = m4_mul(&m, &r);
       }
-      if (in->sun != 255) r_set_light_vis((float)in->sun * (1.0f / 255.0f));
-      r_draw(in->mesh, &m);
-      if (in->sun != 255) r_set_light_vis(1.0f);
+      if (s.night) {
+        /* night colours; props lit by the lamps near them */
+        r_set_light_vis((float)in->lamp * (1.0f / 255.0f));
+        r_draw_night(in->mesh, &m, in->night);
+        r_set_light_vis(0.0f);
+      } else {
+        if (in->sun != 255) r_set_light_vis((float)in->sun * (1.0f / 255.0f));
+        r_draw(in->mesh, &m);
+        if (in->sun != 255) r_set_light_vis(1.0f);
+      }
     }
   }
 }
@@ -1363,9 +1387,15 @@ static color_t shade_factor(float k, float l) {
  * flat ground or a flat top exactly, on anything else (slopes,
  * transitions) onto its plane at the contact point; in shade, none and
  * the rider lit by the sky alone. */
+static float lamp_share(const level_t *lv, vec3_t p);
+
 static void rider_shadow_begin(const skater_t *sk) {
   s_rshadow.cast = false;
   const vec3_t pos = sk->pos;
+  if (s.night) { /* lit by the lamps near; no sun, no shadow */
+    r_set_light_vis(lamp_share(s.lv, v3(pos.x, pos.y + 0.9f, pos.z)));
+    return;
+  }
   const float vis = rider_sun(pos);
   r_set_light_vis(vis);
   if (vis <= 0.0f) return;
@@ -1437,7 +1467,7 @@ static void rider_shadow_begin(const skater_t *sk) {
 
 static void rider_shadow_end(void) {
   s_rshadow.cast = false;
-  r_set_light_vis(1.0f);
+  r_set_light_vis(s.night ? 0.0f : 1.0f);
 }
 
 static rig_out_t s_pose; /* ~900 B: kept off Epsilon's shared stack */
@@ -1625,6 +1655,45 @@ static void draw_sign_labels(const surface_t *sf) {
   }
 }
 
+/* The night's camera light and sky (tuning.h NIGHT_*): moonlit ambient,
+ * and lamp light from above for what's lit at run time (the rider,
+ * props: their share of it is r_set_light_vis); a dark sky, no sun. */
+static void night_camera(r_camera_t *cam) {
+  cam->light_dir = v3(0.15f, -1.0f, 0.2f);
+  cam->ambient = NIGHT_AMBIENT;
+  const float amb[3] = {NIGHT_AMB_R, NIGHT_AMB_G, NIGHT_AMB_B};
+  const float lamp[3] = {LAMP_R, LAMP_G, LAMP_B};
+  for (int c = 0; c < 3; c++) {
+    cam->amb_rgb[c] = amb[c];
+    cam->sun_rgb[c] = lamp[c] * LAMP_K / (1.0f - NIGHT_AMBIENT);
+  }
+  cam->sky = RGB565_OF(NIGHT_SKY_HORIZON_RGB);
+  cam->sky_top = RGB565_OF(NIGHT_SKY_TOP_RGB);
+  cam->sun_disc = cam->sky_top;
+  cam->sun_glow = cam->sky_top;
+  cam->sun_disc_px = 0.0f;
+  cam->sun_glow_px = 0.0f;
+  cam->sun_haze = cam->sky;
+  cam->sun_haze_k = 0.0f;
+  cam->puddle_water = RGB565_OF(NIGHT_PUDDLE_WATER_RGB);
+}
+
+/* The street lamps' light at p (lvl_lamp_t: each in LAMP_RANGE, (1 -
+ * (d / LAMP_RANGE)^2)^2), at most 1: how lit the rider is at night. */
+static float lamp_share(const level_t *lv, vec3_t p) {
+  float share = 0.0f;
+  const float r2 = LAMP_RANGE * LAMP_RANGE;
+  for (int i = 0; i < lv->n_lamps; i++) {
+    const float dx = lv->lamps[i].x - p.x, dy = LAMP_H - p.y,
+                dz = lv->lamps[i].z - p.z;
+    const float d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 >= r2) continue;
+    const float w = 1.0f - d2 / r2;
+    share += w * w;
+  }
+  return share < 1.0f ? share : 1.0f;
+}
+
 void game_sun_camera(r_camera_t *cam) {
   cam->light_dir = v3(SUN_DIR_X, SUN_DIR_Y, SUN_DIR_Z); /* low, west */
   cam->ambient = SUN_AMBIENT;
@@ -1690,7 +1759,8 @@ static void render_scene(void) {
   lod *= s.reach * s_lod_k;
   cam.fovy_deg = CAM_FOVY_DEG;
   cam.near = CAM_NEAR;
-  game_sun_camera(&cam);
+  if (s.night) night_camera(&cam);
+  else game_sun_camera(&cam);
   cam.tex_far = s_textures ? TEX_FAR * s_tex_far_k * s.reach : 0.0f;
   cam.tex_lod_bias = s_lod_bias;
   cam.tex_dither = s_lod_dither;
@@ -1699,14 +1769,20 @@ static void render_scene(void) {
   {
     float k = (s.reach - SHADOW_REACH0) / (1.0f - SHADOW_REACH0);
     cam.shade_far = SHADOW_DIST * (k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k);
+    if (s.night) cam.shade_far = 0.0f; /* no sun: no shadows */
   }
   r_begin(&cam);
+  /* by day all is in the sun but what says otherwise; at night nothing
+   * is lit by the lamps but what's near them */
+  r_set_light_vis(s.night ? 0.0f : 1.0f);
   draw_level(s.lv, cam.eye, lod, cam.shade_far);
   draw_contacts(s.lv, cam.eye, cam.fog_end);
   draw_decals(s.lv, cam.eye, cam.fog_end);
-  draw_shadow_decals(s.lv, cam.eye, cam.fog_end);
-  draw_shafts(s.lv, cam.eye);
-  draw_flares();
+  if (!s.night) {
+    draw_shadow_decals(s.lv, cam.eye, cam.fog_end);
+    draw_shafts(s.lv, cam.eye);
+    draw_flares();
+  }
   s_n_labels = 0;
   s_zzz.on = false;
   if (s.state == ST_PLAY) {
@@ -1720,7 +1796,10 @@ static void render_scene(void) {
     draw_skater(&s.sk, &s.tricks, &s.rig);
     rider_shadow_end();
   }
-  if (s.state == ST_CHARS) draw_preview(preview_at);
+  if (s.state == ST_CHARS) {
+    if (s.night) r_set_light_vis(0.8f); /* the rider on show: lit */
+    draw_preview(preview_at);
+  }
 }
 
 /* Writes v as decimal into buf; returns the end. */

@@ -1625,3 +1625,19 @@ To do:
   waits for the ground; Edie's rule covers nollies and grind pop-offs
   too, and her pops are all >= 2.4 m/s, so she never lands an ollie; Anya's
   climb roll is on TRANS/VERT surfaces only (not kickers or banks).
+
+## Night mode, part 1 (2026-12-04)
+- NIGHT: ON/OFF in the pause menu (above PUMP FADE, so replays that wrap up
+  to the bottom items still land where they did), saved (SAVE_OPT_NIGHT).
+- Second baked lighting set: gen-level.py NightLight/night_mesh (cool moonlit
+  ambient, a weak moon, street lamps with blockers) -> mesh_night_t per
+  prelit mesh (lvl_inst_t.night), drawn by r_draw_night; texture palettes
+  re-tinted (texcache_set_night); dark sky, no sun/flare/shafts/shadows;
+  rider and props lit by their lamp share. Replay `night`.
+- Flash budget raised to 1.5 MiB (owner: plenty free). Binary 1,067,812 B
+  (was 949,796); RAM unchanged 130,884 B. Bench worst: day 30.7 / camcorder
+  32.5 ms, night + camcorder 32.1 ms.
+- Known issue: lamp pools on big ground triangles have hard triangular
+  edges (per-vertex bake). Next: a light decal mode (per-pixel radial
+  intensity from the decal's UV, 32x32 blocker texture), leaving the
+  lamp out of the bake on the flat ground under it.

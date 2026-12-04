@@ -288,14 +288,24 @@ class Mesh:
 
     @property
     def tris(self):
+        """... and, once night_mesh has run (self.night: per polygon its
+        night colour and corner colours or None), a fifth element: the
+        triangle's (night colour, night corner colours or None)."""
         out = []
-        for pts, col, cc, tex, _ in self.polys:
+        night = getattr(self, 'night', None)
+        if night is not None and len(night) != len(self.polys):
+            raise LevelError("internal: night colours out of step")
+        for k, (pts, col, cc, tex, _) in enumerate(self.polys):
             for i in range(1, len(pts) - 1):
                 a, b, c = pts[0], pts[i], pts[i + 1]
                 if not any(abs(v) > 1e-12 for v in tri_area2(a, b, c)):
                     continue
-                out.append(((a, b, c), col,
-                            None if cc is None else (cc[0], cc[i], cc[i + 1]), tex))
+                t = ((a, b, c), col,
+                     None if cc is None else (cc[0], cc[i], cc[i + 1]), tex)
+                if night is not None:
+                    nc, ncc = night[k]
+                    t += ((nc, None if ncc is None else (ncc[0], ncc[i], ncc[i + 1])),)
+                out.append(t)
         return out
 
     def split(self, p0, n, which=None, pick=None):
@@ -515,6 +525,26 @@ def sun(root):
             (v['SUN_LIGHT_R'], v['SUN_LIGHT_G'], v['SUN_LIGHT_B']))
 
 
+def night(root):
+    """The night from game/tuning.h: ambient (share, tint), the moon
+    (toward it, strength, colour), the lamps (colour, strength, height,
+    range) and a lamp head's colour."""
+    src = read(os.path.join(root, 'game', 'tuning.h'))
+    names = ('NIGHT_AMBIENT', 'NIGHT_AMB_R', 'NIGHT_AMB_G', 'NIGHT_AMB_B',
+             'NIGHT_MOON_K', 'NIGHT_MOON_R', 'NIGHT_MOON_G', 'NIGHT_MOON_B',
+             'NIGHT_MOON_DIR_X', 'NIGHT_MOON_DIR_Y', 'NIGHT_MOON_DIR_Z',
+             'LAMP_R', 'LAMP_G', 'LAMP_B', 'LAMP_K', 'LAMP_H', 'LAMP_RANGE')
+    v = {k: float(re.search(r'#define %s (-?[0-9.]+)f' % k, src).group(1)) for k in names}
+    head = tuple(int(x) for x in re.search(
+        r'#define LAMP_HEAD_RGB (\d+), (\d+), (\d+)', src).groups())
+    return dict(
+        amb=v['NIGHT_AMBIENT'], amb_rgb=(v['NIGHT_AMB_R'], v['NIGHT_AMB_G'], v['NIGHT_AMB_B']),
+        moon=unit((-v['NIGHT_MOON_DIR_X'], -v['NIGHT_MOON_DIR_Y'], -v['NIGHT_MOON_DIR_Z'])),
+        moon_k=v['NIGHT_MOON_K'], moon_rgb=(v['NIGHT_MOON_R'], v['NIGHT_MOON_G'], v['NIGHT_MOON_B']),
+        lamp_rgb=(v['LAMP_R'], v['LAMP_G'], v['LAMP_B']), lamp_k=v['LAMP_K'],
+        lamp_h=v['LAMP_H'], lamp_range=v['LAMP_RANGE'], head=head)
+
+
 def root_dir():
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -563,6 +593,7 @@ class Level:
         self.signs = []       # (label, x, y, z): sign labels
         self.decals = []      # dicts (k_decal), checked and baked in emit
         self.shafts = []      # (line, top, bottom, half width)
+        self.lamps = []       # (x, z): street lamps (night light)
         self.graffiti = []    # (line, texture, at, face): cut in in emit
         self.casters = []     # (points, opacity, kind, item line): convex shadow casters
         self.name = None
@@ -1148,7 +1179,9 @@ class Level:
 
     def k_lamp(self, it):
         x, z = it.nums('at', 2, required=True)
+        self.lamps.append((f32(x), f32(z)))
         m = Mesh()
+        m.lamp_head = (x, z)  # its head lights up at night
         c = MATS['lamp'][0]
         box_mesh(m, x - 0.07, x + 0.07, 0, 4.2, z - 0.07, z + 0.07, c, c, skip=('-y', '+y'))
         box_mesh(m, x - 0.25, x + 0.25, 4.2, 4.4, z - 0.25, z + 0.25, MATS['light'][0], c)
@@ -2150,6 +2183,124 @@ def light_mesh(mesh, shadows=None):
             poly[2] = None
 
 
+LAMP_STEP = 0.4  # m: a lamp's light is tested for blockers this often
+
+
+class NightLight:
+    """The night's light at a point (tuning.h NIGHT_*, LAMP_*): ambient,
+    the moon, and each lamp in range that the point can see."""
+
+    def __init__(self, lv, solids):
+        self.nt = night(root_dir())
+        self.solids = solids
+        self.lamps = lv.lamps
+        self.cell = {}
+        r = self.nt['lamp_range']
+        for i, (x, z) in enumerate(self.lamps):
+            for j in range(int(math.floor((z - r) / 8)), int(math.floor((z + r) / 8)) + 1):
+                for k in range(int(math.floor((x - r) / 8)), int(math.floor((x + r) / 8)) + 1):
+                    self.cell.setdefault((k, j), []).append(i)
+        self.cache = {}
+
+    def lamp_vis(self, i, p, n):
+        """Whether point p (normal n) sees lamp i: nothing solid on the
+        way (but the lamp's own pole)."""
+        key = (i, p)
+        if key in self.cache:
+            return self.cache[key]
+        x, z = self.lamps[i]
+        q0 = tuple(p[k] + n[k] * 0.05 for k in range(3))
+        q1 = (x, self.nt['lamp_h'], z)
+        d = math.dist(q0, q1)
+        steps = int(d / LAMP_STEP)
+        ok = True
+        for s in range(1, steps):
+            f = s / steps
+            q = tuple(q0[k] + (q1[k] - q0[k]) * f for k in range(3))
+            if math.hypot(q[0] - x, q[2] - z) < 0.25:
+                break  # at the pole: past what could block
+            if self.solids.solid(*q):
+                ok = False
+                break
+        self.cache[key] = ok
+        return ok
+
+    def lamp_share(self, p):
+        """The lamps' light at p (sum of w(d) of those in range), at
+        most 1: what lights a prop at run time (lvl_inst_t.lamp)."""
+        nt = self.nt
+        R = nt['lamp_range']
+        share = 0.0
+        for x, z in self.lamps:
+            d = math.dist(p, (x, nt['lamp_h'], z))
+            if d < R:
+                share += (1.0 - (d / R) ** 2) ** 2
+        return min(1.0, share)
+
+    def factor(self, p, n):
+        nt = self.nt
+        f = [nt['amb'] * c for c in nt['amb_rgb']]
+        m = max(0.0, sum(n[k] * nt['moon'][k] for k in range(3)))
+        for c in range(3):
+            f[c] += nt['moon_k'] * nt['moon_rgb'][c] * m
+        R = nt['lamp_range']
+        for i in self.cell.get((int(math.floor(p[0] / 8)), int(math.floor(p[2] / 8))), ()):
+            x, z = self.lamps[i]
+            l = (x - p[0], nt['lamp_h'] - p[1], z - p[2])
+            d = math.sqrt(sum(v * v for v in l))
+            if d >= R or d < 1e-6:
+                continue
+            cos = sum(n[k] * l[k] for k in range(3)) / d
+            if cos <= 0.0:
+                continue
+            w = (1.0 - (d / R) ** 2) ** 2
+            if not self.lamp_vis(i, p, n):
+                continue
+            for c in range(3):
+                f[c] += nt['lamp_k'] * nt['lamp_rgb'][c] * w * cos
+        return f
+
+
+def night_mesh(mesh, light):
+    """Bakes the night (NightLight) into mesh.night, from its colours as
+    they are before light_mesh (occlusion, tint, wear): per polygon its
+    flat colour and corner colours (None: flat), as light_mesh does the
+    sun. A lamp's head lights up."""
+    if getattr(mesh, 'night', None) is not None:
+        return
+    normals = [unit(poly_normal(poly[0])) for poly in mesh.polys]
+    at = {}
+    for i, poly in enumerate(mesh.polys):
+        for q in poly[0]:
+            at.setdefault(q, []).append(i)
+    cos_s = math.cos(math.radians(SMOOTH_ANGLE))
+    head = getattr(mesh, 'lamp_head', None)
+    out_all = []
+    for i, poly in enumerate(mesh.polys):
+        if head is not None and min(q[1] for q in poly[0]) >= 4.19:
+            out_all.append((light.nt['head'], None))
+            continue
+        n = normals[i]
+        cols = poly[2] if poly[2] is not None else [poly[1]] * len(poly[0])
+        out = []
+        for q, c in zip(poly[0], cols):
+            vn = [0.0, 0.0, 0.0]
+            for j in at[q]:
+                m = normals[j]
+                if sum(n[k] * m[k] for k in range(3)) >= cos_s:
+                    vn = [vn[k] + m[k] for k in range(3)]
+            vn = tuple(unit(vn))
+            f = light.factor(q, vn)
+            out.append(q565([c[k] * f[k] for k in range(3)]))
+        steps = (8, 4, 8)
+        if any(max(c[k] for c in out) - min(c[k] for c in out) > steps[k] for k in range(3)):
+            flat = q565([sum(c[k] for c in out) / len(out) for k in range(3)])
+            out_all.append((flat, out))
+        else:
+            out_all.append((q565([sum(c[k] for c in out) / len(out) for k in range(3)]), None))
+    mesh.night = out_all
+
+
 # ------------------------------------------------------------- sun shadows
 #
 # The sun's shadows are baked: every level polygon facing the sun is cut
@@ -3056,6 +3207,12 @@ def emit_level(lv, out, mesh_names):
     shadow_decals = ground_shadow_decals(lv, shadows, solids)
     lv.stats['shadow_decals'] = len(shadow_decals)
     prop_vis = {id(pr): v for pr, v in zip(lv.props, prop_sun(lv, shadows))}
+    nlight = NightLight(lv, solids)
+    prop_lamp = {}
+    for pr in lv.props:
+        name, x, y, z = pr[:4]
+        top = max(q[1] for poly in lv.shared[name].polys for q in poly[0])
+        prop_lamp[id(pr)] = nlight.lamp_share((x, y + top * 0.5, z))
     for line, top, bottom, _ in lv.shafts:
         # sunlight through a gap: lit at its top and down its middle
         for f in (0.0, 0.5):
@@ -3083,8 +3240,10 @@ def emit_level(lv, out, mesh_names):
     # prelit; shared props are turned per instance, so lit at run time.
     for key in sorted(by_chunk):
         for m, far in by_chunk[key]:
+            night_mesh(m, nlight)
             light_mesh(m, shadows)
             if far is not None:
+                night_mesh(far, nlight)
                 light_mesh(far, shadows)
     decal_rows = []
     for d in lv.decals:
@@ -3134,12 +3293,12 @@ def emit_level(lv, out, mesh_names):
             for i in range(n):
                 for j in range(n):
                     insts.append((f"&mesh_{mname}", f32(-half + i * size), 0.0,
-                                  f32(-half + j * size), 0, 255))
+                                  f32(-half + j * size), 0, 255, 0))
             pts += [(-half, 0, -half), (half, 3, half)]
         for name, x, y, z, yaw in lv.insts_fixed:
             if name not in mesh_names:
                 raise LevelError(f"prop: no mesh named {name!r} in game/meshes.h")
-            insts.append((f"&mesh_{name}", x, y, z, yaw, 255))
+            insts.append((f"&mesh_{name}", x, y, z, yaw, 255, 0))
             pts += [(x - 8, y - 1, z - 8), (x + 8, y + 4, z + 8)]
         c, r = bounds_sphere(pts)
         chunks.append((c, r, first, len(insts) - first, 0, 0, 0, 0))
@@ -3165,12 +3324,12 @@ def emit_level(lv, out, mesh_names):
         for piece in split_pieces(tris):
             sym = f"{p}_m{len(mesh_defs)}"
             mesh_defs.append((sym, piece, 1, True))
-            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255))
+            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255, 0))
             allpts += [q for t in piece for q in t[0]]
             n_tris += len(piece)
         for pr in props:
             name, x, y, z, yaw, _ = pr
-            insts.append((f"&{shared_sym[name]}", x, y, z, yaw, max(0, min(255, int(round(prop_vis.get(id(pr), 1.0) * 255))))))
+            insts.append((f"&{shared_sym[name]}", x, y, z, yaw, max(0, min(255, int(round(prop_vis.get(id(pr), 1.0) * 255)))), max(0, min(255, int(round(prop_lamp.get(id(pr), 0.0) * 255))))))
             (cx, cy, cz), r = shared_bounds[name]
             allpts += [(x + cx + dx, y + cy + dy, z + cz + dz)
                        for dx, dy, dz in ((-r, -r, -r), (r, r, r))]
@@ -3184,17 +3343,17 @@ def emit_level(lv, out, mesh_names):
             for piece in split_pieces(lod_tris):
                 sym = f"{p}_m{len(mesh_defs)}"
                 mesh_defs.append((sym, piece, 1, False))  # far: never textured
-                insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255))
+                insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255, 0))
             for pr in far_props:
                 name, x, y, z, yaw, _ = pr
-                insts.append((f"&{shared_sym[name]}", x, y, z, yaw, max(0, min(255, int(round(prop_vis.get(id(pr), 1.0) * 255))))))
+                insts.append((f"&{shared_sym[name]}", x, y, z, yaw, max(0, min(255, int(round(prop_vis.get(id(pr), 1.0) * 255)))), max(0, min(255, int(round(prop_lamp.get(id(pr), 0.0) * 255))))))
             lod_n = len(insts) - lod_first
         # shadow overlays: drawn after all the level (game.c draw_level)
         shade_first = len(insts)
         for piece in split_pieces(over):
             sym = f"{p}_m{len(mesh_defs)}"
             mesh_defs.append((sym, piece, 2, False))
-            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255))
+            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255, 0))
             allpts += [q for t in piece for q in t[0]]
             n_over += len(piece)
         shade_n = len(insts) - shade_first
@@ -3220,6 +3379,7 @@ def emit_level(lv, out, mesh_names):
     if chunk_keys and len(chunk_keys) == len(chunks):
         pvs_rows, pvs_hi, pvs_ceil, pw, ph = chunk_pvs(lv, chunk_keys)
 
+    night_syms = set()
     for sym, piece, prelit, textured in mesh_defs:
         verts = {}
         for t in piece:
@@ -3266,14 +3426,47 @@ def emit_level(lv, out, mesh_names):
             out.append("};")
             lv.stats['tex_tris'] = lv.stats.get('tex_tris', 0) + sum(
                 1 for t in piece if t[3] is not None)
+        if prelit == 1 and all(len(t) > 4 for t in piece):
+            # the night's colours (night_mesh), as the day's
+            night_syms.add(sym)
+            out.append(f"static const color_t {sym}_nc[] = {{")
+            for i in range(0, len(piece), 8):
+                out.append("    " + ", ".join(rgb565(t[4][0]) for t in piece[i:i + 8]) + ",")
+            out.append("};")
+            nv = "NULL"
+            if any(t[4][1] is not None and len(set(t[4][1])) > 1 for t in piece):
+                nv = f"{sym}_nv"
+                out.append(f"static const color_t {nv}[] = {{")
+                for t in piece:
+                    vc = t[4][1] if t[4][1] is not None else (t[4][0],) * 3
+                    out.append("    " + ", ".join(rgb565(v) for v in vc) + ",")
+                out.append("};")
+            ns = "NULL"
+            if tsym != "NULL":
+                ns = f"{sym}_ns"
+                shades = []
+                for t in piece:
+                    if t[3] is None:
+                        shades.append(0)
+                        continue
+                    base = TEXINFO[t[3]][3]
+                    col = t[4][0]
+                    if t[4][1] is not None:
+                        col = tuple(sum(c[i] for c in t[4][1]) / 3 for i in range(3))
+                    shades.append(gen_textures.shade_level(lum(col) / lum(base)))
+                arr(ns, 'uint8_t', shades)
+            out.append(f"static const mesh_night_t {sym}_n = {{{sym}_nc, {nv}, {ns}}};")
+            lv.stats['night_tris'] = lv.stats.get('night_tris', 0) + len(piece)
         c, r = bounds_sphere(vl)
         out.append(f"static const mesh_t {sym} = {{{sym}_v, {sym}_t, {len(vl)}, "
                    f"{len(piece)}, {{{cfloat(c[0])}, {cfloat(c[1])}, {cfloat(c[2])}}}, {cfloat(r)}, {vsym}, {prelit}, "
                    f"{tsym}, {usym}}};")
 
     out.append(f"static const lvl_inst_t {p}_insts[] = {{")
-    for sym, x, y, z, yaw, sun_b in insts:
-        out.append(f"    {{{sym}, {cfloat(x)}, {cfloat(y)}, {cfloat(z)}, {yaw}, {sun_b}}},")
+    for sym, x, y, z, yaw, sun_b, lamp_b in insts:
+        nsym = f"&{sym[1:]}_n" if sym[1:] in night_syms else "NULL"
+        out.append(f"    {{{sym}, {cfloat(x)}, {cfloat(y)}, {cfloat(z)}, {yaw}, {sun_b}, "
+                   f"{lamp_b}, {nsym}}},")
     if not insts:
         out.append("    {0}")
     out.append("};")
@@ -3352,6 +3545,8 @@ def emit_level(lv, out, mesh_names):
                 out.append("    " + ", ".join(f"0x{v:02X}" for v in texels[i:i + 16]) + ",")
             out.append("};")
     lv.stats['shadow_decal_textures'] = len(tex_sym)
+    table(f"{p}_lamps", 'lvl_lamp_t',
+          ["{%s, %s}" % (cfloat(x), cfloat(z)) for x, z in lv.lamps])
     table(f"{p}_shadows", 'lvl_shadow_t',
           ["{%s, %s, %d, %d, %d, %d, %s, %d, %d}" % (
               ", ".join(cfloat(v) for v in c), cfloat(math.hypot(hw, hh)),
@@ -3374,7 +3569,8 @@ def emit_level(lv, out, mesh_names):
     out.append(f"    {p}_decals, {len(decal_rows)},")
     out.append(f"    {p}_contacts, {len(contacts)},")
     out.append(f"    {p}_shafts, {len(lv.shafts)},")
-    out.append(f"    {p}_shadows, {len(shadow_decals)}}};")
+    out.append(f"    {p}_shadows, {len(shadow_decals)},")
+    out.append(f"    {p}_lamps, {len(lv.lamps)}}};")
 
 
 def lum(c):
@@ -3470,7 +3666,7 @@ def tri_texture(t):
     coordinates (raster.h mesh_t.tmat, uv). The shade level is its colour
     (lit, for prelit meshes) against the palette's base (the texture's
     average when the shade is 1)."""
-    pts, col, cc, tex = t
+    pts, col, cc, tex = t[:4]
     if tex is None:
         return (255, 0), (0,) * 6
     idx, _, _, base = TEXINFO[tex][:4]

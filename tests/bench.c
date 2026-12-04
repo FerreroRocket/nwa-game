@@ -2,11 +2,11 @@
  * fly-through the title menu runs on the calculator) and estimates each
  * frame's time on the N0120 from the work it does.
  *
- *   build/test/bench [LEVEL] [--csv FILE] [--camcorder] [--around FRAME]...
+ *   build/test/bench [LEVEL] [--csv FILE] [--camcorder] [--night] [--around FRAME]...
  *                    [--no-adapt] [--oracle FRAME]... [--no-pvs] [--lod K]
  *                    [--no-tex] [--tex-far K] [--slab R] [--mip BIAS DITHER]
  *   build/test/bench [LEVEL] --shimmer [--dump DIR] [--mip BIAS DITHER]
- *   build/test/bench [LEVEL] --shot EX,EY,EZ LX,LY,LZ OUT.ppm [--camcorder]
+ *   build/test/bench [LEVEL] --shot EX,EY,EZ LX,LY,LZ OUT.ppm [--camcorder] [--night]
  *
  * --no-pvs draws every chunk the frustum lets through; --lod K scales
  * every LOD distance; --no-tex draws every surface flat, --tex-far K
@@ -363,6 +363,7 @@ static double cycles(const model_t *m, const work_t *w) {
 }
 
 static bool s_camcorder; /* --camcorder */
+static bool s_night;     /* --night */
 static bool s_fx_on;     /* the filter is on (not in the calibration) */
 
 /* Fitted to the calculator (2026-12-02, NOTES.md): the fly-through's
@@ -619,6 +620,7 @@ static int shot(const char *level, const char *eye, const char *look,
   game_init(0);
   game_set_quirks(false); /* neutral riders, as replays */
   game_set_camcorder(s_camcorder);
+  game_set_night(s_night);
   game_debug_fly(level);
   game_debug_textures(s_shim_tex);
   game_debug_frame_time(0);
@@ -694,6 +696,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--oracle") && i + 1 < argc && n_oracle < 16)
       oracles[n_oracle++] = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--camcorder")) s_camcorder = true;
+    else if (!strcmp(argv[i], "--night")) s_night = true;
     else if (!strcmp(argv[i], "--shimmer")) shim = true;
     else if (!strcmp(argv[i], "--shot") && i + 3 < argc) {
       shot_args = &argv[i + 1];
@@ -745,6 +748,7 @@ int main(int argc, char **argv) {
   if (!tex) game_debug_textures(false);
   game_debug_lod_scale(lod_k);
   game_set_camcorder(s_camcorder);
+  game_set_night(s_night);
   s_fx_on = s_camcorder;
   double fx_worst = 0, fx_sum = 0, g_worst = 0, g_sum = 0, d_worst = 0,
          d_sum = 0, d_max = 0;

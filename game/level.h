@@ -72,6 +72,9 @@ typedef struct {
   uint8_t yaw; /* quarter turns to the left (about +y) */
   uint8_t sun; /* a shared prop (lit at run time): the share of the sun
                   reaching it, /255 (the level's shadows on it) */
+  uint8_t lamp; /* a shared prop: the street lamps' light on it at night,
+                   /255 (NIGHT) */
+  const mesh_night_t *night; /* a prelit mesh's night colours, or NULL */
 } lvl_inst_t;
 
 /* A render chunk: its instances, culled as a whole by a bounding sphere.
@@ -208,6 +211,11 @@ typedef struct {
   uint8_t wlog2, hlog2;
 } lvl_shadow_t;
 
+/* A street lamp (its pole's foot; the light is LAMP_H m up). */
+typedef struct {
+  float x, z;
+} lvl_lamp_t;
+
 typedef struct {
   const char *name;
   float x0, z0, x1, z1; /* bounds: the world ends here (walls) */
@@ -265,6 +273,8 @@ typedef struct {
   uint8_t n_shafts;
   const lvl_shadow_t *shadows;
   uint16_t n_shadows;
+  const lvl_lamp_t *lamps;
+  uint8_t n_lamps;
 } level_t;
 
 extern const level_t k_level_lab;  /* the test park (tests, replays) */

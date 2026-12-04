@@ -268,6 +268,10 @@ void r_begin(const r_camera_t *cam);
  * prelit ones): 1 (r_begin's) .. 0 (in shadow: ambient only). */
 void r_set_light_vis(float vis);
 void r_draw(const mesh_t *mesh, const mat4_t *model);
+/* r_draw, a prelit mesh in its night colours (mesh_night_t; NULL: its
+ * own). */
+void r_draw_night(const mesh_t *mesh, const mat4_t *model,
+                  const mesh_night_t *night);
 /* A shadow cast along the sun (light_dir) onto the plane y = ground_y:
  * each corner of the mesh (posed by model) projected there, the outline
  * (the 2D convex hull, so exact for a convex mesh) drawn as a shadow

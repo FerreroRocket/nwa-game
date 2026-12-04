@@ -20,30 +20,35 @@ static r_surftex_t s_tex[TEX_COUNT + CHAR_TEX_COUNT];
  * sunlit (bright) ones warm, matching the baked flat colours
  * (tools/gen-level.py light_factor). tools/gen-characters.py sun_tint is
  * the same. */
-static void sun_tint(float f, float out[3]) {
+static void sun_tint(float f, float out[3], bool night) {
   const float A[3] = {SUN_AMBIENT * SUN_AMB_R, SUN_AMBIENT * SUN_AMB_G,
                       SUN_AMBIENT * SUN_AMB_B};
   const float S[3] = {(1.0f - SUN_AMBIENT) * SUN_LIGHT_R,
                       (1.0f - SUN_AMBIENT) * SUN_LIGHT_G,
                       (1.0f - SUN_AMBIENT) * SUN_LIGHT_B};
+  /* the night: moonlit ambient, warmed by lamp light */
+  const float NA[3] = {NIGHT_AMBIENT * NIGHT_AMB_R, NIGHT_AMBIENT * NIGHT_AMB_G,
+                       NIGHT_AMBIENT * NIGHT_AMB_B};
+  const float NS[3] = {LAMP_R, LAMP_G, LAMP_B};
+  const float *a = night ? NA : A, *sl = night ? NS : S;
 #define LUM(c) (0.299f * (c)[0] + 0.587f * (c)[1] + 0.114f * (c)[2])
-  float s = (f - LUM(A)) / LUM(S);
+  float s = (f - LUM(a)) / LUM(sl);
   if (s < 0.0f) s = 0.0f;
   float L[3];
-  for (int i = 0; i < 3; i++) L[i] = A[i] + s * S[i];
+  for (int i = 0; i < 3; i++) L[i] = a[i] + s * sl[i];
   const float k = f / LUM(L);
 #undef LUM
   for (int i = 0; i < 3; i++) out[i] = L[i] * k;
 }
 
-void texcache_init(void) {
-  /* Palettes: shade level k is R_TEX_SHADE0 + k R_TEX_SHADE_STEP times
-   * each colour (tinted per channel, sun_tint), rounded, clamped, as
-   * RGB565. */
+/* Palettes: shade level k is R_TEX_SHADE0 + k R_TEX_SHADE_STEP times
+ * each colour (tinted per channel, sun_tint), rounded, clamped, as
+ * RGB565. */
+static void build_palettes(bool night) {
   for (int p = 0; p < TPAL_COUNT; p++)
     for (int k = 0; k < R_TEX_SHADES; k++) {
       float f[3];
-      sun_tint(R_TEX_SHADE0 + R_TEX_SHADE_STEP * (float)k, f);
+      sun_tint(R_TEX_SHADE0 + R_TEX_SHADE_STEP * (float)k, f, night);
       for (int i = 0; i < 16; i++) {
         int c[3];
         for (int ch = 0; ch < 3; ch++) {
@@ -53,6 +58,12 @@ void texcache_init(void) {
         s_pals[p][k][i] = RGB565(c[0], c[1], c[2]);
       }
     }
+}
+
+void texcache_set_night(bool night) { build_palettes(night); }
+
+void texcache_init(void) {
+  build_palettes(false);
   /* Texels with their mip levels: the plain textures copied to RAM, the
    * graffiti variants (few pixels a frame) read where they are. */
   size_t off = 0;

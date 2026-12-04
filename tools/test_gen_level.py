@@ -401,10 +401,11 @@ class Bake(unittest.TestCase):
         text = "\n".join(emit(lv))
         self.assertIn("static const color_t k_t_m", text)
         self.assertIn("_c, 1, ", text)  # corner colours, prelit
-        # nothing to bake: no corner colours
+        # nothing to bake: no corner colours (by day or night)
         lv = level("floor rect=-20,-20,20,20 mat=paving\n")
         text = "\n".join(emit(lv))
-        self.assertNotIn("static const color_t", text)
+        self.assertNotIn("_c[] =", text)
+        self.assertNotIn("_nv[] =", text)
 
     def test_lighting_smooth_on_curves_hard_on_corners(self):
         lv = self.baked("qp rect=-3,-2,3,1 face=s r=2.5 h=2.5\nbox rect=5,5,7,7 top=2\n")
@@ -533,7 +534,7 @@ class ShadowDecals(unittest.TestCase):
         # open all of it
         lv = level("building rect=-4,-4,-2,4 h=12\nbush at=0,0\nbush at=-10,8\n")
         text = "\n".join(emit(lv))
-        suns = sorted(int(r.strip().rstrip('},').split(',')[-1])
+        suns = sorted(int(r.strip().rstrip('},').split(',')[-3])
                       for r in self.table(text, "lvl_inst_t k_t_insts[]") if "_s_bush" in r)
         self.assertEqual(suns, [0, 255])
 

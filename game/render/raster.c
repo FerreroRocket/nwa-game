@@ -1887,7 +1887,16 @@ bool r_sphere_visible(vec3_t center, float radius) {
 }
 
 void r_draw(const mesh_t *mesh, const mat4_t *model) {
+  r_draw_night(mesh, model, NULL);
+}
+
+void r_draw_night(const mesh_t *mesh, const mat4_t *model,
+                  const mesh_night_t *night) {
   if (!s_begun || mesh->n_verts > R_MAX_VERTS) return;
+  if (!mesh->prelit) night = NULL;
+  const color_t *tcol = night ? night->col : NULL;
+  const color_t *vcol = night ? night->vcol : mesh->vcol;
+  const uint8_t *nshade = night ? night->shade : NULL;
   vec4_t cw = m4_mul_point(model, mesh->center);
   if (sphere_outside(v3(cw.x, cw.y, cw.z), mesh->radius)) return;
   s_stats.meshes++;
@@ -1924,8 +1933,8 @@ void r_draw(const mesh_t *mesh, const mat4_t *model) {
       const float wmin = w0 < w1 ? (w0 < w2 ? w0 : w2) : (w1 < w2 ? w1 : w2);
       if (wmin < s_tex_far && !(s_outcode[vi[0]] & s_outcode[vi[1]] &
                                 s_outcode[vi[2]])) {
-        int shade = tmat[2 * t + 1];
-        color_t flat = tri->color;
+        int shade = nshade ? nshade[t] : tmat[2 * t + 1];
+        color_t flat = tcol ? tcol[t] : tri->color;
         if (!mesh->prelit) {
           /* Lit here: the baked level (occlusion) times the light. */
           n = v3_normalize(n);
@@ -1959,12 +1968,12 @@ void r_draw(const mesh_t *mesh, const mat4_t *model) {
       continue;
     }
     if (mesh->prelit) {
-      if (mesh->vcol) {
-        lit[0] = mesh->vcol[3 * t];
-        lit[1] = mesh->vcol[3 * t + 1];
-        lit[2] = mesh->vcol[3 * t + 2];
+      if (vcol) {
+        lit[0] = vcol[3 * t];
+        lit[1] = vcol[3 * t + 1];
+        lit[2] = vcol[3 * t + 2];
       } else {
-        lit[0] = lit[1] = lit[2] = tri->color;
+        lit[0] = lit[1] = lit[2] = tcol ? tcol[t] : tri->color;
       }
       if (draw_clipped(tri->v, lit)) s_stats.tris_drawn++;
       continue;
@@ -2228,7 +2237,7 @@ void r_draw_decal(const vec3_t corner[4], vec3_t normal,
     }
   } else {
     float f3[3];
-    light_rgb(v3_dot(normal, s_to_light), f3);
+    light_rgb(v3_dot(normal, s_to_light) * s_light_vis, f3);
     for (int c = 0; c < 3; c++) f3[c] *= bright;
     for (int i = 0; i < 16; i++) {
       int r, g, b;

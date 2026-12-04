@@ -35,6 +35,9 @@ typedef struct {
 #define SAVE_OPT_NO_PUMP_FADE (1u << 2)
 /* Bit 3 was ALI STRIKE: OFF for a day (2026-12-03); it's always on now
  * and the bit is ignored. Don't reuse it. */
+/* Night (NIGHT: ON): the city at night, lit by its street lamps. Clear =
+ * day, the default. */
+#define SAVE_OPT_NIGHT (1u << 4)
 /* Bits 8-15: the chosen character (characters.h; 0 = the first, and any
  * number past the last loads as 0). */
 #define SAVE_OPT_CHAR_SHIFT 8

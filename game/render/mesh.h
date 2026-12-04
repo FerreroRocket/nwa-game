@@ -54,4 +54,14 @@ typedef struct {
   const int16_t *uv;
 } mesh_t;
 
+/* A prelit mesh's second lighting set (the night: tools/gen-level.py
+ * night_mesh), parallel to its own: each triangle's colour, its corners'
+ * (NULL: flat) and its texture's shade level (NULL: none textured).
+ * Handed to the rasteriser per draw (r_draw_night). */
+typedef struct {
+  const color_t *col;
+  const color_t *vcol;
+  const uint8_t *shade;
+} mesh_night_t;
+
 #endif

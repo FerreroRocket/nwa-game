@@ -23,6 +23,11 @@ bool game_start_level(const char *name);
  * the replay turns it on through the pause menu. */
 void game_set_camcorder(bool on);
 
+/* Turns night (the NIGHT option: the second lighting set, street lamps)
+ * on or off for this run without saving it (the saved option, off by
+ * default, applies at game_init). */
+void game_set_night(bool on);
+
 /* Turns character quirks (rider_t, skater.h) on or off for this run
  * without saving it (the saved option, on by default, applies at
  * game_init). Desktop replays and recordings turn them off, so physics
