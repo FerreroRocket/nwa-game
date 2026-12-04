@@ -1257,10 +1257,11 @@ static void draw_contacts(const level_t *lv, vec3_t eye, float fog_end) {
 #define BAIL_PIVOT_H 0.55f /* pivot above the contact point, upright */
 #define BAIL_LIE_H 0.14f   /* ... and lying flat */
 /* The rider's shadow this frame (rider_shadow_begin): each part and the
- * board cast on the plane y = s_rshadow.y when `cast`. */
+ * board cast when `cast`: on the plane y = at.y if `flat`, else on the
+ * plane through `at` with normal `n`. */
 static struct {
-  bool cast;
-  float y;
+  bool cast, flat;
+  vec3_t at, n;
   color_t k;
 } s_rshadow;
 
@@ -1268,8 +1269,12 @@ static struct {
 static void draw_casting(const mesh_t *m, const mat4_t *model) {
   r_draw(m, model);
   if (s_rshadow.cast &&
-      r_stats()->tris_queued <= RIDER_SHADOW_QUEUE_MAX * R_MAX_TRIS)
-    r_draw_shadow(m, model, s_rshadow.y, s_rshadow.k);
+      r_stats()->tris_queued <= RIDER_SHADOW_QUEUE_MAX * R_MAX_TRIS) {
+    if (s_rshadow.flat)
+      r_draw_shadow(m, model, s_rshadow.at.y, s_rshadow.k);
+    else
+      r_draw_shadow_on(m, model, s_rshadow.n, s_rshadow.at, s_rshadow.k);
+  }
 }
 
 /* The chosen rider's parts, posed (rig_build), in `frame`. */
@@ -1302,11 +1307,10 @@ static float rider_sun(vec3_t p) {
   return (float)lit / 3.0f;
 }
 
-/* A shadow overlay's factor (mesh.h MESH_SHADE) for an upward surface:
- * what's lit by the sun as it is in shade, faded to none as k goes to
- * 0. */
-static color_t shade_factor(float k) {
-  const float l = to_sun().y;
+/* A shadow overlay's factor (mesh.h MESH_SHADE) for a surface lit by
+ * the sun at l (n.L): what's lit as it is in shade, faded to none as k
+ * goes to 0. */
+static color_t shade_factor(float k, float l) {
   const float amb[3] = {SUN_AMB_R, SUN_AMB_G, SUN_AMB_B};
   const float sun[3] = {SUN_LIGHT_R, SUN_LIGHT_G, SUN_LIGHT_B};
   int ch[3];
@@ -1318,49 +1322,82 @@ static color_t shade_factor(float k) {
   return RGB565(ch[0], ch[1], ch[2]);
 }
 
-/* The rider's shadow and light, before drawing them: in the sun, a cast
- * shadow on flat ground or a flat top below (fading out with height,
- * gone at RIDER_SHADOW_FADE_H), a blob on anything else (slopes,
- * transitions); in shade, neither and the rider lit by the sky alone. */
-static void rider_shadow_begin(vec3_t pos) {
+/* The rider's shadow and light, before drawing them: in the sun, cast
+ * onto the surface ridden (grounded), else the nearest one below that
+ * isn't a wall, fading out with height (gone at RIDER_SHADOW_FADE_H): on
+ * flat ground or a flat top exactly, on anything else (slopes,
+ * transitions) onto its plane at the contact point; in shade, none and
+ * the rider lit by the sky alone. */
+static void rider_shadow_begin(const skater_t *sk) {
   s_rshadow.cast = false;
+  const vec3_t pos = sk->pos;
   const float vis = rider_sun(pos);
   r_set_light_vis(vis);
   if (vis <= 0.0f) return;
-  park_hit_t hits[8];
-  const int n = park_surfaces(v3(pos.x, pos.y + 0.05f, pos.z), hits, 8);
-  int best = -1;
-  for (int i = 0; i < n; i++)
-    if (hits[i].dist >= -0.1f && (best < 0 || hits[i].dist < hits[best].dist))
-      best = i;
-  if (best < 0) return;
-  const park_hit_t *h = &hits[best];
-  const float height = h->dist - 0.05f;
+  park_hit_t best;
+  bool found = false;
+  if (sk->grounded && sk->surface != SURF_NONE)
+    found = park_surface(sk->surface, pos, &best);
+  if (!found) {
+    park_hit_t hits[8];
+    const int n = park_surfaces(v3(pos.x, pos.y + 0.05f, pos.z), hits, 8);
+    for (int i = 0; i < n; i++)
+      if (hits[i].dist >= -0.1f && hits[i].normal.y > RIDER_SHADOW_MIN_NY &&
+          (!found || hits[i].dist < best.dist)) {
+        best = hits[i];
+        found = true;
+      }
+    if (found) best.dist -= 0.05f;
+  } else {
+    best.dist = 0.0f;
+  }
+  if (!found) return;
+  const float height = best.dist;
   float k = 1.0f - (height > 0.0f ? height : 0.0f) / RIDER_SHADOW_FADE_H;
   if (k <= 0.0f) return;
   k *= vis;
-  const surf_kind_t kind = park_surface_kind(h->id);
-  if ((kind == SURFK_GROUND || kind == SURFK_FLAT) && h->normal.y > 0.99f) {
+  const surf_kind_t kind = park_surface_kind(best.id);
+  const vec3_t L = to_sun();
+  const float l = v3_dot(best.normal, L);
+  if (l <= 0.05f) return; /* the surface faces away from the sun */
+  if (kind != SURFK_TRANS && kind != SURFK_VERT) {
+    /* Flat ground or a flat top exactly; planes (slopes, banks, hills)
+     * onto their plane. */
     s_rshadow.cast = true;
-    s_rshadow.y = h->point.y;
-    s_rshadow.k = shade_factor(k);
+    s_rshadow.flat = (kind == SURFK_GROUND || kind == SURFK_FLAT) &&
+                     best.normal.y > 0.99f;
+    s_rshadow.at = best.point;
+    s_rshadow.n = best.normal;
+    s_rshadow.k = shade_factor(k, s_rshadow.flat ? L.y : l);
     return;
   }
-  /* A blob on the surface below, square to it. */
-  const vec3_t nrm = h->normal;
-  vec3_t u = v3_cross(nrm, v3(0.0f, 0.0f, 1.0f));
-  if (v3_dot(u, u) < 1e-4f) u = v3_cross(nrm, v3(1.0f, 0.0f, 0.0f));
-  u = v3_scale(v3_normalize(u), RIDER_BLOB_HALF);
-  const vec3_t v = v3_scale(v3_normalize(v3_cross(nrm, u)), RIDER_BLOB_HALF);
-  const vec3_t c = v3_add(h->point, v3_scale(nrm, 0.01f));
+  /* Curved (a transition, vert): its tangent plane would leave the
+   * surface within the shadow's length, so a blob there, where the
+   * rider's middle (RIDER_BLOB_MID m up) casts on that plane, stretched
+   * along the sun (to RIDER_BLOB_LONG at most). */
+  const vec3_t nrm = best.normal;
+  const vec3_t mid = v3_add(pos, v3_scale(sk->up, RIDER_BLOB_MID));
+  const vec3_t c0 = v3_sub(mid, v3_scale(L, v3_dot(nrm, v3_sub(mid, best.point)) / l));
+  park_hit_t on;
+  if (!park_surface(best.id, c0, &on)) on.point = c0, on.normal = nrm;
+  const vec3_t c = v3_add(on.point, v3_scale(on.normal, 0.01f));
+  /* along: the sun's direction in the surface, across: square to it */
+  vec3_t along = v3_sub(L, v3_scale(on.normal, v3_dot(L, on.normal)));
+  if (v3_dot(along, along) < 1e-4f) along = v3_cross(on.normal, v3(1, 0, 0));
+  along = v3_normalize(along);
+  const vec3_t across = v3_cross(on.normal, along);
+  float half_long = RIDER_BLOB_HALF / l;
+  if (half_long > RIDER_BLOB_LONG) half_long = RIDER_BLOB_LONG;
+  const vec3_t u = v3_scale(along, half_long),
+               v = v3_scale(across, RIDER_BLOB_HALF);
   const vec3_t q[4] = {v3_sub(v3_sub(c, u), v), v3_sub(v3_add(c, u), v),
                        v3_add(v3_add(c, u), v), v3_add(v3_sub(c, u), v)};
-  if (!r_sphere_visible(c, RIDER_BLOB_HALF * 1.42f)) return;
+  if (!r_sphere_visible(c, half_long * 1.42f)) return;
   color_t p[16];
   k *= RIDER_BLOB_K;
   for (int i = 0; i < 16; i++)
     p[i] = (color_t)(32 - (int)((float)(32 - (int)k_decal_pal[DPAL_BLOB][i]) * k + 0.5f));
-  r_draw_decal(q, nrm, &k_decal_tex[DTEX_BLOB], p, 1.0f);
+  r_draw_decal(q, on.normal, &k_decal_tex[DTEX_BLOB], p, 1.0f);
 }
 
 static void rider_shadow_end(void) {
@@ -1643,7 +1680,7 @@ static void render_scene(void) {
   if (s.state != ST_CHARS) draw_markers(s.lv);
   if (skater) {
     strike_draw(&s_pose);
-    rider_shadow_begin(s.sk.pos);
+    rider_shadow_begin(&s.sk);
     draw_skater(&s.sk, &s.tricks, &s.rig);
     rider_shadow_end();
   }

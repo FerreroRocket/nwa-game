@@ -1061,6 +1061,15 @@ static void test_cast_shadow(void) {
     flush(pass == 0 ? a : pass == 1 ? b : c);
   }
   CHECK(memcmp(b, c, sizeof b) == 0);
+  /* The adaptive draw distance pulling the level's overlays in to a few
+   * metres (shade_far, short of the shadow) leaves it alone. */
+  cam.shade_far = 3.0f;
+  r_begin(&cam);
+  r_draw(&ground, &id);
+  r_draw_shadow(&mesh_cube, &cube, 0.0f, k);
+  flush(c);
+  CHECK(memcmp(b, c, sizeof b) == 0);
+  cam.shade_far = 0.0f;
   int dark = 0, wrong = 0;
   for (int y = 0; y < FB_H; y++)
     for (int x = 0; x < FB_W; x++) {
@@ -1093,6 +1102,58 @@ static void test_cast_shadow(void) {
         }
     CHECK(px >= 0);
     if (px >= 0) CHECK((a[py][px] != b[py][px]) == (at == 1));
+  }
+}
+
+/* A shadow onto any plane (r_draw_shadow_on): with the plane y = 0 the
+ * same image as r_draw_shadow; on a plane tilted 30 degrees toward the
+ * sun it darkens; on one facing away from it, nothing. */
+static void test_cast_shadow_on(void) {
+  static color_t a[FB_H][FB_W], b[FB_H][FB_W], c[FB_H][FB_W];
+  static const vec3_t gv[] = {{-10, 0, -10}, {10, 0, -10}, {10, 0, 10},
+                              {-10, 0, 10}};
+  static const mesh_tri_t gt[] = {{{0, 2, 1}, RGB565(200, 200, 200)},
+                                  {{0, 3, 2}, RGB565(200, 200, 200)}};
+  const mesh_t ground = {gv, gt, 4, 2, {0, 0, 0}, 15.0f, NULL, 1, NULL, NULL};
+  r_camera_t cam = test_camera();
+  cam.eye = v3(0, 7, 7);
+  cam.target = v3(1.5f, 0, 0);
+  cam.light_dir = v3(1, -1, 0);
+  const mat4_t id = m4_identity(), cube = m4_translate(v3(0, 2, 0));
+  const color_t k = RGB565(128, 128, 128);
+  for (int pass = 0; pass < 2; pass++) {
+    r_begin(&cam);
+    r_draw(&ground, &id);
+    if (pass) r_draw_shadow_on(&mesh_cube, &cube, v3(0, 1, 0), v3(0, 0, 0), k);
+    else r_draw_shadow(&mesh_cube, &cube, 0.0f, k);
+    flush(pass ? b : a);
+  }
+  int same = 0;
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) same += a[y][x] == b[y][x];
+  CHECK(same >= FB_W * FB_H - 8); /* rounding at the outline's edge */
+  /* the ground tilted about z: up toward -x (the sun's side), 30 deg */
+  const float s30 = 0.5f, c30 = 0.8660254f;
+  const mat4_t tilt = m4_from_basis(v3(c30, s30, 0), v3(-s30, c30, 0),
+                                    v3(0, 0, 1), v3(0, 0, 0));
+  for (int away = 0; away < 2; away++) {
+    const mat4_t *m = &tilt;
+    /* away: tilted 60 deg the other way, past the sun's 45 */
+    const mat4_t flip = m4_from_basis(v3(0.5f, -c30, 0), v3(c30, 0.5f, 0),
+                                      v3(0, 0, 1), v3(0, 0, 0));
+    if (away) m = &flip;
+    const vec3_t n = away ? v3(c30, 0.5f, 0) : v3(-s30, c30, 0);
+    r_begin(&cam);
+    r_draw(&ground, m);
+    flush(a);
+    r_begin(&cam);
+    r_draw(&ground, m);
+    r_draw_shadow_on(&mesh_cube, &cube, n, v3(0, 0, 0), k);
+    flush(c);
+    int dark = 0;
+    for (int y = 0; y < FB_H; y++)
+      for (int x = 0; x < FB_W; x++) dark += a[y][x] != c[y][x];
+    CHECK(away ? dark == 0 : dark > 200);
   }
 }
 
@@ -6590,6 +6651,7 @@ int main(int argc, char **argv) {
   RUN(test_prelit_and_shading_lod);
   RUN(test_decals);
   RUN(test_cast_shadow);
+  RUN(test_cast_shadow_on);
   RUN(test_glow_and_haze);
   RUN(test_puddle);
   RUN(test_sun_flare);

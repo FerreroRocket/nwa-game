@@ -143,6 +143,8 @@ typedef struct {
                          unused; fog blended per span); NULL: flat */
   const dtri_t *dt;   /* a decal triangle (solid, fog and vc unused) */
   bool shade;         /* a shadow overlay: solid is the factor */
+  bool near;          /* ... cast by something near (r_draw_shadow): not
+                         faded by shade_far, only by the fog */
   bool add;           /* light added (r_draw_glow): solid is the light */
   const ttri_t *tt;   /* a textured triangle (solid, fog and vc unused) */
 } shade_t;
@@ -872,7 +874,7 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
     float zf = z0 < z1 ? z0 : z1;
     if (z2 < zf) zf = z2;
     int fw = sh->fog ? s_fog_w[zf > 0.0f ? fog_level(zf) : FOG_LEVELS - 1] : 0;
-    if (s_cam.shade_far > 0.0f) {
+    if (s_cam.shade_far > 0.0f && !sh->near) {
       const float u = (zf > 0.0f ? 1.0f / zf : 1e9f) * (3.0f / s_cam.shade_far) - 2.0f;
       const int w = u <= 0.0f ? 0 : u >= 1.0f ? 256 : (int)(u * 256.0f);
       if (w > fw) fw = w;
@@ -1089,7 +1091,7 @@ static int32_t snap(float v) { return (int32_t)floorf(v * SUBPIX + 0.5f); }
 
 /* Set while r_draw queues a shadow overlay's triangles (and with
  * s_queue_add, r_draw_glow's). */
-static bool s_queue_shade, s_queue_add;
+static bool s_queue_shade, s_queue_add, s_queue_near;
 
 static void sky_begin(void);
 static void flares_band(int y0, int y1);
@@ -1133,7 +1135,8 @@ static bool queue_triangle_k(const int32_t X[3], const int32_t Y[3],
   t->color[0] = col[0];
   t->color[1] = col[1];
   t->color[2] = col[2];
-  t->fog = fog;
+  /* bit 0: fogged; bit 1: a near shadow overlay (shade_t.near) */
+  t->fog = (uint8_t)(fog | (s_queue_shade && s_queue_near ? 2 : 0));
   if (tex) {
     t->kind = TK_TEX;
   } else if (s_queue_shade) {
@@ -1945,32 +1948,17 @@ void r_draw(const mesh_t *mesh, const mat4_t *model) {
   }
 }
 
-void r_draw_shadow(const mesh_t *mesh, const mat4_t *model, float ground_y,
-                   color_t k) {
-  if (!s_begun || mesh->n_verts > R_MAX_VERTS || mesh->n_verts < 3) return;
-  const vec3_t L = s_to_light;
-  if (L.y < 0.05f) return;
-  const float sx = L.x / L.y, sz = L.z / L.y;
-  /* The projected bounding sphere: stretched by up to 1 / L.y. */
-  const vec4_t cw = m4_mul_point(model, mesh->center);
-  const float ch = cw.y - ground_y;
-  if (sphere_outside(v3(cw.x - sx * ch, ground_y, cw.z - sz * ch),
-                     mesh->radius / L.y))
-    return;
-  s_stats.meshes++;
-  s_stats.verts += mesh->n_verts;
-  /* Projected corners (x, z in s_clip[i].x, .z), sorted by x then z. */
-  const int n = mesh->n_verts;
+/* r_draw_shadow's outline: the 2D convex hull of the projected corners
+ * (3D in s_clip[i], plane coordinates in a[i], b[i]) as a fan of shadow
+ * overlay triangles of factor k. */
+static void shadow_fan(int n, const float *a, const float *b, color_t k) {
+  /* Sorted by a then b. */
   uint8_t ord[R_MAX_VERTS];
   for (int i = 0; i < n; i++) {
-    const vec4_t w = m4_mul_point(model, mesh->verts[i]);
-    const float h = w.y - ground_y;
-    s_clip[i] = (vec4_t){w.x - sx * h, ground_y, w.z - sz * h, 1.0f};
     int j = i;
     for (; j > 0; j--) {
-      const vec4_t *a = &s_clip[ord[j - 1]];
-      if (a->x < s_clip[i].x || (a->x == s_clip[i].x && a->z <= s_clip[i].z))
-        break;
+      const int o = ord[j - 1];
+      if (a[o] < a[i] || (a[o] == a[i] && b[o] <= b[i])) break;
       ord[j] = ord[j - 1];
     }
     ord[j] = (uint8_t)i;
@@ -1983,9 +1971,9 @@ void r_draw_shadow(const mesh_t *mesh, const mat4_t *model, float ground_y,
     for (int q = 0; q < n; q++) {
       const int i = ord[pass ? n - 1 - q : q];
       while (m >= base + 2) {
-        const vec4_t *a = &s_clip[hull[m - 2]], *b = &s_clip[hull[m - 1]];
-        const float cr = (b->x - a->x) * (s_clip[i].z - a->z) -
-                         (b->z - a->z) * (s_clip[i].x - a->x);
+        const int h0 = hull[m - 2], h1 = hull[m - 1];
+        const float cr = (a[h1] - a[h0]) * (b[i] - b[h0]) -
+                         (b[h1] - b[h0]) * (a[i] - a[h0]);
         if (cr > 0.0f) break;
         m--;
       }
@@ -2001,7 +1989,7 @@ void r_draw_shadow(const mesh_t *mesh, const mat4_t *model, float ground_y,
   const uint8_t o0 = outcode(&c0);
   vec4_t prev;
   uint8_t oprev = 0;
-  s_queue_shade = true;
+  s_queue_shade = s_queue_near = true;
   for (int t = 1; t < m; t++) {
     const vec4_t *p = &s_clip[hull[t]];
     const vec4_t c = m4_mul_point(&s_vp, v3(p->x, p->y, p->z));
@@ -2014,7 +2002,65 @@ void r_draw_shadow(const mesh_t *mesh, const mat4_t *model, float ground_y,
     prev = c;
     oprev = oc;
   }
-  s_queue_shade = false;
+  s_queue_shade = s_queue_near = false;
+}
+
+void r_draw_shadow(const mesh_t *mesh, const mat4_t *model, float ground_y,
+                   color_t k) {
+  if (!s_begun || mesh->n_verts > R_MAX_VERTS || mesh->n_verts < 3) return;
+  const vec3_t L = s_to_light;
+  if (L.y < 0.05f) return;
+  const float sx = L.x / L.y, sz = L.z / L.y;
+  /* The projected bounding sphere: stretched by up to 1 / L.y. */
+  const vec4_t cw = m4_mul_point(model, mesh->center);
+  const float ch = cw.y - ground_y;
+  if (sphere_outside(v3(cw.x - sx * ch, ground_y, cw.z - sz * ch),
+                     mesh->radius / L.y))
+    return;
+  s_stats.meshes++;
+  s_stats.verts += mesh->n_verts;
+  const int n = mesh->n_verts;
+  float a[R_MAX_VERTS], b[R_MAX_VERTS];
+  for (int i = 0; i < n; i++) {
+    const vec4_t w = m4_mul_point(model, mesh->verts[i]);
+    const float h = w.y - ground_y;
+    s_clip[i] = (vec4_t){w.x - sx * h, ground_y, w.z - sz * h, 1.0f};
+    a[i] = s_clip[i].x;
+    b[i] = s_clip[i].z;
+  }
+  shadow_fan(n, a, b, k);
+}
+
+void r_draw_shadow_on(const mesh_t *mesh, const mat4_t *model, vec3_t nrm,
+                      vec3_t at, color_t k) {
+  if (!s_begun || mesh->n_verts > R_MAX_VERTS || mesh->n_verts < 3) return;
+  const vec3_t L = s_to_light;
+  const float nl = v3_dot(nrm, L);
+  if (nl < 0.05f) return; /* the surface faces away from the sun */
+  const float d = v3_dot(nrm, at), inl = 1.0f / nl;
+  /* The projected bounding sphere: stretched by up to 1 / (n.L). */
+  const vec4_t cw4 = m4_mul_point(model, mesh->center);
+  const vec3_t cw = v3(cw4.x, cw4.y, cw4.z);
+  if (sphere_outside(v3_sub(cw, v3_scale(L, (v3_dot(nrm, cw) - d) * inl)),
+                     mesh->radius * inl))
+    return;
+  s_stats.meshes++;
+  s_stats.verts += mesh->n_verts;
+  /* A basis in the plane, for the hull. */
+  vec3_t u = v3_cross(nrm, fabsf(nrm.y) < 0.9f ? v3(0, 1, 0) : v3(1, 0, 0));
+  u = v3_normalize(u);
+  const vec3_t v = v3_cross(nrm, u);
+  const int n = mesh->n_verts;
+  float a[R_MAX_VERTS], b[R_MAX_VERTS];
+  for (int i = 0; i < n; i++) {
+    const vec4_t w4 = m4_mul_point(model, mesh->verts[i]);
+    const vec3_t w = v3(w4.x, w4.y, w4.z);
+    const vec3_t q = v3_sub(w, v3_scale(L, (v3_dot(nrm, w) - d) * inl));
+    s_clip[i] = (vec4_t){q.x, q.y, q.z, 1.0f};
+    a[i] = v3_dot(q, u);
+    b[i] = v3_dot(q, v);
+  }
+  shadow_fan(n, a, b, k);
 }
 
 void r_draw_glow(const vec3_t *q, int n, color_t add) {
@@ -2236,8 +2282,9 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
         if (t->kind != (pass ? TK_ADD : TK_SHADE)) continue;
         const int32_t X[3] = {t->x[0], t->x[1], t->x[2]};
         const int32_t Y[3] = {t->y[0], t->y[1], t->y[2]};
-        const shade_t sh = {.solid = t->color[0], .fog = t->fog != 0,
-                            .shade = !pass, .add = pass != 0};
+        const shade_t sh = {.solid = t->color[0], .fog = (t->fog & 1) != 0,
+                            .shade = !pass, .add = pass != 0,
+                            .near = (t->fog & 2) != 0};
         fill_triangle(X, Y, t->iw, &sh, y0, y1);
       }
 

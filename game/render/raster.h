@@ -267,9 +267,14 @@ void r_draw(const mesh_t *mesh, const mat4_t *model);
  * each corner of the mesh (posed by model) projected there, the outline
  * (the 2D convex hull, so exact for a convex mesh) drawn as a shadow
  * overlay (mesh.h MESH_SHADE) of factor k: only on surfaces lying in that
- * plane, each pixel darkened once (with the level's overlays too). */
+ * plane, each pixel darkened once (with the level's overlays too). Faded
+ * by the fog only, not by shade_far (it's cast by something near). */
 void r_draw_shadow(const mesh_t *mesh, const mat4_t *model, float ground_y,
                    color_t k);
+/* The same onto any plane (normal nrm, unit, through `at`) along the sun:
+ * nothing where the plane faces away from it. */
+void r_draw_shadow_on(const mesh_t *mesh, const mat4_t *model, vec3_t nrm,
+                      vec3_t at, color_t k);
 /* Light added (a light shaft): the convex polygon q[0..n-1] (3 or 4
  * corners, world space) adds `add`'s channels (saturating) wherever it's
  * nearer than what's drawn, after everything else in the band, faded by

@@ -1233,6 +1233,23 @@
   view once for the same reason. Bench (camcorder on): worst 32.5 ms,
   average 25.6 (DE stage +0.01); RAM 130,836 B (+80), flash 916,088 B
   binary (+1.4 KB). Goldens: spin360 and mega_drop frames facing the sun.
+- 2026-12-04: **Rider's shadow fixes.** (1) It faded out on the device
+  whenever the adaptive draw distance pulled in to 60-68% (the plaza):
+  shadow overlays fade past 2/3 of `shade_far`, which falls to a few
+  metres there, and the rider's is ~5 m from the camera. Overlays from
+  `r_draw_shadow` are now marked near (stri_t.fog bit 1) and faded by
+  the fog only. Headless runs never pull in (zero clock), so no replay
+  showed it; `test_cast_shadow` now checks a short shade_far. (2) At the
+  foot of a quarter pipe the nearest surface was its vertical part, so a
+  blob went on a wall: now the ridden surface (skater.surface) is used
+  when grounded, else the nearest below with normal y > 0.2. (3) Slopes,
+  banks, hills: the real shadow on their plane (`r_draw_shadow_on`).
+  Curved transitions and vert: still a blob (a tangent plane leaves the
+  curve within the shadow's length), now where the rider's middle casts
+  and stretched along the sun, not hidden under the board. Nothing on a
+  surface turned from the sun. RAM 130,852 B (+16); binary 917,828 B
+  (+1.7 KB), now 15 flash sectors of 16. Fly-through bench unchanged (it
+  has no rider).
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 
