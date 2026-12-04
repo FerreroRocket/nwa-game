@@ -1250,6 +1250,25 @@
   surface turned from the sun. RAM 130,852 B (+16); binary 917,828 B
   (+1.7 KB), now 15 flash sectors of 16. Fly-through bench unchanged (it
   has no rider).
+- 2026-12-04: **Shadows from props, kept on the device.** Trees, bushes,
+  signs, lamps, rails and benches cast now (gen-level.py SHADOW_KINDS).
+  On the ground every small caster's shadow (boxes, ramps and stairs
+  too: extent <= `SHADOW_DECAL_MAX` 12 m) is a **shadow decal**
+  (`ground_shadow_decals`, lvl_shadow_t): one quad along the sun with a
+  4-bit coverage texture (4x4 samples a texel, ~0.3 m texels, up to
+  32x32; blank where something stands on the ground, over holes, and
+  where a big caster's shadow already is), drawn as a new decal mode
+  (raster.h darken 3, "shade": per-channel factor like an overlay, only
+  on its own plane, z marked so nothing darkens it twice) within
+  `SHADOW_DECAL_DIST` (40 m). Unlike the ground overlays (which fade out
+  from full reach to none at 60%: most frames on the calculator) they
+  don't depend on the adaptive draw distance; the ground overlays and
+  dark tiles are now only the big casters' (buildings, pits, long walls).
+  Shared props get a per-instance sun share (lvl_inst_t.sun, in its
+  padding; r_set_light_vis): 26 of 75 in full shade. City: 96 shadow
+  decals, 67 textures (identical ones shared); at most 34 decals queued
+  at once (limit 64). Bench (camcorder on): worst 32.5 ms, average 25.7
+  (+0.07); RAM 130,884 B (+32); binary 949,796 B (+32 KB), 15 sectors.
 
 ## Milestone 7 audit (2026-12-01) and to-dos
 

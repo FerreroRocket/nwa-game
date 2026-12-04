@@ -70,6 +70,8 @@ typedef struct {
   const mesh_t *mesh;
   float x, y, z;
   uint8_t yaw; /* quarter turns to the left (about +y) */
+  uint8_t sun; /* a shared prop (lit at run time): the share of the sun
+                  reaching it, /255 (the level's shadows on it) */
 } lvl_inst_t;
 
 /* A render chunk: its instances, culled as a whole by a bounding sphere.
@@ -193,6 +195,19 @@ typedef struct {
   float x0, y0, z0, x1, y1, z1, half_w;
 } lvl_shaft_t;
 
+/* A shadow decal (game.c draw_shadow_decals): a small caster's shadow on
+ * the ground (y = 0) as one textured quad facing up, laid like a decal:
+ * centre, bounding radius, half width and height (mm), turn (cos, sin,
+ * 1 = 16384) of texture right from east; 4-bit coverage texels,
+ * 2^wlog2 x 2^hlog2 (as decals: 0 none, 15 its full shadow). */
+typedef struct {
+  float x, y, z, radius;
+  int16_t hw, hh;
+  int16_t rc, rs;
+  const uint8_t *texels;
+  uint8_t wlog2, hlog2;
+} lvl_shadow_t;
+
 typedef struct {
   const char *name;
   float x0, z0, x1, z1; /* bounds: the world ends here (walls) */
@@ -248,6 +263,8 @@ typedef struct {
   uint16_t n_contacts;
   const lvl_shaft_t *shafts;
   uint8_t n_shafts;
+  const lvl_shadow_t *shadows;
+  uint16_t n_shadows;
 } level_t;
 
 extern const level_t k_level_lab;  /* the test park (tests, replays) */

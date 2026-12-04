@@ -34,7 +34,9 @@ game/            all game code; platform-independent C11
                  fly-through benchmark), scene drawing, HUD, debug readout
   level.h        level data types; level_data.c is generated from
                  levels/*.lvl by tools/gen-level.py (don't edit), which
-                 also bakes colour: occlusion, tint, wear (levels/README)
+                 also bakes colour: occlusion, tint, wear, sun and
+                 shadows (small casters' ground shadows as shadow
+                 decals, lvl_shadow_t; levels/README)
   park.c         collision over the current level: exact colliders (box,
                  slope, quarter pipe, bowl corner), grind segments, all
                  looked up through the level's coarse grid

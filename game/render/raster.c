@@ -453,6 +453,39 @@ static __attribute__((noinline)) uint32_t decal_row_darken(
   return decal_row(zp, cp, n, z, dzdx, uv, duv, d, bias, true);
 }
 
+/* A shade decal's row (r_texture_t darken 3): each pixel that passes
+ * (as decal_row) multiplied per channel by its entry (an RGB565 factor:
+ * r / 32, g / 64, b / 32), then marked as a shadow overlay marks (z just
+ * past the slack), so neither another shade decal nor an overlay darkens
+ * it again. */
+static __attribute__((noinline)) uint32_t decal_row_shade(
+    uint16_t *zp, color_t *cp, int n, float z, float dzdx, uint32_t uv,
+    uint32_t duv, const decal_t *d, int32_t bias) {
+  const float zmax = s_zmax, depth_scale = s_depth_scale;
+  const uint8_t *tex = d->texels;
+  const color_t *pal = d->lpal;
+  const unsigned rs = UV_FRAC - (d->wlog2 - 1u);
+  const uint32_t rmask = ((1u << d->hlog2) - 1u) << (d->wlog2 - 1u);
+  const uint32_t cmask = (1u << (d->wlog2 - 1u)) - 1u;
+  uint32_t written = 0;
+  for (int i = 0; i < n; i++, z += dzdx, uv += duv) {
+    const unsigned b = tex[((uv >> rs) & rmask) | ((uv >> (17 + UV_FRAC)) & cmask)];
+    const unsigned idx = (b >> ((uv >> (14 + UV_FRAC)) & 4u)) & 15u;
+    if (!idx) continue;
+    const float zc = z < zmax ? z : zmax;
+    const int32_t dz = (int32_t)(zc * depth_scale);
+    if (dz + bias <= (int32_t)zp[i] || dz - bias >= (int32_t)zp[i]) continue;
+    written++;
+    const uint32_t c = cp[i], k = pal[idx];
+    cp[i] = (color_t)((((c >> 11) * (k >> 11) >> 5) << 11) |
+                      ((((c >> 5) & 63u) * ((k >> 5) & 63u) >> 6) << 5) |
+                      ((c & 31u) * (k & 31u) >> 5));
+    const int32_t mark = (int32_t)zp[i] + 2 * bias + 1;
+    zp[i] = (uint16_t)(mark < 65535 ? mark : 65535);
+  }
+  return written;
+}
+
 /* A puddle's row (r_texture_t darken 2) at screen row py from pixel px:
  * the sky mirrored there (sky_reflect: by the row, the haze by px) and
  * the sun's glint (pixels gx0 .. gx1 of the row near it, toward
@@ -1015,7 +1048,12 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
       const uint32_t uv = ((uint32_t)u << 16) + ((uint32_t)v & 0xFFFFu);
       const int n = k1 - k0 + 1;
       const float z = zrow + dzdx * (float)k0;
-      if (dec->darken == 2) {
+      if (dec->darken == 3) {
+        const uint32_t w = decal_row_shade(zline + px, line + px, n, z, dzdx,
+                                           uv, duv, dec, dbias);
+        s_stats.d_written += w;
+        s_stats.d_darkened += w;
+      } else if (dec->darken == 2) {
         s_stats.d_written += decal_row_reflect(zline + px, line + px, n, z,
                                                dzdx, uv, duv, dec, dbias, px,
                                                py);
@@ -2173,7 +2211,17 @@ void r_draw_decal(const vec3_t corner[4], vec3_t normal,
   d->hlog2 = tex->hlog2;
   d->darken = tex->darken;
   const int fw = s_fog_w[lvl];
-  if (tex->darken) { /* factors (reflect too) */
+  if (tex->darken == 3) { /* per-channel factors, faded toward 1 */
+    for (int i = 0; i < 16; i++) {
+      int r, g, b;
+      unpack(pal[i], &r, &g, &b);
+      r += ((32 - r) * fw + 128) >> 8;
+      g += ((64 - g) * fw + 128) >> 8;
+      b += ((32 - b) * fw + 128) >> 8;
+      d->lpal[i] = (color_t)(((r > 31 ? 31 : r) << 11) |
+                             ((g > 63 ? 63 : g) << 5) | (b > 31 ? 31 : b));
+    }
+  } else if (tex->darken) { /* factors (reflect too) */
     for (int i = 0; i < 16; i++) {
       int k = pal[i];
       d->lpal[i] = (color_t)(k + (((32 - k) * fw + 128) >> 8));

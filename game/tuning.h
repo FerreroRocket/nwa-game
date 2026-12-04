@@ -565,6 +565,9 @@
  * eye (and inside the fog), and a decal of bounding radius r only within
  * r * DECAL_DIST_PER_M m: beyond that it'd be a pixel or two. */
 #define DECAL_DIST 24.0f
+/* Shadow decals (small casters' shadows on the ground, lvl_shadow_t) are
+ * drawn within this many m of the eye (and the fog). */
+#define SHADOW_DECAL_DIST 40.0f
 #define DECAL_DIST_PER_M 24.0f
 /* Contact darkening runs (lvl_contact_t) are cut into pieces at most
  * CONTACT_PIECE_NEAR m long near the eye, longer further off (dist *

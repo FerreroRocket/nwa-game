@@ -497,6 +497,47 @@ class Decals(unittest.TestCase):
         self.assertEqual(b[1], 255)
 
 
+class ShadowDecals(unittest.TestCase):
+    """Small casters' ground shadows as shadow decals; buildings stay
+    overlays; shared props' sun."""
+
+    def table(self, text, name):
+        start = text.index(name)
+        return [r for r in text[start:text.index("};", start)].split("\n")[1:]
+                if r.strip() and r.strip() != "{0}"]
+
+    def test_small_casters_decals(self):
+        text = "\n".join(emit(level("tree at=0,0\nbox rect=8,8,9,9 top=1\n"
+                                     "building rect=-19,-19,-12,-12 h=8\n")))
+        rows = self.table(text, "lvl_shadow_t k_t_shadows[]")
+        self.assertEqual(len(rows), 2)  # the tree, the box: not the building
+        # the tree's: east and north of it (the sun's in the west-south-west)
+        x, y, z = (float(v.strip().rstrip('f')) for v in rows[0].strip('{ ').split(',')[:3])
+        self.assertGreater(x, 1.0)
+        self.assertLess(z, 0.0)
+        self.assertAlmostEqual(y, gl.DECAL_LIFT, places=4)
+        # some texels full shadow (15), some none: a shape, not a block
+        tex = self.table(text, "k_t_shtex0[]")
+        vals = [int(b, 16) for r in tex for b in r.strip().rstrip(',').split(', ')]
+        nib = [v & 15 for v in vals] + [v >> 4 for v in vals]
+        self.assertIn(0, nib)
+        self.assertGreaterEqual(max(nib), 12)
+
+    def test_no_double_shadow(self):
+        # a lamp wholly inside a building's shadow: no decal (nothing left)
+        text = "\n".join(emit(level("building rect=-4,-4,-2,4 h=12\nlamp at=0,0\n")))
+        self.assertEqual(self.table(text, "lvl_shadow_t k_t_shadows[]"), [])
+
+    def test_prop_sun(self):
+        # a bush in a building's shadow gets none of the sun, one in the
+        # open all of it
+        lv = level("building rect=-4,-4,-2,4 h=12\nbush at=0,0\nbush at=-10,8\n")
+        text = "\n".join(emit(lv))
+        suns = sorted(int(r.strip().rstrip('},').split(',')[-1])
+                      for r in self.table(text, "lvl_inst_t k_t_insts[]") if "_s_bush" in r)
+        self.assertEqual(suns, [0, 255])
+
+
 class Textures(unittest.TestCase):
     """Surface textures (tools/gen-textures.py) on level meshes: which
     texture each surface gets, its coordinates and shade level."""

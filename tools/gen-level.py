@@ -559,11 +559,12 @@ class Level:
         self.meshes = []      # (Mesh, lod: bool, chunk key hint)
         self.shared = {}      # name -> Mesh in its own frame, drawn as instances
         self.props = []       # (shared name, x, y, z, yaw, drawn far away)
+        self.prop_group = {}  # props index -> its item's line (its casters' group)
         self.signs = []       # (label, x, y, z): sign labels
         self.decals = []      # dicts (k_decal), checked and baked in emit
         self.shafts = []      # (line, top, bottom, half width)
         self.graffiti = []    # (line, texture, at, face): cut in in emit
-        self.casters = []     # (points, opacity): convex shadow casters
+        self.casters = []     # (points, opacity, kind, item line): convex shadow casters
         self.name = None
         self.build(items)
 
@@ -710,14 +711,14 @@ class Level:
         item, explicit boxes and hulls for the rest."""
         def box(x0, x1, y0, y1, z0, z1, opacity=1.0):
             self.casters.append(([(x, y, z) for x in (x0, x1) for y in (y0, y1)
-                                  for z in (z0, z1)], opacity, k))
+                                  for z in (z0, z1)], opacity, k, it.line))
         k = it.kind
         if k not in SHADOW_KINDS:
             return
         if k in ('box', 'building', 'slope', 'stairs'):
             # convex, or near enough (stairs, ramps: their hull)
             for m in meshes:
-                self.casters.append(([q for poly in m.polys for q in poly[0]], 1.0, k))
+                self.casters.append(([q for poly in m.polys for q in poly[0]], 1.0, k, it.line))
         elif k in ('corner', 'qp'):
             # concave: the solid under each upward face of its far version
             # (fewer, bigger faces), so a transition doesn't shade itself
@@ -729,7 +730,7 @@ class Level:
                     pts = poly[0]
                     if unit(poly_normal(pts))[1] <= 0.1 or max(q[1] for q in pts) <= bottom + 1e-3:
                         continue
-                    self.casters.append((list(pts) + [(q[0], bottom, q[2]) for q in pts], 1.0, k))
+                    self.casters.append((list(pts) + [(q[0], bottom, q[2]) for q in pts], 1.0, k, it.line))
         elif k in self.PRISM_KINDS or k == 'bench':
             for m in meshes:
                 ys = [q[1] for poly in m.polys for q in poly[0]]
@@ -741,7 +742,7 @@ class Level:
                     n = unit(poly_normal(pts))
                     if n[1] <= 0.1 or max(q[1] for q in pts) <= bottom + 1e-3:
                         continue
-                    self.casters.append((list(pts) + [(q[0], bottom, q[2]) for q in pts], 1.0, k))
+                    self.casters.append((list(pts) + [(q[0], bottom, q[2]) for q in pts], 1.0, k, it.line))
         elif k == 'lamp':
             x, z = it.nums('at', 2)
             box(x - 0.07, x + 0.07, 0.0, 4.2, z - 0.07, z + 0.07)
@@ -749,9 +750,9 @@ class Level:
         elif k == 'rail':
             for m in meshes:
                 bar = [q for poly in m.polys[:6] for q in poly[0]]
-                self.casters.append((bar, 1.0, k))
+                self.casters.append((bar, 1.0, k, it.line))
                 for i in range(6, len(m.polys), 4):  # posts: 4 sides each
-                    self.casters.append(([q for poly in m.polys[i:i + 4] for q in poly[0]], 1.0, k))
+                    self.casters.append(([q for poly in m.polys[i:i + 4] for q in poly[0]], 1.0, k, it.line))
         elif k in ('tree', 'bush', 'sign'):
             name, x, y, z, yaw, _ = self.props[-1]
             m = self.shared[name]
@@ -760,11 +761,12 @@ class Level:
             groups = {}
             for poly in m.polys:
                 groups.setdefault(tuple(poly[1]), []).extend(poly[0])
+            self.prop_group[len(self.props) - 1] = it.line
             for col, pts in groups.items():
                 opacity = 0.75 if col in (MATS['leaves'][0], MATS['leaves'][1]) else \
                     0.85 if col in (MATS['bush'][0], MATS['bush'][1]) else 1.0
                 self.casters.append(([(x + q[0] * c + q[2] * sn, y + q[1],
-                                       z - q[0] * sn + q[2] * c) for q in pts], opacity, k))
+                                       z - q[0] * sn + q[2] * c) for q in pts], opacity, k, it.line))
         elif k == 'pit':
             x0, z0, x1, z1 = it.rect()
             fl, w = it.num('floor'), 3.0
@@ -2161,7 +2163,8 @@ def light_mesh(mesh, shadows=None):
 SHADOW_MIN_AREA = 0.01  # m^2: shadows overlapping a polygon less are ignored
 SHADOW_CELL = 4.0       # m: caster grid
 SHADOW_LOW = -6.0       # m: lowest receiver (shadows are swept down to it)
-SHADOW_KINDS = ('box', 'building', 'slope', 'stairs', 'qp', 'corner', 'pit')
+SHADOW_KINDS = ('box', 'building', 'slope', 'stairs', 'qp', 'corner', 'pit',
+                'lamp', 'rail', 'bench', 'tree', 'bush', 'sign')
 SHADOW_DARK_TILE = 36.0  # m^2: ground tiles this big wholly in shadow are baked
 SHADOW_SPLIT_MIN = 1.5  # m: polygons thinner than this aren't cut: they
                         # take the share of them in sun
@@ -2228,6 +2231,10 @@ class Shadows:
         self.cache = {}
         self.pcache = {}
         self.dark_tiles = []  # ground tiles baked in shadow (x0, z0, x1, z1)
+        # casters whose shadow on the ground (y = 0) is a shadow decal
+        # (ground_shadow_decals): the ground's overlays and dark tiles
+        # leave them out
+        self.ground_skip = set()
         self.stats = dict(receivers=0, split=0, pieces=0, shadowed=0)
 
     def near(self, pts):
@@ -2283,8 +2290,9 @@ class Shadows:
         self.cache[ck] = res
         return res
 
-    def split_poly(self, pts):
-        """[(points, sun)]: the polygon cut along the shadows on it."""
+    def split_poly(self, pts, skip=()):
+        """[(points, sun)]: the polygon cut along the shadows on it (of
+        the casters not in skip)."""
         n = unit(poly_normal(pts))
         L = self.to_sun
         if sum(n[i] * L[i] for i in range(3)) <= 1e-3:
@@ -2302,6 +2310,8 @@ class Shadows:
         # Small polygons aren't cut: they take the share of them in sun.
         small = thickness(pts, n) < SHADOW_SPLIT_MIN
         for k in self.near(pts):
+            if k in skip:
+                continue
             S = self.shadow(k, key)
             if S is None:
                 continue
@@ -2476,7 +2486,7 @@ def shadow_split(mesh, shadows, soft=False):
             xs, zs = [q[0] for q in poly[0]], [q[2] for q in poly[0]]
             if (max(xs) - min(xs)) * (max(zs) - min(zs)) < SHADOW_DARK_TILE:
                 continue
-            pieces = shadows.split_poly(poly[0])
+            pieces = shadows.split_poly(poly[0], shadows.ground_skip)
             if len(pieces) == 1 and pieces[0][1] < 1.0:
                 poly[4] *= pieces[0][1]
                 shadows.dark_tiles.append((min(xs), min(zs), max(xs), max(zs)))
@@ -2527,6 +2537,175 @@ def subtract2d(A, P):
     return out  # rest is inside P
 
 
+# Shadow decals: the ground shadows of small casters (props, boxes,
+# ramps...) as one textured quad each (game.c draw_shadow_decals: a shade
+# decal, raster.h), drawn whatever the draw distance; the big casters'
+# (buildings, pits, anything longer or wider than SHADOW_DECAL_MAX) stay
+# ground overlays and baked tiles.
+SHADOW_DECAL_BIG = ('building', 'pit')
+SHADOW_DECAL_MAX = 12.0   # m: the longest small caster's ground shadow
+SHADOW_DECAL_TEXEL = 0.3  # m: texels about this big (8 .. 32 a side)
+SHADOW_DECAL_SS = 4       # samples a texel side, for its coverage
+SHADOW_DECAL_PAD = 0.15   # m: round the shadow
+
+
+def poly_spans(P, v):
+    """The u interval where convex polygon P ((u, v) points) crosses row
+    v, or None."""
+    lo, hi = None, None
+    n = len(P)
+    for i in range(n):
+        (u0, v0), (u1, v1) = P[i], P[(i + 1) % n]
+        if (v0 <= v < v1) or (v1 <= v < v0):
+            u = u0 + (u1 - u0) * (v - v0) / (v1 - v0)
+            lo = u if lo is None or u < lo else lo
+            hi = u if hi is None or u > hi else hi
+    return None if lo is None else (lo, hi)
+
+
+def ground_shadow_decals(lv, shadows, solids):
+    """[(centre, hw, hh, (rc, rs), w_log2, h_log2, texels)]: each small
+    caster group's (an item's) shadow on the ground at y = 0, in a rectangle
+    along the sun (texture right: the way the shadow points, down: across
+    it), 4-bit coverage (15: its full shadow, 0: none). Texels where the
+    ground isn't there (something solid on it, a hole) or a big caster's
+    shadow already is are 0. Adds the groups' casters to
+    shadows.ground_skip."""
+    if lv.ground == 'none':
+        return []
+    key = ((0.0, 1.0, 0.0), 0.0)
+    t, b = basis(key[0])
+    L = shadows.to_sun
+    ln = math.hypot(L[0], L[2])
+    ux, uz = -L[0] / ln, -L[2] / ln  # along the shadow
+    vx, vz = -uz, ux
+
+    def uvw(p2):  # plane basis -> (u, v)
+        x = p2[0] * t[0] + p2[1] * b[0]
+        z = p2[0] * t[2] + p2[1] * b[2]
+        return (x * ux + z * uz, x * vx + z * vz)
+    groups = {}
+    for k, c in enumerate(shadows.casters):
+        if c[2] not in SHADOW_DECAL_BIG:
+            groups.setdefault(c[3], []).append(k)
+    out = []
+    for g in sorted(groups):
+        polys = []
+        for k in groups[g]:
+            S = shadows.shadow(k, key)
+            if S is not None:
+                polys.append(([uvw(q) for q in S], shadows.casters[k][1]))
+        if not polys:
+            continue
+        us = [q[0] for P, _ in polys for q in P]
+        vs = [q[1] for P, _ in polys for q in P]
+        u0, u1 = min(us) - SHADOW_DECAL_PAD, max(us) + SHADOW_DECAL_PAD
+        v0, v1 = min(vs) - SHADOW_DECAL_PAD, max(vs) + SHADOW_DECAL_PAD
+        if max(u1 - u0, v1 - v0) > SHADOW_DECAL_MAX:
+            continue  # big: overlays
+        shadows.ground_skip.update(groups[g])
+
+        def size_log2(length):
+            n = 3
+            while n < 5 and (1 << n) * SHADOW_DECAL_TEXEL < length:
+                n += 1
+            return n
+        wl, hl = size_log2(u1 - u0), size_log2(v1 - v0)
+        w, h = 1 << wl, 1 << hl
+        cu, cv = (u0 + u1) / 2, (v0 + v1) / 2
+        # big casters' shadows here: already dark
+        corners = [(cu + su * (u1 - u0) / 2, cv + sv * (v1 - v0) / 2)
+                   for su in (-1, 1) for sv in (-1, 1)]
+        world = [(a * ux + c * vx, 0.0, a * uz + c * vz) for a, c in corners]
+        big = []
+        for k in shadows.near(world):
+            if shadows.casters[k][2] in SHADOW_DECAL_BIG:
+                S = shadows.shadow(k, key)
+                if S is not None:
+                    big.append([uvw(q) for q in S])
+        ss = SHADOW_DECAL_SS
+        du, dv = (u1 - u0) / w, (v1 - v0) / h
+        tex = []
+        for j in range(h):
+            row = [0.0] * (w * ss)
+            for sj in range(ss):
+                v = v0 + (j + (sj + 0.5) / ss) * dv
+                spans = [(poly_spans(P, v), op) for P, op in polys]
+                spans = [(sp, op) for sp, op in spans if sp is not None]
+                bigs = [sp for sp in (poly_spans(P, v) for P in big) if sp is not None]
+                if not spans:
+                    continue
+                for i in range(w * ss):
+                    u = u0 + (i + 0.5) / ss * du
+                    if any(lo <= u <= hi for lo, hi in bigs):
+                        continue
+                    light = 1.0
+                    for (lo, hi), op in spans:
+                        if lo <= u <= hi:
+                            light *= 1.0 - op
+                    row[i] += 1.0 - light
+            for i in range(w):
+                cov = sum(row[i * ss:(i + 1) * ss]) / (ss * ss)
+                if cov > 0.0:
+                    # the ground there? (texel middle)
+                    u, v = u0 + (i + 0.5) * du, v0 + (j + 0.5) * dv
+                    x, z = u * ux + v * vx, u * uz + v * vz
+                    if solids.solid(x, 0.03, z) or any(
+                            hx0 <= x <= hx1 and hz0 <= z <= hz1
+                            for hx0, hz0, hx1, hz1 in lv.holes):
+                        cov = 0.0
+                tex.append(max(0, min(15, int(cov * 15 + 0.5))))
+        if not any(tex):
+            continue
+        texels = []
+        for j in range(h):
+            r = tex[j * w:(j + 1) * w]
+            texels += [r[i] | (r[i + 1] << 4) for i in range(0, w, 2)]
+        c = (cu * ux + cv * vx, DECAL_LIFT, cu * uz + cv * vz)
+        out.append((c, (u1 - u0) / 2, (v1 - v0) / 2,
+                    (ux, -uz), wl, hl, bytes(texels)))
+    return out
+
+
+def prop_sun(lv, shadows):
+    """Per prop (lv.props order): the share of the sun reaching it, at
+    three heights up its middle, its own shadow left out."""
+    L = shadows.to_sun
+    t, b = basis(L)
+    out = []
+    for idx, (name, x, y, z, yaw, _) in enumerate(lv.props):
+        own = lv.prop_group.get(idx)
+        top = max(q[1] for poly in lv.shared[name].polys for q in poly[0])
+        vis = 0.0
+        for f in (0.25, 0.55, 0.85):
+            q0 = (x, y + top * f, z)
+            v = 1.0
+            for k in shadows.near([q0]):
+                pts, opacity, _, g = shadows.casters[k]
+                if g == own:
+                    continue
+                dist = [sum((q[i] - q0[i]) * L[i] for i in range(3)) for q in pts]
+                if max(dist) <= 1e-4:
+                    continue
+                keep = [q for q, e in zip(pts, dist) if e >= 0]
+                for i in range(len(pts)):
+                    for j in range(i + 1, len(pts)):
+                        if (dist[i] > 0 > dist[j]) or (dist[i] < 0 < dist[j]):
+                            tt = dist[i] / (dist[i] - dist[j])
+                            keep.append(tuple(pts[i][c] + (pts[j][c] - pts[i][c]) * tt for c in range(3)))
+                flat = [(sum((q[i] - q0[i]) * t[i] for i in range(3)),
+                         sum((q[i] - q0[i]) * b[i] for i in range(3))) for q in keep]
+                h = hull2d(flat)
+                if len(h) >= 3 and all(
+                        (h[(i + 1) % len(h)][0] - h[i][0]) * (-h[i][1]) -
+                        (h[(i + 1) % len(h)][1] - h[i][1]) * (-h[i][0]) > 1e-9
+                        for i in range(len(h))):
+                    v *= 1.0 - opacity
+            vis += v / 3.0
+        out.append(vis)
+    return out
+
+
 def ground_overlays(lv, shadows, x0, z0, size, cw, chh):
     """The shadows on the ground (y = 0) as overlays, by render chunk: in
     each chunk's square the union of the casters' shadows there, in convex
@@ -2545,6 +2724,8 @@ def ground_overlays(lv, shadows, x0, z0, size, cw, chh):
                 Q = Q[::-1]
             pieces = []
             for k in shadows.near(sq):
+                if k in shadows.ground_skip:
+                    continue
                 S = shadows.shadow(k, key)
                 if S is None:
                     continue
@@ -2869,6 +3050,12 @@ def emit_level(lv, out, mesh_names):
     # The sun's shadows: cut every level mesh along them (near and far
     # versions, the ground).
     shadows = Shadows(lv)
+    solids = Solids(lv)
+    # small casters' ground shadows: decals (before the ground's split,
+    # which then leaves them out)
+    shadow_decals = ground_shadow_decals(lv, shadows, solids)
+    lv.stats['shadow_decals'] = len(shadow_decals)
+    prop_vis = {id(pr): v for pr, v in zip(lv.props, prop_sun(lv, shadows))}
     for line, top, bottom, _ in lv.shafts:
         # sunlight through a gap: lit at its top and down its middle
         for f in (0.0, 0.5):
@@ -2882,7 +3069,6 @@ def emit_level(lv, out, mesh_names):
                 shadow_split(far, shadows, soft=far is not m)
     lv.stats.update({'shadow_' + k: v for k, v in shadows.stats.items()})
     # Bake vertex colours into every level mesh (near and far versions).
-    solids = Solids(lv)
     lv.near_index()
     for key in sorted(by_chunk):
         for k, (m, far) in enumerate(by_chunk[key]):
@@ -2948,12 +3134,12 @@ def emit_level(lv, out, mesh_names):
             for i in range(n):
                 for j in range(n):
                     insts.append((f"&mesh_{mname}", f32(-half + i * size), 0.0,
-                                  f32(-half + j * size), 0))
+                                  f32(-half + j * size), 0, 255))
             pts += [(-half, 0, -half), (half, 3, half)]
         for name, x, y, z, yaw in lv.insts_fixed:
             if name not in mesh_names:
                 raise LevelError(f"prop: no mesh named {name!r} in game/meshes.h")
-            insts.append((f"&mesh_{name}", x, y, z, yaw))
+            insts.append((f"&mesh_{name}", x, y, z, yaw, 255))
             pts += [(x - 8, y - 1, z - 8), (x + 8, y + 4, z + 8)]
         c, r = bounds_sphere(pts)
         chunks.append((c, r, first, len(insts) - first, 0, 0, 0, 0))
@@ -2979,11 +3165,12 @@ def emit_level(lv, out, mesh_names):
         for piece in split_pieces(tris):
             sym = f"{p}_m{len(mesh_defs)}"
             mesh_defs.append((sym, piece, 1, True))
-            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0))
+            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255))
             allpts += [q for t in piece for q in t[0]]
             n_tris += len(piece)
-        for name, x, y, z, yaw, _ in props:
-            insts.append((f"&{shared_sym[name]}", x, y, z, yaw))
+        for pr in props:
+            name, x, y, z, yaw, _ = pr
+            insts.append((f"&{shared_sym[name]}", x, y, z, yaw, max(0, min(255, int(round(prop_vis.get(id(pr), 1.0) * 255))))))
             (cx, cy, cz), r = shared_bounds[name]
             allpts += [(x + cx + dx, y + cy + dy, z + cz + dz)
                        for dx, dy, dz in ((-r, -r, -r), (r, r, r))]
@@ -2997,16 +3184,17 @@ def emit_level(lv, out, mesh_names):
             for piece in split_pieces(lod_tris):
                 sym = f"{p}_m{len(mesh_defs)}"
                 mesh_defs.append((sym, piece, 1, False))  # far: never textured
-                insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0))
-            for name, x, y, z, yaw, _ in far_props:
-                insts.append((f"&{shared_sym[name]}", x, y, z, yaw))
+                insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255))
+            for pr in far_props:
+                name, x, y, z, yaw, _ = pr
+                insts.append((f"&{shared_sym[name]}", x, y, z, yaw, max(0, min(255, int(round(prop_vis.get(id(pr), 1.0) * 255))))))
             lod_n = len(insts) - lod_first
         # shadow overlays: drawn after all the level (game.c draw_level)
         shade_first = len(insts)
         for piece in split_pieces(over):
             sym = f"{p}_m{len(mesh_defs)}"
             mesh_defs.append((sym, piece, 2, False))
-            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0))
+            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255))
             allpts += [q for t in piece for q in t[0]]
             n_over += len(piece)
         shade_n = len(insts) - shade_first
@@ -3084,8 +3272,8 @@ def emit_level(lv, out, mesh_names):
                    f"{tsym}, {usym}}};")
 
     out.append(f"static const lvl_inst_t {p}_insts[] = {{")
-    for sym, x, y, z, yaw in insts:
-        out.append(f"    {{{sym}, {cfloat(x)}, {cfloat(y)}, {cfloat(z)}, {yaw}}},")
+    for sym, x, y, z, yaw, sun_b in insts:
+        out.append(f"    {{{sym}, {cfloat(x)}, {cfloat(y)}, {cfloat(z)}, {yaw}, {sun_b}}},")
     if not insts:
         out.append("    {0}")
     out.append("};")
@@ -3153,6 +3341,23 @@ def emit_level(lv, out, mesh_names):
            for _, top, bottom, hw in lv.shafts])
     table(f"{p}_holes", 'lvl_hole_t',
           ["{%s}" % ", ".join(cfloat(v) for v in h) for h in lv.holes])
+    # shadow decals: their textures (identical ones shared), then them
+    tex_sym = {}
+    for _, _, _, _, wl, hl, texels in shadow_decals:
+        k = (wl, hl, texels)
+        if k not in tex_sym:
+            tex_sym[k] = f"{p}_shtex{len(tex_sym)}"
+            out.append(f"static const uint8_t {tex_sym[k]}[] = {{")
+            for i in range(0, len(texels), 16):
+                out.append("    " + ", ".join(f"0x{v:02X}" for v in texels[i:i + 16]) + ",")
+            out.append("};")
+    lv.stats['shadow_decal_textures'] = len(tex_sym)
+    table(f"{p}_shadows", 'lvl_shadow_t',
+          ["{%s, %s, %d, %d, %d, %d, %s, %d, %d}" % (
+              ", ".join(cfloat(v) for v in c), cfloat(math.hypot(hw, hh)),
+              round(hw * 1000), round(hh * 1000),
+              round(rc * 16384), round(rs * 16384), tex_sym[(wl, hl, texels)], wl, hl)
+           for c, hw, hh, (rc, rs), wl, hl, texels in shadow_decals])
     out.append(f"const level_t {p.replace('k_', 'k_level_', 1)} = {{")
     out.append(f"    {cstr(lv.name)}, {cfloat(x0)}, {cfloat(z0)}, {cfloat(x1)}, {cfloat(z1)},")
     out.append(f"    {cfloat(lv.fog[0])}, {cfloat(lv.fog[1])}, {cfloat(lv.lod)},")
@@ -3168,7 +3373,8 @@ def emit_level(lv, out, mesh_names):
     out.append(f"    {p}_signs, {len(lv.signs)},")
     out.append(f"    {p}_decals, {len(decal_rows)},")
     out.append(f"    {p}_contacts, {len(contacts)},")
-    out.append(f"    {p}_shafts, {len(lv.shafts)}}};")
+    out.append(f"    {p}_shafts, {len(lv.shafts)},")
+    out.append(f"    {p}_shadows, {len(shadow_decals)}}};")
 
 
 def lum(c):

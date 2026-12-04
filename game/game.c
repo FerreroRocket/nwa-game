@@ -1091,7 +1091,9 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod,
         mat4_t r = m4_rotate_y((float)in->yaw * (0.5f * M_PI_F));
         m = m4_mul(&m, &r);
       }
+      if (in->sun != 255) r_set_light_vis((float)in->sun * (1.0f / 255.0f));
       r_draw(in->mesh, &m);
+      if (in->sun != 255) r_set_light_vis(1.0f);
     }
   }
 }
@@ -1199,6 +1201,39 @@ static void draw_decals(const level_t *lv, vec3_t eye, float fog_end) {
                          v3_add(v3_add(c, u), v), v3_add(v3_sub(c, u), v)};
     r_draw_decal(q, n, &k_decal_tex[d->tex], k_decal_pal[d->pal],
                  (float)d->bright * (1.0f / 255.0f));
+  }
+}
+
+static color_t shade_factor(float k, float l);
+static vec3_t to_sun(void);
+
+/* The level's shadow decals (lvl_shadow_t: small casters' shadows on the
+ * ground) within SHADOW_DECAL_DIST m (and the fog), as shade decals: each
+ * texel's coverage k / 15 of the shadow's factor (shade_factor). */
+static void draw_shadow_decals(const level_t *lv, vec3_t eye, float fog_end) {
+  static color_t pal[16];
+  if (!pal[0]) {
+    for (int i = 0; i < 16; i++)
+      pal[i] = shade_factor((float)i * (1.0f / 15.0f), to_sun().y);
+  }
+  const float far = SHADOW_DECAL_DIST < fog_end ? SHADOW_DECAL_DIST : fog_end;
+  const vec3_t up = v3(0, 1, 0);
+  for (int i = 0; i < lv->n_shadows; i++) {
+    const lvl_shadow_t *d = &lv->shadows[i];
+    const float dx = d->x - eye.x, dy = d->y - eye.y, dz = d->z - eye.z;
+    const float r = far + d->radius;
+    if (dx * dx + dy * dy + dz * dz > r * r || dy >= 0.0f) continue;
+    const vec3_t c = v3(d->x, d->y, d->z);
+    if (!r_sphere_visible(c, d->radius)) continue;
+    const float rc = (float)d->rc * (1.0f / 16384.0f),
+                rs = (float)d->rs * (1.0f / 16384.0f);
+    /* texture right: east turned by (rc, rs); down: south turned */
+    const vec3_t u = v3_scale(v3(rc, 0, -rs), (float)d->hw * 0.001f);
+    const vec3_t v = v3_scale(v3(rs, 0, rc), (float)d->hh * 0.001f);
+    const vec3_t q[4] = {v3_sub(v3_sub(c, u), v), v3_sub(v3_add(c, u), v),
+                         v3_add(v3_add(c, u), v), v3_add(v3_sub(c, u), v)};
+    const r_texture_t tex = {d->texels, d->wlog2, d->hlog2, 3};
+    r_draw_decal(q, up, &tex, pal, 1.0f);
   }
 }
 
@@ -1669,6 +1704,7 @@ static void render_scene(void) {
   draw_level(s.lv, cam.eye, lod, cam.shade_far);
   draw_contacts(s.lv, cam.eye, cam.fog_end);
   draw_decals(s.lv, cam.eye, cam.fog_end);
+  draw_shadow_decals(s.lv, cam.eye, cam.fog_end);
   draw_shafts(s.lv, cam.eye);
   draw_flares();
   s_n_labels = 0;

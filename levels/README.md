@@ -67,11 +67,16 @@ every other polygon gets one colour. Tuning: `AO_*`, `TINT*`, `WEAR*`,
 they are.
 
 Sunlight and shadows are baked too, from the sun in `game/tuning.h`
-(`SUN_*`): boxes, buildings, slopes, stairs, quarter pipes, bowls and
-pits cast shadows (props don't). Shadows on the ground and on big
-surfaces are overlay meshes drawn near the camera (`SHADOW_DIST`); the
-rest is in the vertex colours. Tuning: `SHADOW_*` in
-`tools/gen-level.py`.
+(`SUN_*`): everything casts (boxes, buildings, slopes, stairs, quarter
+pipes, bowls, pits, and the props: trees, bushes, signs, lamps, rails,
+benches). On the ground, a small caster's shadow (at most
+`SHADOW_DECAL_MAX` long and wide) is a shadow decal: one textured quad
+with its exact outline, drawn within `SHADOW_DECAL_DIST` whatever the
+draw distance; big casters' shadows on the ground, and shadows on big
+surfaces, are overlay meshes drawn near the camera (`SHADOW_DIST`, shed
+first when frames are heavy); the rest is in the vertex colours. Shared
+props (trees, bushes, signs) get their share of the sun per instance.
+Tuning: `SHADOW_*` in `tools/gen-level.py`.
 
 Chunk visibility is precomputed too (`chunk_pvs`, solved by
 `tools/pvs.c`): per 8 m camera cell, which render chunks drawn boxes,

@@ -142,7 +142,12 @@ typedef struct {
    * darken (a wet rim), 4..15 paint the sky mirrored at that pixel's row
    * over dark water (r_camera_t puddle_water, a Fresnel mix,
    * R_PUDDLE_F0 looking straight down) and the sun's glint, times k / 32.
-   * No scene is mirrored. */
+   * No scene is mirrored.
+   * 3 (shade: shadow decals): entries are RGB565 factors per channel
+   * (r / 32, g / 64, b / 32; 31, 63, 31 is about none) as a shadow
+   * overlay's (mesh.h MESH_SHADE), only on the surface the decal lies on
+   * (within the slack either way), each pixel darkened once (z marked:
+   * overlays and other shade decals leave it). */
   uint8_t darken;
 } r_texture_t;
 

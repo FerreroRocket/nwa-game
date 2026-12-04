@@ -1299,6 +1299,54 @@ static void test_sun_flare(void) {
   CHECK(fb[60][95] == base);
 }
 
+/* A shade decal (r_texture_t darken 3, shadow decals): each pixel of the
+ * ground under it times its factor per channel; two over each other
+ * darken once (z marked); a plate standing above the ground, under the
+ * decal's outline, isn't touched. */
+static void test_shade_decal(void) {
+  static color_t a[FB_H][FB_W], b[FB_H][FB_W], c[FB_H][FB_W];
+  static const vec3_t gv[] = {{-10, 0, -10}, {10, 0, -10}, {10, 0, 10},
+                              {-10, 0, 10}, {0.5f, 0.6f, -0.5f},
+                              {1.5f, 0.6f, -0.5f}, {1.5f, 0.6f, 0.5f},
+                              {0.5f, 0.6f, 0.5f}};
+  static const mesh_tri_t gt[] = {{{0, 2, 1}, RGB565(200, 200, 200)},
+                                  {{0, 3, 2}, RGB565(200, 200, 200)},
+                                  {{4, 6, 5}, RGB565(40, 200, 40)},
+                                  {{4, 7, 6}, RGB565(40, 200, 40)}};
+  const mesh_t ground = {gv, gt, 8, 4, {0, 0, 0}, 15.0f, NULL, 1, NULL, NULL};
+  static uint8_t solid[8 * 4];
+  memset(solid, 0x11, sizeof solid);
+  const r_texture_t shade = {solid, 3, 3, 3};
+  color_t pal[16] = {0};
+  pal[1] = (color_t)((16 << 11) | (32 << 5) | 16); /* half each channel */
+  r_camera_t cam = test_camera();
+  cam.eye = v3(0, 6, 6);
+  cam.target = v3(0, 0, 0);
+  const vec3_t up = v3(0, 1, 0);
+  const vec3_t q[4] = {v3(-2, 0.01f, -2), v3(2, 0.01f, -2), v3(2, 0.01f, 2),
+                       v3(-2, 0.01f, 2)};
+  const mat4_t id = m4_identity();
+  for (int pass = 0; pass < 3; pass++) {
+    r_begin(&cam);
+    r_draw(&ground, &id);
+    for (int i = 0; i < pass; i++) r_draw_decal(q, up, &shade, pal, 1.0f);
+    flush(pass == 0 ? a : pass == 1 ? b : c);
+  }
+  CHECK(memcmp(b, c, sizeof b) == 0);
+  int dark = 0, wrong = 0;
+  const color_t g0 = RGB565(200, 200, 200);
+  const color_t half = (color_t)((((g0 >> 11) * 16 >> 5) << 11) |
+                                 ((((g0 >> 5) & 63) * 32 >> 6) << 5) |
+                                 ((g0 & 31) * 16 >> 5));
+  for (int y = 0; y < FB_H; y++)
+    for (int x = 0; x < FB_W; x++) {
+      if (a[y][x] == b[y][x]) continue;
+      dark++;
+      if (a[y][x] != g0 || b[y][x] != half) wrong++;
+    }
+  CHECK(dark > 300 && wrong == 0);
+}
+
 static void test_decals(void) {
   static color_t ref[FB_H][FB_W], fb[FB_H][FB_W], bare[FB_H][FB_W];
   static const vec3_t gv[] = {
@@ -6654,6 +6702,7 @@ int main(int argc, char **argv) {
   RUN(test_cast_shadow_on);
   RUN(test_glow_and_haze);
   RUN(test_puddle);
+  RUN(test_shade_decal);
   RUN(test_sun_flare);
   RUN(test_textured_surfaces);
   RUN(test_tex_mips);
