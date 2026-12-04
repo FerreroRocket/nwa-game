@@ -1684,3 +1684,6 @@ To do:
   FLY-THROUGH TEST (day, night, camcorder) and refit k_device if the
   skyline or LOD costs differ. The skyline is baked at 6 spots: riding far
   from all of them its parallax is approximate.
+- Released as v1.5 (2026-12-04): GitHub release, tag on the winding-roads
+  branch (main not merged), asset Skate.nwa from `make device`. Includes
+  night mode and the prop shadows (both since v1.1).
