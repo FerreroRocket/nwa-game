@@ -1,7 +1,16 @@
 # The city: a plaza in the middle (7a), a winding hill road east to the
 # skatepark (7b) and one west to the mega ramp area (7c).
 # x east, z south (north = -z), y up; metres. Format: levels/README.md.
-level name=city bounds=-300,-60,210,60 fog=20,64 lod=40 ground=road
+level name=city bounds=-300,-60,210,60 fog=40,128 ground=road
+# The distant scene, behind everything (levels/README.md `skyline`):
+# panoramas along the city, blended as you go; hills all round.
+skyline at=0,0
+skyline at=77,-20
+skyline at=155,0
+skyline at=-80,20
+skyline at=-190,0
+skyline at=-262,-24
+backdrop dist=300,800 h=15,60
 
 # ------------------------------------------------------------ city plaza
 # Ground paint: sidewalks round the block, the plaza's paving inside.
@@ -89,7 +98,7 @@ building rect=8,38,44,50 h=18 mat=bldg3 floors=4
 # red curb, east along the top (a granite ledge and a rail; the park
 # shows over the hedge), south down a steeper hill (20 m, 7.1 deg), a
 # bank in the last bend, and in through the gate.
-zone rect=46,-60,112,60 fog=26,80 lod=48 blend=8
+zone rect=46,-60,112,60 fog=52,160 blend=8
 floor rect=42,-10,70,10 mat=sidewalk
 floor rect=70,-60,112,60 mat=grass
 road path=42,0,77,0,77,-46,104.5,-46,104.5,0,114,0 width=12 r=8 edge=1 mat=road edgemat=sidewalk
@@ -148,7 +157,7 @@ sign at=116,-11 to=PLAZA dir=w
 # (14 m, 16 deg) into a kicker (48 deg at the lip), over a 3 m table to
 # a landing, and the run-out turns west into the mega area. Short lands
 # on the table; lanes either side go round.
-zone rect=-112,-60,-46,60 fog=26,80 lod=48 blend=8
+zone rect=-112,-60,-46,60 fog=52,160 blend=8
 floor rect=-70,-10,-42,10 mat=sidewalk
 floor rect=-112,-60,-70,60 mat=grass
 road path=-42,0,-77,0,-77,46,-104.5,46,-104.5,1,-114,1 width=12 r=8 edge=1 mat=road edgemat=sidewalk
@@ -247,7 +256,7 @@ tree at=-299,30 base=3
 # ------------------------------------------------------ mega ramp area
 # Seen from far away: the draw distance opens out here, and distant
 # chunks are drawn simplified (LOD), so the landing shows from the top.
-zone rect=-300,-60,-112,60 fog=40,150 lod=28 blend=25
+zone rect=-300,-60,-112,60 fog=76,280 blend=25
 floor rect=-292,-50,-112,58 mat=parkconcrete
 # The way back to the lift: a yellow line from the run-out (south off
 # the ramp, then west) to the lift's yellow pad.

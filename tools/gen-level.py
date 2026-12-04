@@ -27,6 +27,7 @@ them (centre - half size), so `at=`/`size=` boxes match hand-written C
 exactly.
 """
 import math
+import random
 import os
 import re
 import shlex
@@ -596,6 +597,8 @@ class Level:
         self.lamps = []       # (x, z): street lamps (night light)
         self.graffiti = []    # (line, texture, at, face): cut in in emit
         self.casters = []     # (points, opacity, kind, item line): convex shadow casters
+        self.skylines = []    # (x, y, z, near): panoramas (k_skyline)
+        self.backdrop = None  # k_backdrop's
         self.name = None
         self.build(items)
 
@@ -857,7 +860,7 @@ class Level:
         self.name = it.get('name', required=True)
         self.bounds = [f32(v) for v in it.nums('bounds', 4, required=True)]
         self.fog = it.nums('fog', 2, [10.0, 32.0])
-        self.lod = it.num('lod', 0.0)
+        self.lod = it.get('lod', '1') != '0'
         self.cell = it.num('cell', 8.0)
         self.chunk = it.num('chunk', 16.0)
         self.ground = it.get('ground', 'asphalt')
@@ -909,6 +912,11 @@ class Level:
             m.quad((x0 + 1, y0, z0 - e), (x1 - 1, y0, z0 - e), (x1 - 1, y1, z0 - e), (x0 + 1, y1, z0 - e), (0, 0, -1), win)
             m.quad((x1 + e, y0, z0 + 1), (x1 + e, y0, z1 - 1), (x1 + e, y1, z1 - 1), (x1 + e, y1, z0 + 1), (1, 0, 0), win)
             m.quad((x0 - e, y0, z0 + 1), (x0 - e, y0, z1 - 1), (x0 - e, y1, z1 - 1), (x0 - e, y1, z0 + 1), (-1, 0, 0), win)
+            # ... the far version too (its box, level 2, has none)
+            far.quad((x0 + 1, y0, z1 + e), (x1 - 1, y0, z1 + e), (x1 - 1, y1, z1 + e), (x0 + 1, y1, z1 + e), (0, 0, 1), win)
+            far.quad((x0 + 1, y0, z0 - e), (x1 - 1, y0, z0 - e), (x1 - 1, y1, z0 - e), (x0 + 1, y1, z0 - e), (0, 0, -1), win)
+            far.quad((x1 + e, y0, z0 + 1), (x1 + e, y0, z1 - 1), (x1 + e, y1, z1 - 1), (x1 + e, y1, z0 + 1), (1, 0, 0), win)
+            far.quad((x0 - e, y0, z0 + 1), (x0 - e, y0, z1 - 1), (x0 - e, y1, z1 - 1), (x0 - e, y1, z0 + 1), (-1, 0, 0), win)
         self.add_mesh(m, lod=True, coarse=far)
 
     def k_slope(self, it):
@@ -1343,8 +1351,27 @@ class Level:
     def k_zone(self, it):
         x0, z0, x1, z1 = it.rect()
         f0, f1 = it.nums('fog', 2, required=True)
-        self.zones.append((x0, z0, x1, z1, f0, f1, it.num('lod', 0.0),
-                           it.num('blend', 10.0)))
+        self.zones.append((x0, z0, x1, z1, f0, f1, it.num('blend', 10.0)))
+
+    def k_skyline(self, it):
+        """A panorama of the distant scene, seen from (x, y, z): emit_level
+        bakes it (skyline_bake)."""
+        x, z = it.nums('at', 2, required=True)
+        y = it.num('y', 2.0)
+        near = it.num('near', SKY_NEAR)
+        self.skylines.append((f32(x), f32(y), f32(z), near))
+
+    def k_backdrop(self, it):
+        """Hills round the world, beyond its bounds: only in the skylines
+        (backdrop_ridge)."""
+        if self.backdrop is not None:
+            raise LevelError(f"line {it.line}: one backdrop only")
+        d0, d1 = it.nums('dist', 2, required=True)
+        h0, h1 = it.nums('h', 2, required=True)
+        self.backdrop = (d0, d1, h0, h1, int(it.num('seed', 1)),
+                         it.get('mat', 'grass'))
+        if self.backdrop[5] not in MATS:
+            raise LevelError(f"line {it.line}: unknown material {self.backdrop[5]!r}")
 
     def k_pit(self, it):
         """A hole in the ground with a floor `floor` m down (negative).
@@ -3087,6 +3114,369 @@ def pvs_solve(cw, chh, size, x0, z0, fog_max, occ, ceils, chunk_keys):
     return rows
 
 
+
+# ------------------------------------------------------------ LOD groups
+#
+# Each render chunk's objects (an item's mesh, a ground tile, a prop) are
+# put in groups by size: LOD_CLASS bounds their bounding radius. A group
+# is drawn at one of LOD levels 0 (full), 1 (simplified: the far version),
+# 2 (a box or silhouette) or culled, chosen at run time from how big its
+# objects are on screen (game.c draw_level), cross-fading between levels.
+# Each instance says at which levels it's drawn (lvl_inst_t.lods): an
+# object the same at two levels is one instance for both.
+LOD_CLASS = (1.5, 4.0, 10.0)  # m: object radius bounds of the size classes
+LOD_ALL = 7                   # lvl_inst_t.lods: drawn at levels 0, 1 and 2
+LOD_NEVER = 10000.0           # a group's size that never leaves level 0
+                              # (`level lod=0`: the lab)
+BOX_TRIS = 10    # a level-1 mesh with more triangles than this gets a
+                 # box (level 2) below it
+THIN = 0.35      # m: a prop's parts thinner than this both ways (poles,
+                 # trunks) are left out of its level 2
+
+
+def tri_day(t):
+    """An emitted triangle's day colour (its corners' mean if Gouraud)."""
+    if t[2] is not None:
+        return tuple(sum(v[i] for v in t[2]) // 3 for i in range(3))
+    return tuple(t[1])
+
+
+def tri_normal(t):
+    a, b, c = t[0]
+    return unit(tri_area2(a, b, c))
+
+
+def tri_area(t):
+    a, b, c = t[0]
+    return 0.5 * math.sqrt(sum(v * v for v in tri_area2(a, b, c)))
+
+
+def box_mesh_of(tris):
+    """Level 2 of an object: the axis-aligned box round its triangles (no
+    bottom unless it's off the ground), each face the area-weighted mean
+    colour, day and night, of the triangles facing its way (else of all)."""
+    pts = [q for t in tris for q in t[0]]
+    lo = [min(q[i] for q in pts) for i in range(3)]
+    hi = [max(q[i] for q in pts) for i in range(3)]
+    night = all(len(t) > 4 for t in tris)
+    acc = {}
+    for t in tris:
+        n = tri_normal(t)
+        ax = max(range(3), key=lambda i: abs(n[i]))
+        key = (ax, 1 if n[ax] > 0 else -1)
+        w = tri_area(t)
+        a = acc.setdefault(key, [0.0, [0.0] * 3, [0.0] * 3])
+        a[0] += w
+        d = tri_day(t)
+        for i in range(3):
+            a[1][i] += d[i] * w
+            if night:
+                a[2][i] += t[4][0][i] * w
+    tot = [sum(a[0] for a in acc.values()), [0.0] * 3, [0.0] * 3]
+    for a in acc.values():
+        for i in range(3):
+            tot[1][i] += a[1][i]
+            tot[2][i] += a[2][i]
+
+    def face_col(key):
+        a = acc.get(key)
+        if a is None or a[0] <= 1e-9:
+            a = tot
+        w = max(a[0], 1e-9)
+        return (tuple(int(round(v / w)) for v in a[1]),
+                tuple(int(round(v / w)) for v in a[2]))
+    x0, y0, z0 = lo
+    x1, y1, z1 = hi
+    faces = [((x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1), (1, 0, 0), (0, 1)),
+             ((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0), (-1, 0, 0), (0, -1)),
+             ((x0, y1, z0), (x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (0, 1, 0), (1, 1)),
+             ((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), (0, 0, 1), (2, 1)),
+             ((x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (x1, y0, z0), (0, 0, -1), (2, -1))]
+    if y0 > 0.5:
+        faces.append(((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), (0, -1, 0), (1, -1)))
+    m = Mesh()
+    nights = []
+    for a, b, c, d, n, key in faces:
+        if (x1 - x0 < 1e-6 and n[0]) or (y1 - y0 < 1e-6 and n[1]) or (z1 - z0 < 1e-6 and n[2]):
+            continue
+        day, nc = face_col(key)
+        k = len(m.polys)
+        m.quad(a, b, c, d, n, day)
+        if len(m.polys) > k:
+            nights.append((nc, None))
+    if night:
+        m.night = nights
+    return m
+
+
+def ground_quad(rect, tris):
+    """A ground tile (rect) as one quad at y = 0, in its triangles'
+    area-weighted colour, day and night; None unless they're flat at y = 0
+    and cover all of it (no holes: bowls, pools, cut-outs)."""
+    fx0, fz0, fx1, fz1 = rect
+    if any(abs(v[1]) > 1e-4 for t in tris for v in t[0]):
+        return None
+    if abs(sum(tri_area(t) for t in tris) - (fx1 - fx0) * (fz1 - fz0)) > 1e-3:
+        return None
+    acc = [0.0, [0.0] * 3, [0.0] * 3]
+    for t in tris:
+        w = tri_area(t)
+        acc[0] += w
+        for i in range(3):
+            acc[1][i] += tri_day(t)[i] * w
+            acc[2][i] += (t[4][0] if len(t) > 4 else tri_day(t))[i] * w
+    w = max(acc[0], 1e-9)
+    day = tuple(int(round(v / w)) for v in acc[1])
+    nig = tuple(int(round(v / w)) for v in acc[2])
+    m = Mesh()
+    m.quad((fx0, 0, fz0), (fx0, 0, fz1), (fx1, 0, fz1), (fx1, 0, fz0), (0, 1, 0), day)
+    m.night = [(nig, None)]
+    return m.tris
+
+
+def prop_lo(mesh):
+    """A shared prop's level 2: without its thin parts (poles, trunks);
+    None if that leaves it as it is (or empty)."""
+    keep = []
+    for poly in mesh.polys:
+        pts = poly[0]
+        wx = max(q[0] for q in pts) - min(q[0] for q in pts)
+        wz = max(q[2] for q in pts) - min(q[2] for q in pts)
+        if max(wx, wz) >= THIN:
+            keep.append(poly)
+    if not keep or len(keep) == len(mesh.polys):
+        return None
+    m = Mesh()
+    m.polys = [list(p) for p in keep]
+    return m
+
+
+def lod_class(r):
+    for k, b in enumerate(LOD_CLASS):
+        if r < b:
+            return k
+    return len(LOD_CLASS)
+
+
+# ------------------------------------------------------------ skylines
+#
+# A skyline (k_skyline) is a panorama of the distant scene seen from one
+# spot, drawn behind everything (game/skyline.c, raster.c r_set_skyline):
+# per column round it, the near layer (the level's own geometry at least
+# `near` m away: buildings, the mega ramp's tower, hills) as the height
+# and distance of its top and its colour, and the far layer (the
+# backdrop's hills beyond the bounds). Columns go by a pseudo-angle
+# (sky_angle), not the true one: no trig at run time.
+SKY_COLS = 512        # SKY_COLS in game/level.h
+SKY_NEAR = 80.0       # m: a panorama shows what's at least this far away
+SKY_NONE = -32768     # no near layer in a column
+SKY_D = 2.0           # m: units of a near layer's distance (uint8)
+SKY_D2 = 8.0          # m: ... and the far layer's
+SKY_BAND = 0.04       # a column's colour: samples within this (tan) of its top
+SKY_STEP = 0.005      # samples along an edge: this x their distance apart
+RIDGE_PTS = 2048      # the backdrop's ridge: points round the world
+SKY_SMOOTH = 4        # columns: a near column's colour, smoothed either way
+
+
+def sky_angle(dx, dz):
+    """Pseudo-angle of a direction (dx, dz) on the ground, 0 .. 4 (east
+    0, south 1, west 2, north 3), monotonic in the true angle: as
+    game/skyline.c sky_angle."""
+    if dz >= 0:
+        return dz / (dx + dz) if dx >= 0 else 1 - dx / (-dx + dz)
+    return 2 - dz / (-dx - dz) if dx < 0 else 3 + dx / (dx - dz)
+
+
+def sky_col(dx, dz):
+    return int(sky_angle(dx, dz) * (SKY_COLS / 4)) % SKY_COLS
+
+
+def backdrop_ridge(lv):
+    """The backdrop's ridge: RIDGE_PTS (x, y, z) round the bounds, `dist`
+    m beyond them (an ellipse-like ring), heights and distances wandering
+    with a few seeded sines."""
+    d0, d1, h0, h1, seed, _ = lv.backdrop
+    rnd = random.Random(seed)
+    waves = [(k, rnd.uniform(0, 2 * math.pi), rnd.uniform(0.4, 1.0))
+             for k in (2, 3, 5, 7, 11, 17)]
+    waves2 = [(k, rnd.uniform(0, 2 * math.pi), rnd.uniform(0.4, 1.0))
+              for k in (3, 4, 9, 13)]
+
+    def wave(ws, a):
+        v = sum(w * math.sin(k * a + ph) for k, ph, w in ws)
+        return 0.5 + 0.5 * v / sum(w for _, _, w in ws)
+    x0, z0, x1, z1 = lv.bounds
+    cx, cz, hx, hz = (x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2
+    pts = []
+    for i in range(RIDGE_PTS):
+        a = 2 * math.pi * i / RIDGE_PTS
+        d = d0 + (d1 - d0) * wave(waves2, a)
+        h = h0 + (h1 - h0) * wave(waves, a) ** 1.5
+        pts.append((cx + (hx + d) * math.cos(a), h, cz + (hz + d) * math.sin(a)))
+    return pts
+
+
+def skyline_bake(lv, sky, objects, ground, ridge, shadows):
+    """One panorama (k_skyline: x, y, z, near). objects: (triangles,
+    lit) to look at: emitted triangles (prelit: day, night colours) or a
+    prop's (unlit, lit here). ground: the mean ground colour (day,
+    night). ridge: backdrop_ridge's or None. Returns per column (h, d,
+    day, night) of the near layer and (h2, d2) of the far one, and the
+    far layer's colours."""
+    cx, cy, cz, near = sky
+    tops = [None] * SKY_COLS   # (tan, y, horizontal distance)
+
+    def put(q):
+        dx, dz = q[0] - cx, q[2] - cz
+        d = math.hypot(dx, dz)
+        if d < near:
+            return
+        k = sky_col(dx, dz)
+        t = (q[1] - cy) / d
+        if tops[k] is None or t > tops[k][0]:
+            tops[k] = (t, q[1], d)
+    for tris, _ in objects:
+        for t in tris:
+            pts = t[0]
+            if max(math.hypot(q[0] - cx, q[2] - cz) for q in pts) < near:
+                continue
+            for i in range(3):
+                a, b = pts[i], pts[(i + 1) % 3]
+                da = math.hypot(a[0] - cx, a[2] - cz)
+                db = math.hypot(b[0] - cx, b[2] - cz)
+                step = SKY_STEP * max(near, min(da, db))
+                n = max(1, min(400, int(math.ceil(math.dist(a, b) / step))))
+                for j in range(n):
+                    f = j / n
+                    put(tuple(a[k] + (b[k] - a[k]) * f for k in range(3)))
+    # Colours: the samples on faces turned toward the centre within
+    # SKY_BAND of a column's top, area-weighted.
+    to_sun = sun(root_dir())[0]
+    acc = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] for _ in range(SKY_COLS)]
+    for tris, lit in objects:
+        for t in tris:
+            pts = t[0]
+            n = tri_normal(t)
+            c = [sum(q[i] for q in pts) / 3 for i in range(3)]
+            if (cx - c[0]) * n[0] + (cy - c[1]) * n[1] + (cz - c[2]) * n[2] <= 0:
+                continue
+            dmin = min(math.hypot(q[0] - cx, q[2] - cz) for q in pts)
+            if max(math.hypot(q[0] - cx, q[2] - cz) for q in pts) < near:
+                continue
+            day = tri_day(t)
+            nig = t[4][0] if len(t) > 4 else day
+            if lit is not None:  # a prop: lit here (sun share, lamps)
+                f = light_factor(sum(n[i] * to_sun[i] for i in range(3)), lit[0])
+                nt = night(root_dir())
+                mk = max(0.0, sum(n[i] * nt['moon'][i] for i in range(3)))
+                fn = [nt['amb'] * nt['amb_rgb'][i] + nt['moon_k'] * nt['moon_rgb'][i] * mk
+                      for i in range(3)]
+                nig = tuple(day[i] * fn[i] for i in range(3))
+                day = tuple(day[i] * f[i] for i in range(3))
+            size = math.sqrt(max(tri_area(t), 1e-6))
+            m = max(1, min(24, int(size / (SKY_STEP * 2 * max(near, dmin)))))
+            a, b, cc = pts
+            for i in range(m + 1):
+                for j in range(m + 1 - i):
+                    u, v = (i + 1 / 3) / (m + 1), (j + 1 / 3) / (m + 1)
+                    q = tuple(a[k] + (b[k] - a[k]) * u + (cc[k] - a[k]) * v for k in range(3))
+                    dx, dz = q[0] - cx, q[2] - cz
+                    d = math.hypot(dx, dz)
+                    if d < near:
+                        continue
+                    k = sky_col(dx, dz)
+                    if tops[k] is None or (q[1] - cy) / d < tops[k][0] - SKY_BAND:
+                        continue
+                    w = 1.0 / (d * d)
+                    e = acc[k]
+                    e[0] += w
+                    for ch in range(3):
+                        e[1 + ch] += day[ch] * w
+                        e[4 + ch] += nig[ch] * w
+    near_cols = []
+    for k in range(SKY_COLS):
+        if tops[k] is None:
+            near_cols.append((SKY_NONE, 0, ground[0], ground[1]))
+            continue
+        _, y, d = tops[k]
+        e = acc[k]
+        if e[0] > 0:
+            day = tuple(min(255, int(round(e[1 + i] / e[0]))) for i in range(3))
+            nig = tuple(min(255, int(round(e[4 + i] / e[0]))) for i in range(3))
+        else:  # only edges seen: its neighbours' or the ground's
+            day, nig = None, None
+        near_cols.append((int(round(y * 10)), min(255, int(round(d / SKY_D))), day, nig))
+    # columns with a top but no colour take the nearest coloured one's
+    for k in range(SKY_COLS):
+        if near_cols[k][2] is None:
+            for off in range(1, SKY_COLS):
+                for kk in ((k - off) % SKY_COLS, (k + off) % SKY_COLS):
+                    if near_cols[kk][0] != SKY_NONE and near_cols[kk][2] is not None:
+                        near_cols[k] = near_cols[k][:2] + near_cols[kk][2:]
+                        break
+                else:
+                    continue
+                break
+            else:
+                near_cols[k] = near_cols[k][:2] + (ground[0], ground[1])
+    # colours smoothed along the skyline (single columns see a roof or a
+    # wall by chance): the mean of the near columns within SKY_SMOOTH
+    sm = []
+    for k in range(SKY_COLS):
+        if near_cols[k][0] == SKY_NONE:
+            sm.append(near_cols[k])
+            continue
+        acc2 = [0.0] * 7
+        for off in range(-SKY_SMOOTH, SKY_SMOOTH + 1):
+            c = near_cols[(k + off) % SKY_COLS]
+            if c[0] == SKY_NONE:
+                continue
+            wgt = 1.0 / (1 + abs(off))
+            acc2[0] += wgt
+            for i in range(3):
+                acc2[1 + i] += c[2][i] * wgt
+                acc2[4 + i] += c[3][i] * wgt
+        sm.append(near_cols[k][:2] +
+                  (tuple(int(round(acc2[1 + i] / acc2[0])) for i in range(3)),
+                   tuple(int(round(acc2[4 + i] / acc2[0])) for i in range(3))))
+    near_cols = sm
+    far_cols = [(SKY_NONE, 0)] * SKY_COLS
+    if ridge is not None:
+        best = [None] * SKY_COLS
+        for i in range(len(ridge)):
+            a, b = ridge[i], ridge[(i + 1) % len(ridge)]
+            for j in range(4):
+                f = j / 4
+                q = tuple(a[k] + (b[k] - a[k]) * f for k in range(3))
+                dx, dz = q[0] - cx, q[2] - cz
+                d = math.hypot(dx, dz)
+                k = sky_col(dx, dz)
+                t = (q[1] - cy) / d
+                if best[k] is None or t > best[k][0]:
+                    best[k] = (t, q[1], d)
+        for k in range(SKY_COLS):
+            if best[k] is None:  # between two points: the neighbours'
+                best[k] = best[(k - 1) % SKY_COLS]
+        far_cols = [(int(round(y * 10)), min(255, int(round(d / SKY_D2))))
+                    for _, y, d in best]
+    return near_cols, far_cols
+
+
+def backdrop_colours(lv):
+    """The far layer's colour, day and night: the backdrop's material lit
+    by the sun (a slope half toward it) and by the night's ambient and
+    moon."""
+    base = MATS[lv.backdrop[5] if lv.backdrop else 'grass'][0]
+    to_sun = sun(root_dir())[0]
+    f = light_factor(0.5 + 0.5 * to_sun[1], 1.0)
+    day = tuple(min(255, int(round(base[i] * f[i]))) for i in range(3))
+    nt = night(root_dir())
+    fn = [nt['amb'] * nt['amb_rgb'][i] + nt['moon_k'] * nt['moon_rgb'][i] * 0.6
+          for i in range(3)]
+    nig = tuple(min(255, int(round(base[i] * fn[i]))) for i in range(3))
+    return day, nig
+
+
 def emit_level(lv, out, mesh_names):
     p = 'k_' + ident(lv.name)
     x0, z0, x1, z1 = lv.bounds
@@ -3195,6 +3585,7 @@ def emit_level(lv, out, mesh_names):
                     a, b = ring[i], ring[(i + 1) % len(ring)]
                     m.tri(c, (a[0], 0, a[1]), (b[0], 0, b[1]), (0, 1, 0), col)
             m.floor = True
+            m.rect = (fx0, fz0, fx1, fz1)
             by_chunk.setdefault(chunk_of((fx0 + fx1) / 2, (fz0 + fz1) / 2),
                                 []).insert(0, (m, m))
     cut_graffiti(lv)
@@ -3265,18 +3656,24 @@ def emit_level(lv, out, mesh_names):
     lv.stats['decals'] = len(decal_rows)
     contacts = contact_runs(lv, solids)
     lv.stats['contact_runs'] = len(contacts)
-    insts = []    # (mesh symbol, x, y, z, yaw)
-    chunks = []   # (center, radius, first, n, lod_first, lod_n)
+    insts = []    # (mesh symbol, x, y, z, yaw, sun, lamp, lods)
+    groups = []   # (center, radius, size, first, n)
+    chunks = []   # (center, radius, group_first, n_groups, shade_first, shade_n)
     chunk_keys = []  # per keyed chunk: (grid key, aabb x0 y0 z0 x1 y1 z1)
     mesh_defs = []
-    # shared meshes (trees, bushes, signs): defined once, placed by instances
-    shared_sym, shared_bounds = {}, {}
+    # shared meshes (trees, bushes, signs): defined once, placed by
+    # instances; and their level 2 (prop_lo), if it's simpler
+    shared_sym, shared_bounds, shared_lo = {}, {}, {}
     for name, m in sorted(lv.shared.items()):
         sym = f"{p}_s_{name}"
         shared_sym[name] = sym
         mesh_defs.append((sym, m.tris, 0, True))
         pts = [q for t in m.tris for q in t[0]]
         shared_bounds[name] = bounds_sphere(pts)
+        lo = prop_lo(m)
+        if lo is not None:
+            shared_lo[name] = f"{sym}_lo"
+            mesh_defs.append((f"{sym}_lo", lo.tris, 0, False))
     props_by_chunk = {}
     for prop in lv.props:
         props_by_chunk.setdefault(chunk_of(prop[1], prop[3]), []).append(prop)
@@ -3293,15 +3690,16 @@ def emit_level(lv, out, mesh_names):
             for i in range(n):
                 for j in range(n):
                     insts.append((f"&mesh_{mname}", f32(-half + i * size), 0.0,
-                                  f32(-half + j * size), 0, 255, 0))
+                                  f32(-half + j * size), 0, 255, 0, LOD_ALL))
             pts += [(-half, 0, -half), (half, 3, half)]
         for name, x, y, z, yaw in lv.insts_fixed:
             if name not in mesh_names:
                 raise LevelError(f"prop: no mesh named {name!r} in game/meshes.h")
-            insts.append((f"&mesh_{name}", x, y, z, yaw, 255, 0))
+            insts.append((f"&mesh_{name}", x, y, z, yaw, 255, 0, LOD_ALL))
             pts += [(x - 8, y - 1, z - 8), (x + 8, y + 4, z + 8)]
         c, r = bounds_sphere(pts)
-        chunks.append((c, r, first, len(insts) - first, 0, 0, 0, 0))
+        groups.append((c, r, LOD_NEVER, first, len(insts) - first))
+        chunks.append((c, r, len(groups) - 1, 1, 0, 0))
     n_over = 0
     ground_over = {}
     if lv.ground != 'none':
@@ -3311,68 +3709,165 @@ def emit_level(lv, out, mesh_names):
 
     class _Over:
         pass
+    sky_objects = []  # what the skylines look at: (triangles, lit)
+    ground_acc = [0.0, [0.0] * 3, [0.0] * 3]  # the ground's mean colour
+    lod_tris = [0, 0, 0]  # triangles at each level, over the level
     for key in sorted(by_chunk):
         entries = by_chunk[key]
-        tris = [t for m, _ in entries for t in m.tris]
+        props = props_by_chunk.get(key, [])
+        # The chunk's objects: (radius, parts), each part (lods, tris,
+        # textured) or a prop instance (lods, shared symbol, prop).
+        objs = []
+        for m, far in entries:
+            tris = m.tris
+            if not tris:
+                continue
+            _, r = bounds_sphere([q for t in tris for q in t[0]])
+            floor = getattr(m, 'floor', False)
+            if floor:
+                lv.stats['ground_tris'] = lv.stats.get('ground_tris', 0) + len(tris)
+                for t in tris:
+                    w = tri_area(t)
+                    ground_acc[0] += w
+                    for i in range(3):
+                        ground_acc[1][i] += tri_day(t)[i] * w
+                        ground_acc[2][i] += (t[4][0] if len(t) > 4 else tri_day(t))[i] * w
+            l1 = tris if far is None or far is m else far.tris
+            l2 = None
+            if floor:
+                # a ground tile's simplified level: one quad (T-junctions
+                # with finer neighbours: far off, a stray pixel), its
+                # area-weighted colour (sun and shadow baked in)
+                r = max(r, 0.7 * chunk)
+                q = ground_quad(m.rect, tris)
+                if q is not None and len(q) < len(tris):
+                    l1 = q
+            if not floor and len(l1) > BOX_TRIS:
+                bm = box_mesh_of(l1)
+                l2 = bm.tris
+            if not floor:
+                sky_objects.append((l1, None))
+            if l1 is tris:
+                parts = [(3 if l2 else LOD_ALL, tris, True)]
+            else:
+                parts = [(1, tris, True), (2 if l2 else 6, l1, False)]
+            if l2:
+                parts.append((4, l2, False))
+            objs.append((r, parts))
+        for pr in props:
+            name, x, y, z, yaw, _ = pr
+            (cx_, cy_, cz_), r = shared_bounds[name]
+            sun_b = max(0, min(255, int(round(prop_vis.get(id(pr), 1.0) * 255))))
+            lamp_b = max(0, min(255, int(round(prop_lamp.get(id(pr), 0.0) * 255))))
+            lo = shared_lo.get(name)
+            inst = (x, y, z, yaw, sun_b, lamp_b)
+            if lo:
+                parts = [(3, ('prop', shared_sym[name], inst)),
+                         (4, ('prop', lo, inst))]
+            else:
+                parts = [(LOD_ALL, ('prop', shared_sym[name], inst))]
+            objs.append((r, parts))
+            # the skylines see it placed (turned by its quarter turns)
+            ca, sa = [(1, 0), (0, 1), (-1, 0), (0, -1)][yaw]
+            placed = []
+            for t in lv.shared[name].tris:
+                q3 = tuple((x + ca * q[0] + sa * q[2], y + q[1], z - sa * q[0] + ca * q[2])
+                           for q in t[0])
+                placed.append((q3,) + tuple(t[1:]))
+            sky_objects.append((placed, (prop_vis.get(id(pr), 1.0), prop_lamp.get(id(pr), 0.0))))
+        allpts = []
+        drawn = []  # every level's triangles (chunk_pvs boxes)
+        group_first = len(groups)
+        by_class = {}
+        for r, parts in objs:
+            by_class.setdefault(lod_class(r), []).append((r, parts))
+        for cls in sorted(by_class):
+            members = by_class[cls]
+            first = len(insts)
+            gpts = []
+            # level pieces: each mask's triangles merged, then the props
+            by_mask = {}
+            for _, parts in members:
+                for part in parts:
+                    if isinstance(part[1], tuple):
+                        continue
+                    lods, tris, textured = part
+                    by_mask.setdefault((lods, textured), []).extend(tris)
+            for (lods, textured), tris in sorted(by_mask.items()):
+                for piece in split_pieces(tris):
+                    sym = f"{p}_m{len(mesh_defs)}"
+                    mesh_defs.append((sym, piece, 1, textured))
+                    insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255, 0, lods))
+                    gpts += [q for t in piece for q in t[0]]
+                    drawn += piece
+                    for lvl in range(3):
+                        if lods >> lvl & 1:
+                            lod_tris[lvl] += len(piece)
+                    if lods & 1:
+                        n_tris += len(piece)
+            for _, parts in members:
+                for part in parts:
+                    if not isinstance(part[1], tuple):
+                        continue
+                    lods, (_, sym, (x, y, z, yaw, sun_b, lamp_b)) = part
+                    insts.append((f"&{sym}", x, y, z, yaw, sun_b, lamp_b, lods))
+                    name = sym[len(p) + 3:].removesuffix('_lo')
+                    (cx_, cy_, cz_), r = shared_bounds[name]
+                    gpts += [(x + cx_ + dx, y + cy_ + dy, z + cz_ + dz)
+                             for dx, dy, dz in ((-r, -r, -r), (r, r, r))]
+                    if lods & 1:
+                        n_tris += len(lv.shared[name].tris)
+            radii = [r for r, _ in members]
+            size = math.sqrt(min(radii) * max(radii)) if lv.lod else LOD_NEVER
+            c, r = bounds_sphere(gpts)
+            groups.append((c, r, size, first, len(insts) - first))
+            allpts += gpts
+        # shadow overlays: drawn after all the level (game.c draw_level)
+        tris_all = [t for m, _ in entries for t in m.tris]
         g = _Over()
         g.overlays = ground_over.get(key, [])
         over = [t for m, _ in entries for t in overlay_tris(m)] + overlay_tris(g)
-        lod_tris = [t for _, far in entries if far is not None for t in far.tris]
-        props = props_by_chunk.get(key, [])
-        first = len(insts)
-        allpts = []
-        for piece in split_pieces(tris):
-            sym = f"{p}_m{len(mesh_defs)}"
-            mesh_defs.append((sym, piece, 1, True))
-            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255, 0))
-            allpts += [q for t in piece for q in t[0]]
-            n_tris += len(piece)
-        for pr in props:
-            name, x, y, z, yaw, _ = pr
-            insts.append((f"&{shared_sym[name]}", x, y, z, yaw, max(0, min(255, int(round(prop_vis.get(id(pr), 1.0) * 255)))), max(0, min(255, int(round(prop_lamp.get(id(pr), 0.0) * 255))))))
-            (cx, cy, cz), r = shared_bounds[name]
-            allpts += [(x + cx + dx, y + cy + dy, z + cz + dz)
-                       for dx, dy, dz in ((-r, -r, -r), (r, r, r))]
-            n_tris += len(lv.shared[name].tris)
-        n = len(insts) - first
-        lod_first, lod_n = 0, 0
-        uses_lod = lv.lod > 0 or any(z[6] > 0 for z in lv.zones)
-        far_props = [q for q in props if q[5]]
-        if uses_lod and (len(lod_tris) < len(tris) or len(far_props) < len(props)):
-            lod_first = len(insts)
-            for piece in split_pieces(lod_tris):
-                sym = f"{p}_m{len(mesh_defs)}"
-                mesh_defs.append((sym, piece, 1, False))  # far: never textured
-                insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255, 0))
-            for pr in far_props:
-                name, x, y, z, yaw, _ = pr
-                insts.append((f"&{shared_sym[name]}", x, y, z, yaw, max(0, min(255, int(round(prop_vis.get(id(pr), 1.0) * 255)))), max(0, min(255, int(round(prop_lamp.get(id(pr), 0.0) * 255))))))
-            lod_n = len(insts) - lod_first
-        # shadow overlays: drawn after all the level (game.c draw_level)
         shade_first = len(insts)
         for piece in split_pieces(over):
             sym = f"{p}_m{len(mesh_defs)}"
             mesh_defs.append((sym, piece, 2, False))
-            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255, 0))
+            insts.append((f"&{sym}", 0.0, 0.0, 0.0, 0, 255, 0, LOD_ALL))
             allpts += [q for t in piece for q in t[0]]
             n_over += len(piece)
         shade_n = len(insts) - shade_first
+        if not allpts:
+            allpts = [(x0, 0.0, z0)]
         c, r = bounds_sphere(allpts)
-        chunks.append((c, r, first, n, lod_first, lod_n, shade_first, shade_n))
-        # boxes round what it draws (near and far pieces, props), for
-        # chunk_pvs
+        chunks.append((c, r, group_first, len(groups) - group_first, shade_first, shade_n))
+        # boxes round what it draws (every level, props), for chunk_pvs
         def aabb(pts):
             return tuple(min(q[i] for q in pts) for i in range(3)) + \
                    tuple(max(q[i] for q in pts) for i in range(3))
-        boxes = [aabb(t[0]) for t in tris + lod_tris + over]
-        for name, x, y, z, yaw, _ in props:
+        boxes = [aabb(t[0]) for t in drawn + over]
+        for name, x, y, z, yaw, _ in props:  # (their level 2: inside)
             (cx, cy, cz), r = shared_bounds[name]
             boxes.append((x + cx - r, y + cy - r, z + cz - r,
                           x + cx + r, y + cy + r, z + cz + r))
         boxes = sorted(set(boxes))
+        if not boxes:
+            boxes = [(c[0], c[1], c[2], c[0], c[1], c[2])]
         whole = tuple(min(b[i] for b in boxes) for i in range(3)) + \
             tuple(max(b[i] for b in boxes) for i in range(3, 6))
         chunk_keys.append((key, [whole] + boxes))
+    lv.stats.update(lod_tris='/'.join(str(v) for v in lod_tris), groups=len(groups))
+    # Skylines: the distant scene round each one.
+    sky_rows = []
+    if lv.skylines:
+        w = max(ground_acc[0], 1e-9)
+        ground = (tuple(int(round(v / w)) for v in ground_acc[1]),
+                  tuple(int(round(v / w)) for v in ground_acc[2]))
+        if ground_acc[0] <= 0:
+            g = MATS['grass'][0]
+            ground = (tuple(g), tuple(int(v * 0.2) for v in g))
+        ridge = backdrop_ridge(lv) if lv.backdrop else None
+        for sky in lv.skylines:
+            sky_rows.append(skyline_bake(lv, sky, sky_objects, ground, ridge, shadows))
+        lv.stats['skylines'] = len(sky_rows)
     lv.stats.update(chunks=len(chunks), pieces=len(mesh_defs), tris=n_tris,
                     shadow_tris=n_over)
     pvs_rows, pvs_hi, pvs_ceil = [], [], []
@@ -3463,17 +3958,24 @@ def emit_level(lv, out, mesh_names):
                    f"{tsym}, {usym}}};")
 
     out.append(f"static const lvl_inst_t {p}_insts[] = {{")
-    for sym, x, y, z, yaw, sun_b, lamp_b in insts:
+    for sym, x, y, z, yaw, sun_b, lamp_b, lods in insts:
         nsym = f"&{sym[1:]}_n" if sym[1:] in night_syms else "NULL"
         out.append(f"    {{{sym}, {cfloat(x)}, {cfloat(y)}, {cfloat(z)}, {yaw}, {sun_b}, "
-                   f"{lamp_b}, {nsym}}},")
+                   f"{lamp_b}, {lods}, {nsym}}},")
     if not insts:
         out.append("    {0}")
     out.append("};")
-    out.append(f"static const lvl_chunk_t {p}_chunks[] = {{")
-    for c, r, first, n, lf, ln, sf, sn in chunks:
+    out.append(f"static const lvl_group_t {p}_groups[] = {{")
+    for c, r, size, first, n in groups:
         out.append(f"    {{{cfloat(c[0])}, {cfloat(c[1])}, {cfloat(c[2])}, {cfloat(r)}, "
-                   f"{first}, {n}, {lf}, {ln}, {sf}, {sn}}},")
+                   f"{cfloat(size)}, {first}, {n}}},")
+    if not groups:
+        out.append("    {0}")
+    out.append("};")
+    out.append(f"static const lvl_chunk_t {p}_chunks[] = {{")
+    for c, r, gf, gn, sf, sn in chunks:
+        out.append(f"    {{{cfloat(c[0])}, {cfloat(c[1])}, {cfloat(c[2])}, {cfloat(r)}, "
+                   f"{gf}, {gn}, {sf}, {sn}}},")
     out.append("};")
 
     stride = (len(chunks) + 7) // 8
@@ -3498,6 +4000,23 @@ def emit_level(lv, out, mesh_names):
         if not rows:
             out.append("    {0}")
         out.append("};")
+    # skylines (skyline_bake): per column, the near layer's top (dm), its
+    # distance (SKY_D m), its colour day and night; the far layer's top and
+    # distance (SKY_D2 m)
+    back_day, back_night = backdrop_colours(lv)
+    sky_c = []
+    for k, (near_cols, far_cols) in enumerate(sky_rows):
+        sp = f"{p}_sky{k}"
+        arr(f"{sp}_h", 'int16_t', [h for h, _, _, _ in near_cols])
+        arr(f"{sp}_d", 'uint8_t', [d for _, d, _, _ in near_cols])
+        arr(f"{sp}_day", 'color_t', [rgb565(c) for _, _, c, _ in near_cols])
+        arr(f"{sp}_night", 'color_t', [rgb565(c) for _, _, _, c in near_cols])
+        arr(f"{sp}_h2", 'int16_t', [h for h, _ in far_cols])
+        arr(f"{sp}_d2", 'uint8_t', [d for _, d in far_cols])
+        x, y, z, _ = lv.skylines[k]
+        sky_c.append(f"{{{cfloat(x)}, {cfloat(y)}, {cfloat(z)}, {sp}_h, {sp}_d, "
+                     f"{sp}_day, {sp}_night, {sp}_h2, {sp}_d2}}")
+    table(f"{p}_skylines", 'lvl_skyline_t', sky_c)
     table(f"{p}_areas", 'lvl_area_t',
           [f"{{{cstr(n)}, {s}}}" for n, s in lv.area_rows])
     table(f"{p}_gaps", 'lvl_gap_t',
@@ -3555,10 +4074,10 @@ def emit_level(lv, out, mesh_names):
            for c, hw, hh, (rc, rs), wl, hl, texels in shadow_decals])
     out.append(f"const level_t {p.replace('k_', 'k_level_', 1)} = {{")
     out.append(f"    {cstr(lv.name)}, {cfloat(x0)}, {cfloat(z0)}, {cfloat(x1)}, {cfloat(z1)},")
-    out.append(f"    {cfloat(lv.fog[0])}, {cfloat(lv.fog[1])}, {cfloat(lv.lod)},")
+    out.append(f"    {cfloat(lv.fog[0])}, {cfloat(lv.fog[1])},")
     out.append(f"    {p}_cols, {len(lv.cols)}, {p}_segs, {len(lv.segs)},")
     out.append(f"    {cfloat(cell)}, {gw}, {gh}, {p}_col_start, {p}_seg_start, {p}_items,")
-    out.append(f"    {p}_chunks, {len(chunks)}, {p}_insts,")
+    out.append(f"    {p}_chunks, {len(chunks)}, {p}_groups, {len(groups)}, {p}_insts,")
     out.append(f"    {pvs_c},")
     out.append(f"    {p}_spawns, {len(lv.spawns)}, {p}_areas, {len(lv.area_rows)},")
     out.append(f"    {p}_gaps, {len(lv.gaps)}, {p}_challenges, {len(lv.ch_rows)},")
@@ -3570,7 +4089,8 @@ def emit_level(lv, out, mesh_names):
     out.append(f"    {p}_contacts, {len(contacts)},")
     out.append(f"    {p}_shafts, {len(lv.shafts)},")
     out.append(f"    {p}_shadows, {len(shadow_decals)},")
-    out.append(f"    {p}_lamps, {len(lv.lamps)}}};")
+    out.append(f"    {p}_lamps, {len(lv.lamps)},")
+    out.append(f"    {p}_skylines, {len(sky_rows)}, {rgb565(back_day)}, {rgb565(back_night)}}};")
 
 
 def lum(c):

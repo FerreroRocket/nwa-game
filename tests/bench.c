@@ -54,11 +54,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+
 #include "../game/camcorder.h"
 #include "../game/game.h"
 #include "../game/game_debug.h"
 #include "../game/level.h"
 #include "../game/park.h"
+#include "../game/skyline.h"
 #include "../game/perf.h"
 #include "../game/render/raster.h"
 #include "../game/tuning.h"
@@ -290,7 +292,24 @@ typedef struct {
   double t_src, t_pieces, t_fills, t_rows, t_written;
   /* shadow overlays (their setups are in fills) and the sky's sun */
   double s_rows, s_scanned, s_written, sky_sun_px, sky_haze_px;
+  /* the skyline: panorama columns worked out, pixels checked */
+  double sky_work, sky_line_px;
 } work_t;
+
+/* The skyline (game/skyline.c), cycle model: per screen column (when the
+ * level has panoramas) the ray, its pseudo-angle, three rows projected (a
+ * divide each), two colour mixes: ~300 instructions; per column per
+ * panorama blended: two columns' heights over their distances (two
+ * divides each) and colours unpacked, ~130. Single-precision -Os counts,
+ * 1 cycle each; doubled on the calculator below (its tables are in
+ * flash, like the meshes whose costs came out several times their
+ * instructions). Its rows (raster.c skyline_row): ~4 a pixel checked. */
+static double s_sky_ms; /* the last stages()' skyline share, ms */
+static double sky_cycles(const work_t *w) {
+  return (w->sky_work > 0 ? 300.0 * FB_W : 0.0) + 130.0 * w->sky_work +
+         4.0 * w->sky_line_px;
+}
+#define SKY_DEVICE_K 2.0
 
 /* The textured surfaces' share (cycle model), split XF / RA. */
 static double t_xf_cycles(const work_t *w) {
@@ -336,7 +355,8 @@ static void stages(const model_t *m, const work_t *w, double scale,
                    m->meshes * w->meshes + m->queued * w->queued +
                    m->lit * w->lit + m->g_queued * w->g_queued +
                    m->d_queued * w->d_queued + m->d_tris * w->d_tris +
-                   t_xf_cycles(w)) * k;
+                   t_xf_cycles(w) + sky_cycles(w)) * k;
+  s_sky_ms = sky_cycles(w) * k;
   out[PS_RASTER] = (t_ra_cycles(w) + m->fills * w->fills + m->scanned * w->scanned +
                     m->covered * w->covered +
                     m->written * (w->written - w->g_written) +
@@ -359,7 +379,7 @@ static double cycles(const model_t *m, const work_t *w) {
          g_cycles(m, w) + d_cycles(m, w) + m->lit * w->lit +
          m->fog_px * w->fog_px + m->nofog_px * w->nofog_px +
          m->rows * w->rows + m->fog_changes * w->fog_changes +
-         t_xf_cycles(w) + t_ra_cycles(w);
+         t_xf_cycles(w) + t_ra_cycles(w) + sky_cycles(w);
 }
 
 static bool s_camcorder; /* --camcorder */
@@ -401,7 +421,8 @@ static void device_stages(const work_t *w, const double model[PS_N],
   out[PS_UPDATE] = model[PS_UPDATE] * d->up_k;
   const tex_device_t *t = &k_tex_device;
   out[PS_SCENE] = (d->xf_tri * w->tris + t->src_us * w->t_src +
-                   t->piece_us * (w->t_pieces - w->t_src)) / 1000.0;
+                   t->piece_us * (w->t_pieces - w->t_src)) / 1000.0 +
+                  s_sky_ms * SKY_DEVICE_K;
   out[PS_RASTER] = (d->ra_fill * w->fills + t->fill_us * w->t_fills +
                     d->ra_row * (w->rows + w->g_rows + w->t_rows) +
                     t->row_us * w->t_rows + d->ra_px * w->scanned +
@@ -446,7 +467,7 @@ static work_t work_of(uint32_t tests) {
               st->g_written, st->px_fog,
               (double)st->px_written - st->g_written - st->px_fog - st->t_written,
               st->rows, st->fog_changes, 0,
-              0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
   w.t_src = st->t_src;
   w.t_pieces = st->t_pieces;
   w.t_fills = st->t_fills;
@@ -457,6 +478,8 @@ static work_t work_of(uint32_t tests) {
   w.s_written = st->s_written;
   w.sky_sun_px = st->sky_sun_px;
   w.sky_haze_px = st->sky_haze_px;
+  w.sky_line_px = st->sky_line_px;
+  w.sky_work = skyline_work();
   if (s_fx_on) {
     const camfx_stats_t *fx = camfx_stats();
     w.fx_px = fx->px;
@@ -628,6 +651,8 @@ static int shot(const char *level, const char *eye, const char *look,
   game_render(); /* twice: lens flares go by the last frame's sun */
   game_render();
   write_ppm(out, s_fb);
+  printf("shot: %u triangles queued of R_MAX_TRIS %d\n",
+         (unsigned)r_stats()->tris_queued, R_MAX_TRIS);
   return 0;
 }
 
@@ -765,13 +790,29 @@ int main(int argc, char **argv) {
   memset(&worst_w, 0, sizeof worst_w);
   double prev_ms = 0, min_reach = 1, cyc_worst = 0, cyc_sum = 0;
   int pulled = 0;
+  uint32_t d_tris_max = 0;
+  double fog_sum = 0;
+  /* LOD (game_debug_lod_trace): each group's level and fade, this frame
+   * and the last; pops: a group seen both frames whose place moved
+   * POP_STEPS or more (half a fade) in one frame, i.e. it switched or
+   * appeared without fading. Triangles at each level (instances' meshes,
+   * before culling). */
+  enum { POP_STEPS = R_DITHER_ALL / 2, MAX_GROUPS = 4096 };
+  static uint8_t trace[2][MAX_GROUPS];
+  const level_t *lvd = level_by_name(level);
+  const int n_groups = lvd->n_groups < MAX_GROUPS ? lvd->n_groups : MAX_GROUPS;
+  long pops = 0, fading = 0, lvl_groups[4] = {0}, lvl_tris[4] = {0};
+  long worst_q_tris[4] = {0};
+  uint32_t worst_q = 0;
   while (!game_debug_fly_done() && n < MAXF) {
+    game_debug_lod_trace(trace[n & 1], n_groups);
     /* The adaptive draw distance reads the last frame's time: here, its
      * estimate (the calculator: its clock). */
     game_debug_frame_time(adapt ? (int64_t)(prev_ms * 1000.0) : 0);
     work_t w = frame(0);
     if (game_debug_reach() < min_reach) min_reach = game_debug_reach();
     pulled += game_debug_reach() < 1.0f;
+    fog_sum += game_debug_fog_end();
     for (int i = 0; i < n_oracle; i++)
       if (oracles[i] == n) {
         printf("  frame %d:\n", n);
@@ -808,8 +849,35 @@ int main(int argc, char **argv) {
     if (d_ms > d_worst) d_worst = d_ms;
     d_sum += d_ms;
     if (w.d_queued > d_max) d_max = w.d_queued;
+    if (r_stats()->d_tris > d_tris_max) d_tris_max = r_stats()->d_tris;
     const r_stats_t *st = r_stats();
     dropped += st->decals_dropped;
+    {
+      const uint8_t *cur = trace[n & 1], *prev = trace[(n & 1) ^ 1];
+      long tl[4] = {0};
+      for (int g = 0; g < n_groups; g++) {
+        if (cur[g] == 0xFF) continue;
+        const int lvl = cur[g] / R_DITHER_ALL, t = cur[g] % R_DITHER_ALL;
+        if (n > 0 && prev[g] != 0xFF) {
+          const int d = (int)cur[g] - (int)prev[g];
+          if (d >= POP_STEPS || -d >= POP_STEPS) pops++;
+        }
+        fading += t > 0;
+        lvl_groups[lvl]++;
+        if (lvl > 2) continue;
+        const lvl_group_t *gr = &lvd->groups[g];
+        for (int i = gr->first; i < gr->first + gr->n; i++) {
+          const unsigned m = lvd->insts[i].lods;
+          if ((m >> lvl & 1) || (t && lvl < 2 && (m >> (lvl + 1) & 1)))
+            tl[lvl] += lvd->insts[i].mesh->n_tris;
+        }
+      }
+      for (int k = 0; k < 4; k++) lvl_tris[k] += tl[k];
+      if (st->tris_queued > worst_q) {
+        worst_q = st->tris_queued;
+        for (int k = 0; k < 4; k++) worst_q_tris[k] = tl[k];
+      }
+    }
     if (st->tris_queued > max_queued) max_queued = st->tris_queued;
     if (st->t_queued > t_peak) t_peak = st->t_queued;
     if (w.t_pieces > t_pieces_max) t_pieces_max = w.t_pieces;
@@ -840,6 +908,7 @@ int main(int argc, char **argv) {
   if (adapt)
     printf("  adaptive draw distance: down to %.0f%%, pulled in for %d frames "
            "(--no-adapt: off)\n", min_reach * 100.0, pulled);
+  printf("  draw distance (fog end) drawn: %.0f m on average\n", n ? fog_sum / n : 0);
   printf("  worst frame's work: %.0f tris tested, %.0f queued, %.0f px "
          "scanned, %.0f covered, %.0f written, %.0f park tests\n", worst_w.tris,
          worst_w.queued, worst_w.scanned, worst_w.covered, worst_w.written,
@@ -855,6 +924,8 @@ int main(int argc, char **argv) {
   printf("  (cycle model) decals: %.2f ms a frame (worst %.2f; at most %.0f at once, "
          "%.0f of the worst frame's pixels drawn), included above\n",
          n ? d_sum / n : 0, d_worst, d_max, worst_w.d_written);
+  printf("  decal triangles: peak %u of R_MAX_DECAL_TRIS %d\n", d_tris_max,
+         R_MAX_DECAL_TRIS);
   if (s_camcorder)
     printf("  (cycle model) camcorder filter + 2x scale: %.2f ms a frame (worst %.2f), "
            "less %.2f the plain scale-up would take in the push, included "
@@ -905,6 +976,17 @@ int main(int argc, char **argv) {
   printf("  triangle queue: peak %u of R_MAX_TRIS %d, %u dropped (triangles "
          "and decals)\n",
          max_queued, R_MAX_TRIS, dropped);
+  printf("  LOD: groups a frame at levels 0/1/2/culled %.0f/%.0f/%.0f/%.0f, "
+         "fading %.1f; their triangles %.0f/%.0f/%.0f (at the queue's peak "
+         "%ld/%ld/%ld)\n",
+         (double)lvl_groups[0] / n, (double)lvl_groups[1] / n,
+         (double)lvl_groups[2] / n, (double)lvl_groups[3] / n,
+         (double)fading / n, (double)lvl_tris[0] / n, (double)lvl_tris[1] / n,
+         (double)lvl_tris[2] / n, worst_q_tris[0], worst_q_tris[1],
+         worst_q_tris[2]);
+  printf("  pop-in: %ld LOD switches or appearances without a fade (a group's "
+         "place jumping %d+ of %d steps in a frame)\n",
+         pops, POP_STEPS, R_DITHER_ALL);
   printf("  (scale: the lab start view, %.0f tris tested, %.0f px covered, "
          "%.0f k cycles = %.1f ms, i.e. %.0f effective MHz)\n", lab.tris,
          lab.covered, lab_cycles / 1e3, LAB_REN_MS,

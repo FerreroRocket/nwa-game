@@ -12,7 +12,7 @@ errors.
 
 | kind | keys | what |
 |------|------|------|
-| `level` | `name bounds=x0,z0,x1,z1 fog=start,end lod= cell=8 chunk=16 ground=mat` | first line. The world ends at `bounds`: a soft invisible wall (stops you, no bounce, never a bail); put real scenery in front of it. `ground=none` draws no floor. |
+| `level` | `name bounds=x0,z0,x1,z1 fog=start,end lod=1 cell=8 chunk=16 ground=mat` | first line. The world ends at `bounds`: a soft invisible wall (stops you, no bounce, never a bail); put real scenery in front of it. `ground=none` draws no floor. `lod=0`: everything always at full detail (the lab). |
 | `box` | rect, `top base=0 mat grind= walls= draw=1` | solid with a flat top. `grind=nesw`/`all`: grindable top edges. `walls=`: sides that block (default all). Where a slope's top edge lies on a side at the box's top height, that stretch is no wall (you ride up onto it); the generator does this. |
 | `slope` | rect, `y=low,high up=dir mat grind= walls=` | planar wedge rising toward `up`: banks, kickers, hubbas (`grind=` edges follow the slope). |
 | `qp` | rect, `face=dir r= h=r base=0 mat deckmat walls= sides=1 sag=0.03 rise=0` | quarter pipe whose riding surface faces `face`; foot on that edge of the rect, deck behind. `h<r`: part of the arc (a kicker); `h>r`: adds vert. Its coping is a lip segment. `rise=`: on a slope, its base rising that much from the x0/z0 end to the other (pair it with a `slope` for the flat between two walls). `sag=`: a coarser mesh (max gap to the true arc). |
@@ -35,7 +35,9 @@ errors.
 | `area` | `id name spawn` | travel menu entry. |
 | `gap` | `name from=rect to=rect hidden=0` | take off in `from`, land in `to`. List specific gaps first. `hidden=1`: a zone for challenges, no popup. |
 | `challenge` | `name area type spawn at=x,y,z intro="a|b" time=120` + `target=` (score, combo), `trick=` (+ `gap=`), `gap=`, `rail=` | types: `score`, `trick` (`KICKFLIP`, ... or `ANY_GRAB`, `ANY_FLIP`), `grind` (end to end), `combo`, `gap`. `at` is the marker. |
-| `zone` | rect, `fog=start,end lod= blend=10` | draw distance while the camera is inside. |
+| `zone` | rect, `fog=start,end blend=10` | draw distance while the camera is inside. |
+| `skyline` | `at=x,z y=2 near=80` | a 360° panorama of the distant scene baked from (x, y, z): what's at least `near` m away (and the backdrop). Drawn behind everything as part of the sky, the nearest ones blended by distance; real geometry fades into it at the fog's end. Put a few round the map (where you ride; the tower tops). |
+| `backdrop` | `dist=d0,d1 h=h0,h1 seed=1 mat=grass` | hills round the world, `d0`..`d1` m from the middle, `h0`..`h1` m high: only in the skylines, the far layer. One per level. |
 | `lift` | rect, `spawn` | stop on it to be carried to `spawn`. |
 | `fly` | `eye=x,y,z look=x,y,z` | the benchmark's fly path, in order. |
 
@@ -52,7 +54,7 @@ axis, anchored at the world origin, so neighbours line up) and a shade
 level from their baked colour. Grimy variants (`concrete_grime`, ...)
 replace the clean texture where a surface is occluded or worn, and on a
 quarter of the rest. Textured within `TEX_FAR` (tuning.h, 16 m), flat
-beyond; far (LOD) pieces are always flat. On walls, u runs to the right
+beyond; simplified (LOD) pieces are always flat. On walls, u runs to the right
 as seen from in front (so graffiti reads the right way round). Each
 texture has mip levels; the renderer picks one per row from the texel
 density (`TEX_LOD_BIAS`).
@@ -83,3 +85,16 @@ Chunk visibility is precomputed too (`chunk_pvs`, solved by
 buildings and slopes hide completely from every eye under the cell's
 ceiling, and again for eyes up to 10 m above it (big airs, the
 fly-through). Nothing to set; it only culls, never changes the image.
+
+**Level of detail.** The converter makes each object (building, ramp,
+box, prop, ground tile) three ways: full (level 0), simplified (level 1:
+the far mesh, flat colour, fewer triangles; a ground tile one quad) and a
+box or silhouette (level 2: an object's bounding box in its area-weighted
+colours, props without poles or trunks); level 3 is not drawn. Objects
+are grouped per chunk by size class (`LOD_CLASS`), and the game picks a
+group's level from its projected size on screen, not a fixed distance
+(`LOD_PX_*` in tuning.h): big buildings stay detailed far off, small props
+drop early and go below `LOD_PX_CULL` px. Within `LOD_NEAR_FULL` m it's
+always level 0. Each switch, appearance and disappearance cross-fades over
+a band of sizes (`LOD_FADE`) with a 4x4 ordered dither, the two levels in
+complementary pixels (no blending), moving with the camcorder's grain.

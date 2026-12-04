@@ -36,10 +36,16 @@ game/            all game code; platform-independent C11
                  levels/*.lvl by tools/gen-level.py (don't edit), which
                  also bakes colour: occlusion, tint, wear, sun and
                  shadows (small casters' ground shadows as shadow
-                 decals, lvl_shadow_t; levels/README)
+                 decals, lvl_shadow_t; levels/README), LOD levels
+                 per object (full, simplified, box) in groups per
+                 chunk and size, and the skyline panoramas
   park.c         collision over the current level: exact colliders (box,
                  slope, quarter pipe, bowl corner), grind segments, all
                  looked up through the level's coarse grid
+  skyline.c      the far field: per screen column, the level's baked
+                 360° panoramas (lvl_skyline_t: building tops and
+                 hills, near and far layer) blended by distance with
+                 parallax, handed to the rasteriser as part of the sky
   perf.c         frame time by stage (readout, fly-through report)
   challenge.c    gaps and challenge goals, checked each tick (lifts and
                  teleports are in game.c)
@@ -88,7 +94,10 @@ game/            all game code; platform-independent C11
                  perspective-correct at row ends and affine along rows,
                  a mip level per row from its texel density, a texel +
                  palette load a pixel, never fogged; lens flares
-                 (r_flare) added per band last; decals:
+                 (r_flare) added per band last; LOD cross-fades as a
+                 complementary 4x4 ordered dither (r_set_dither); the
+                 fog's end dithers onto the skyline (r_set_skyline,
+                 drawn with the sky); decals:
                  textured quads, affine, filled after each band's
                  triangles, no z write),
                  mesh.h, surface.h (a band of the screen), text (3x5
@@ -258,8 +267,8 @@ template) and Epsilon master `ea4d93b`
   puts `.data`, `.bss` and `.heap` in that window and reserves no stack;
   nothing links `malloc`/`_sbrk`, so static data is all the RAM the app
   uses. The check measures `_heap_start - _data_section_start_ram` (padding
-  and unnamed sections included). Static use is 130.9 KB (130,852 B,
-  2026-12-04: the triangle queue 45 KB, the texture cache 25 KB; 220 B
+  and unnamed sections included). Static use is 130.3 KB (130,340 B,
+  2026-12-04: the triangle queue 45 KB, the texture cache 25 KB; 732 B
   under the budget, so find RAM before adding any). The 128 KiB budget
   is deliberately below the measured window (~21 KiB margin) for other
   firmware versions. **To get the real window,** run the app

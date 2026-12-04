@@ -615,21 +615,51 @@
 #define CONTACT_PIECE_FAR 6.0f
 #define CONTACT_PIECE_PER_M 0.3f
 
+/* ------------------------------------------------------ LOD and skyline */
+/* Level geometry comes in LOD groups (level.h lvl_group_t: a chunk's
+ * objects of one size), each drawn at the level its objects' projected
+ * radius (px, at the adaptive draw distance) picks: full down to
+ * LOD_PX_1, simplified down to LOD_PX_2, a box or silhouette down to
+ * LOD_PX_CULL, then nothing. Each switch cross-fades (an ordered
+ * dither: raster.h r_set_dither) while the size is within +-LOD_FADE of
+ * its threshold; nearer than LOD_NEAR_FULL m (where textures and
+ * Gouraud show) a group stays full, fading out of it over the next
+ * LOD_NEAR_FULL * 2 * LOD_FADE m. */
+#define LOD_PX_1 40.0f
+#define LOD_PX_2 12.0f
+#define LOD_PX_CULL 1.5f
+#define LOD_FADE 0.08f
+#define LOD_NEAR_FULL 20.0f
+/* The skyline (game/skyline.c) behind everything, in levels that have
+ * one: the fog then stops SKY_FOG_GAP short of the sky and the last of
+ * the draw distance dithers out onto the skyline (raster.h fog_gap),
+ * whose near layer is as hazy as that; its far layer (hills beyond the
+ * bounds) SKY_FAR_GAP short (less hazy than it should be, or it'd be
+ * gone). Panoramas blend by 1 / (d^2 + SKY_W0^2)^2
+ * of the eye's distance d from each, less SKY_W_MIN of the total. */
+#define SKY_FOG_GAP 0.22f
+#define SKY_FAR_GAP 0.3f
+#define SKY_W0 30.0f
+#define SKY_W_MIN 0.02f
+
 /* ------------------------------------------------ Adaptive draw distance */
 /* When a frame (updates + render + push, measured) runs over ADAPT_SLOW_US,
  * the next frames draw less far: fog start, fog end (the far plane) and
- * the LOD distance are scaled down by ADAPT_DOWN per frame, to at most
+ * the LOD sizes are scaled down by ADAPT_DOWN of themselves per frame, to at most
  * ADAPT_MIN of the zone's; under ADAPT_FAST_US they come back by ADAPT_UP
  * per frame. Render only: game state never depends on it, and headless
  * runs (replays, goldens, tests) read a zero clock, so it stays at 1.
  * The threshold is under the 30 ms target (it was 30 / 27 until
- * 2026-12-02): it can only act after a slow frame, so it has to start
- * on the frames leading up to the worst. */
-#define ADAPT_SLOW_US 28000u
-#define ADAPT_FAST_US 25000u
-#define ADAPT_DOWN 0.08f
+ * 2026-12-02, 28 / 25 until the doubled draw distances, 2026-12-04): it
+ * can only act after a slow frame, so it has to start on the frames
+ * leading up to the worst. ADAPT_MIN 0.35 (0.5 before 2026-12-04) is
+ * still about the old full distances; the skyline shows what's beyond. */
+#define ADAPT_SLOW_US 27000u
+#define ADAPT_FAST_US 24000u
+#define ADAPT_DOWN 0.05f /* 0.08 (of 1, not a share) until LOD fades:
+                             a jump that size pops what's fading */
 #define ADAPT_UP 0.01f
-#define ADAPT_MIN 0.5f
+#define ADAPT_MIN 0.35f
 
 /* ---------------------------------------------------- Camcorder filter */
 /* An optional look (pause menu: CAMCORDER, saved), applied per band after

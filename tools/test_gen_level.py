@@ -242,7 +242,7 @@ class Visibility(unittest.TestCase):
         lv = level("building rect=-2,-40,2,40 h=10\n"
                    "bench rect=-30,-1,-28,1\nbench rect=28,-1,30,1\n", head)
         out = "\n".join(emit(lv))
-        chunks = re.findall(r"\{(-?[\d.]+)f, [-\d.]+f, (-?[\d.]+)f, [\d.]+f, \d+, \d+, \d+, \d+, \d+, \d+\}",
+        chunks = re.findall(r"\{(-?[\d.]+)f, [-\d.]+f, (-?[\d.]+)f, [\d.]+f, \d+, \d+, \d+, \d+\}",
                             out.split("k_t_chunks[] = {")[1].split("};")[0])
         xs = [float(x) for x, _ in chunks]
         west, east = xs.index(min(xs)), xs.index(max(xs))
@@ -534,9 +534,59 @@ class ShadowDecals(unittest.TestCase):
         # open all of it
         lv = level("building rect=-4,-4,-2,4 h=12\nbush at=0,0\nbush at=-10,8\n")
         text = "\n".join(emit(lv))
-        suns = sorted(int(r.strip().rstrip('},').split(',')[-3])
+        suns = sorted(int(r.strip().rstrip('},').split(',')[-4])
                       for r in self.table(text, "lvl_inst_t k_t_insts[]") if "_s_bush" in r)
         self.assertEqual(suns, [0, 255])
+
+
+class Lod(unittest.TestCase):
+    """LOD groups (screen-size levels) and the skyline panoramas."""
+
+    def insts(self, text):
+        start = text.index("lvl_inst_t k_t_insts[]")
+        return [r for r in text[start:text.index("};", start)].split("\n")[1:]
+                if r.strip() and r.strip() != "{0}"]
+
+    def test_every_level_draws_each_object(self):
+        # a building and a bench: each is drawn at levels 0, 1 and 2 by
+        # some part (full, simplified, box), none by two parts at once
+        text = "\n".join(emit(level("building rect=-4,-4,4,4 h=12\n"
+                                     "bench rect=10,10,12,11\n")))
+        masks = [int(r.strip().rstrip('},').split(',')[-2]) for r in self.insts(text)]
+        self.assertTrue(masks)
+        union = 0
+        for m in masks:
+            self.assertTrue(0 < m <= 7, m)
+            union |= m
+        self.assertEqual(union, 7)
+        groups = re.findall(r"\{(-?[\d.]+)f, [-\d.]+f, (-?[\d.]+)f, [\d.]+f, ([\d.]+)f, \d+, \d+\}",
+                            text.split("lvl_group_t k_t_groups[] = {")[1].split("};")[0])
+        sizes = sorted(float(g[2]) for g in groups)
+        self.assertGreater(sizes[-1], 4.0)   # the building's group: big
+        self.assertLess(sizes[0], sizes[-1])  # the bench's: smaller
+
+    def test_lod_off_is_full_detail(self):
+        head = "level name=t bounds=-20,-20,20,20 lod=0\nspawn name=s at=0,0,0\n"
+        text = "\n".join(emit(level("building rect=-4,-4,4,4 h=12\n", head)))
+        # every group too big ever to coarsen: level 0 always
+        sizes = re.findall(r"\{[-\d.]+f, [-\d.]+f, [-\d.]+f, [\d.]+f, ([\d.]+)f, \d+, \d+\}",
+                           text.split("lvl_group_t k_t_groups[] = {")[1].split("};")[0])
+        self.assertTrue(sizes)
+        self.assertEqual({float(v) for v in sizes}, {float(gl.LOD_NEVER)})
+
+    def test_skyline_sees_the_building(self):
+        # a panorama at the middle, a tall building to the east (+x) beyond
+        # its near distance: a top that way, nothing west
+        text = "\n".join(emit(level("building rect=14,-3,18,3 h=20\n"
+                                     "skyline at=0,0 near=8\n")))
+        h = [int(v) for v in re.search(r"k_t_sky0_h\[\] = \{([^}]*)\}", text)
+             .group(1).replace("\n", " ").split(",") if v.strip()]
+        self.assertEqual(len(h), gl.SKY_COLS)
+        east = h[0]                       # pseudo-angle 0: +x
+        west = h[gl.SKY_COLS // 2]
+        self.assertNotEqual(east, gl.SKY_NONE)
+        self.assertGreater(east, 150)     # ~20 m, in dm
+        self.assertEqual(west, gl.SKY_NONE)
 
 
 class Textures(unittest.TestCase):

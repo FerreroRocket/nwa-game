@@ -74,20 +74,51 @@ typedef struct {
                   reaching it, /255 (the level's shadows on it) */
   uint8_t lamp; /* a shared prop: the street lamps' light on it at night,
                    /255 (NIGHT) */
+  uint8_t lods; /* the LOD levels it's drawn at: bit k for level k (0 full,
+                   1 simplified, 2 a box or silhouette) */
   const mesh_night_t *night; /* a prelit mesh's night colours, or NULL */
 } lvl_inst_t;
 
-/* A render chunk: its instances, culled as a whole by a bounding sphere.
- * Beyond the level zone's LOD distance the LOD instances are drawn
- * instead (if any). Its shadow overlays (mesh.h MESH_SHADE: the sun's
- * shadows on the ground and on big surfaces, tools/gen-level.py) are
- * drawn after the whole level, over what's there. */
+/* A LOD group: one render chunk's objects of one size class
+ * (tools/gen-level.py LOD_CLASS), drawn at the level that how big `size`
+ * looks from the eye picks (game.c draw_level: LOD_PX_*, cross-fading
+ * between levels; culled below the last). Its instances say which levels
+ * they're in (lvl_inst_t.lods). */
+typedef struct {
+  float cx, cy, cz, radius; /* bounding sphere of everything it draws */
+  float size;               /* its objects' radius (m) */
+  uint16_t first, n;        /* instances */
+} lvl_group_t;
+
+/* A render chunk: its LOD groups, culled as a whole by a bounding sphere.
+ * Its shadow overlays (mesh.h MESH_SHADE: the sun's shadows on the ground
+ * and on big surfaces, tools/gen-level.py) are drawn after the whole
+ * level, over what's there. */
 typedef struct {
   float cx, cy, cz, radius;
-  uint16_t first, n;
-  uint16_t lod_first, lod_n;
+  uint16_t group_first, n_groups;
   uint16_t shade_first, shade_n;
 } lvl_chunk_t;
+
+/* A skyline (tools/gen-level.py skyline_bake): the distant scene round a
+ * spot (x, z; eye y up), drawn behind everything (game/skyline.c). Per
+ * column (SKY_COLS round it, by game/skyline.c sky_angle): the near
+ * layer, the level's own geometry far from the spot: its top's height
+ * (dm; SKY_NONE: nothing, the far ground) and distance (SKY_D m), its
+ * colour by day and by night; the far layer, hills beyond the bounds:
+ * top (dm) and distance (SKY_D2 m). */
+#define SKY_COLS 512
+#define SKY_NONE (-32768)
+#define SKY_D 2.0f
+#define SKY_D2 8.0f
+typedef struct {
+  float x, y, z;
+  const int16_t *h;
+  const uint8_t *d;
+  const color_t *day, *night;
+  const int16_t *h2;
+  const uint8_t *d2;
+} lvl_skyline_t;
 
 typedef struct {
   const char *name;
@@ -135,11 +166,10 @@ typedef struct {
 } lvl_challenge_t;
 
 /* Draw distance by area: fog from fog0 to fog1 (m, view depth) while the
- * camera is inside; LOD pieces beyond lod (m). Blended over `blend` m
- * outside the rectangle. */
+ * camera is inside, blended over `blend` m outside the rectangle. */
 typedef struct {
   float x0, z0, x1, z1;
-  float fog0, fog1, lod, blend;
+  float fog0, fog1, blend;
 } lvl_zone_t;
 
 /* A lift: stop on its pad and it carries you to its top spawn. */
@@ -219,7 +249,7 @@ typedef struct {
 typedef struct {
   const char *name;
   float x0, z0, x1, z1; /* bounds: the world ends here (walls) */
-  float fog0, fog1, lod; /* default draw distance */
+  float fog0, fog1; /* default draw distance */
   const lvl_col_t *cols;
   uint16_t n_cols;
   const lvl_seg_t *segs;
@@ -233,6 +263,8 @@ typedef struct {
   const uint16_t *items;
   const lvl_chunk_t *chunks;
   uint16_t n_chunks;
+  const lvl_group_t *groups;
+  uint16_t n_groups;
   const lvl_inst_t *insts;
   /* Chunk visibility (tools/gen-level.py chunk_pvs): camera cells of
    * pvs_cell m over the chunk grid from (x0, z0), pvs_w x pvs_h. Row
@@ -275,6 +307,11 @@ typedef struct {
   uint16_t n_shadows;
   const lvl_lamp_t *lamps;
   uint8_t n_lamps;
+  /* Skylines (none: the fog goes all the way to the sky, as before) and
+   * the far layer's colour by day and by night. */
+  const lvl_skyline_t *skylines;
+  uint8_t n_skylines;
+  color_t back_day, back_night;
 } level_t;
 
 extern const level_t k_level_lab;  /* the test park (tests, replays) */

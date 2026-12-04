@@ -38,8 +38,16 @@ void game_debug_chunk_filter(const uint8_t *bits);
  * the draw distance now (1 = the zone's). */
 void game_debug_frame_time(int64_t us);
 float game_debug_reach(void);
-/* Scales every LOD distance (bench experiments; 1 = as the level says). */
+/* The far plane (fog end, m) of the last frame drawn. */
+float game_debug_fog_end(void);
+/* Scales every LOD group's size on screen (bench experiments; 1 = as
+ * tuned, < 1 coarser sooner). */
 void game_debug_lod_scale(float k);
+/* Each frame, per LOD group (level.h lvl_group_t, up to n): where it
+ * drew, level * R_DITHER_ALL + its fade (game.c lod_pick; 3 *
+ * R_DITHER_ALL: culled by its size), or 0xFF if it wasn't looked at
+ * (frustum, chunk visibility). NULL: off. */
+void game_debug_lod_trace(uint8_t *per_group, int n);
 /* Textured surfaces (tuning.h TEX_FAR) on (the default) or off: every
  * surface flat, as before milestone 10. */
 void game_debug_textures(bool on);
@@ -50,8 +58,9 @@ void game_debug_tex_far(float k);
 void game_debug_tex_lod(float bias, int dither);
 /* Chunk visibility (level.h pvs) on (the default) or off. */
 void game_debug_pvs(bool on);
-/* false: shadow overlays aren't shed when the triangle queue fills
- * (SHADOW_QUEUE_MAX), so the image doesn't depend on what else is queued. */
+/* false: shadow overlays and the rider's shadow aren't shed when the
+ * triangle queue fills (SHADOW_QUEUE_MAX, RIDER_SHADOW_QUEUE_MAX), so the
+ * image doesn't depend on what else is queued. */
 void game_debug_shadow_cap(bool on);
 /* During a fly-through: the camera's eye and look-at point, until the next
  * tick moves them. */

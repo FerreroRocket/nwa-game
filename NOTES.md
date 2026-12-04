@@ -1643,3 +1643,44 @@ To do:
   lamp out of the bake on the flat ground under it.
 - Not yet checked on the calculator: the frame times above are the bench's
   estimate. Run the FLY-THROUGH TEST with NIGHT: ON to confirm.
+
+## Long-distance rendering (2026-12-04)
+- LOD by screen size: gen-level.py makes every object full / simplified /
+  box-or-silhouette (props: no poles or trunks; ground tiles: one quad),
+  grouped per chunk by size class (lvl_group_t, lvl_inst_t.lods). game.c
+  lod_pick: level from projected size (LOD_PX_1 40, LOD_PX_2 12, cull 1.5
+  px), full within LOD_NEAR_FULL 20 m. Old fixed-distance `lod=` gone
+  (level `lod=0`: the lab, always full).
+- Transitions: every switch, appearance and cull cross-fades across a
+  +-LOD_FADE (8%) band of projected size, both levels drawn in
+  complementary 4x4 Bayer pixels (r_set_dither; phase moves with the
+  camcorder grain). No per-object hysteresis state (no RAM for it): a fade
+  is continuous in size, so there's no threshold to flicker on.
+  ADAPT_DOWN is now a share of the reach (5%) so a pull-in can't jump a fade.
+- Skyline (skyline.c): 6 panoramas in city.lvl (512 columns, near layer
+  = what's >= 80 m off, far layer = backdrop hills), blended 1/(d^2+30^2)^2
+  with parallax; drawn in sky_clear. Fog stops SKY_FOG_GAP short of the
+  sky and its last 4 levels dither onto the skyline: no hard edge.
+- Distances: level 40,128 (was 20,64), road zones 52,160 (26,80), mega
+  76,280 (40,150; 80,300 put the tower-top play view over 75% of the
+  queue). ADAPT_MIN 0.35 (0.5), ADAPT_SLOW/FAST 27/24 ms (28/25).
+- Bench before -> after (estimates, not calculator timings):
+  day worst 30.7 -> 31.7 ms, average 24.2 -> 24.5, mean draw distance
+  86 -> 146 m; camcorder worst 32.5 -> 32.4, average 25.7 -> 25.3, mean
+  draw distance 74 -> 117 m. Average stages (UP XF RA DE FX PU) day
+  0.18 6.37 9.18 2.02 0.78 5.70 -> 0.18 7.04 9.24 1.55 0.78 5.70 (skyline
+  ~0.9 ms in XF, modelled: bench sky_cycles x2). Queue peak fly-through
+  1034 -> 917, camcorder 900 -> 858; play tests 1050 of 1408.
+  Pop-in (bench: a group's level+fade jumping half a fade in a frame):
+  old system 9 chunk switches without a fade, now 0 (all four modes).
+- RAM 130,884 -> 130,340 B (skyline 960 B; R_MAX_DECAL_TRIS 160 -> 120,
+  the fly-through peaks at 67). Flash 1,067,812 -> 1,127,972 B binary.
+- PVS boxes now cover every LOD level's triangles; the rider's shadow is
+  unshed with game_debug_shadow_cap(false) (it's shed past 60% of the
+  queue, which made the PVS test's no-PVS image differ).
+- Known issues: decals and shadow decals still appear at fixed distances
+  without a fade; the dither's own cost isn't in the bench model (~5
+  groups fading a frame); not yet run on the calculator: run the
+  FLY-THROUGH TEST (day, night, camcorder) and refit k_device if the
+  skyline or LOD costs differ. The skyline is baked at 6 spots: riding far
+  from all of them its parallax is approximate.

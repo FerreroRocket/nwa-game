@@ -2,7 +2,7 @@
 # and the replays in tests/replays (they start with `start lab`). It draws
 # the hand-made meshes from game/meshes.c in the original order, and its
 # colliders reproduce the original hand-written ones bit for bit.
-level name=lab bounds=-30,-30,30,30 fog=10,32 ground=none
+level name=lab bounds=-30,-30,30,30 fog=10,32 ground=none lod=0
 
 # Ground: 12 x 12 blocks of 8 m checker tiles (96 m; the park ends at 30 m).
 checker n=12 size=8

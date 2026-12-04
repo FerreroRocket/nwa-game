@@ -881,6 +881,85 @@ static void test_band_heights_identical(void) {
          (unsigned long)max_queued, R_MAX_TRIS);
 }
 
+/* LOD cross-fades (raster.h r_set_dither): an object dithered at keep k
+ * and its complement (flip) cover every pixel exactly once between them,
+ * the kept one k/16 of the screen, at any dither phase (the camcorder's
+ * grain moves it) and the same for any band height. */
+static void test_lod_dither(void) {
+  static color_t a[FB_H][FB_W], b[FB_H][FB_W], ref[FB_H][FB_W];
+  const float iw[3] = {1, 1, 1};
+  const float q1[3][2] = {{0, 0}, {160, 0}, {160, 120}};
+  const float q2[3][2] = {{0, 0}, {160, 120}, {0, 120}};
+  static const uint8_t k_phase[] = {0, 5, 15};
+  for (unsigned ph = 0; ph < sizeof k_phase; ph++) {
+    for (int k = 0; k <= R_DITHER_ALL; k++) {
+      r_camera_t cam = test_camera();
+      cam.dither_phase = k_phase[ph];
+      for (int flip = 0; flip < 2; flip++) {
+        r_begin(&cam);
+        r_set_dither(k, flip != 0);
+        r_fill_test_triangle(q1, iw, 0x1234);
+        r_fill_test_triangle(q2, iw, 0x1234);
+        if (flip) {
+          flush(b);
+          r_render(R_BAND_H_MAX, copy_band, ref);
+          CHECK(memcmp(ref, b, sizeof b) == 0);
+        } else {
+          flush(a);
+        }
+      }
+      int na = 0, once = 0;
+      for (int y = 0; y < FB_H; y++)
+        for (int x = 0; x < FB_W; x++) {
+          na += a[y][x] == 0x1234;
+          once += (a[y][x] == 0x1234) + (b[y][x] == 0x1234) == 1;
+        }
+      CHECK(once == FB_W * FB_H);
+      CHECK(na == k * FB_W * FB_H / R_DITHER_ALL);
+    }
+  }
+}
+
+/* The skyline (raster.h r_set_skyline): per column, the near layer's
+ * colour from its top row down, the far layer's between its own top and
+ * that, the sky above; triangles are drawn over it; any band height. */
+static void test_skyline_layers(void) {
+  static color_t fb[FB_H][FB_W], ref[FB_H][FB_W];
+  static r_skyline_t sl;
+  for (int x = 0; x < FB_W; x++) {
+    sl.top[x] = (uint8_t)(40 + x % 30);
+    sl.top2[x] = (uint8_t)(x < 80 ? 20 + x % 7 : FB_H);
+    sl.col[x] = 0x4208;
+    sl.col2[x] = 0x8410;
+  }
+  r_camera_t cam = test_camera();
+  cam.sky = 0x001F;
+  cam.sky_top = 0x001F;
+  const float iw[3] = {1, 1, 1};
+  const float t[3][2] = {{10, 100}, {150, 100}, {80, 119}};
+  for (int pass = 0; pass < 2; pass++) {
+    r_begin(&cam);
+    r_set_skyline(&sl);
+    r_fill_test_triangle(t, iw, 0xFFE0);
+    if (pass == 0) {
+      r_render(R_BAND_H_MAX, copy_band, ref);
+    } else {
+      flush(fb);
+      CHECK(memcmp(ref, fb, sizeof fb) == 0);
+    }
+  }
+  for (int x = 0; x < FB_W; x++) {
+    CHECK(fb[sl.top[x]][x] == 0x4208 && fb[sl.top[x] - 1][x] != 0x4208);
+    if (x < 80) {
+      CHECK(fb[sl.top2[x]][x] == 0x8410);
+      CHECK(fb[sl.top2[x] - 1][x] != 0x8410 && fb[sl.top2[x] - 1][x] != 0x4208);
+    } else {
+      CHECK(fb[sl.top[x] - 1][x] != 0x8410);
+    }
+  }
+  CHECK(fb[105][80] == 0xFFE0); /* the triangle over it */
+}
+
 /* Gouraud (per-corner colours, mesh_t.vcol). A wall facing the camera,
  * dark blue at the bottom and yellow at the top: each row is one colour
  * (the gradient is vertical), the channels run from one end to the other,
@@ -6695,6 +6774,8 @@ int main(int argc, char **argv) {
   RUN(test_near_clip_wall);
   RUN(test_park_no_cracks);
   RUN(test_band_heights_identical);
+  RUN(test_lod_dither);
+  RUN(test_skyline_layers);
   RUN(test_gouraud);
   RUN(test_prelit_and_shading_lod);
   RUN(test_decals);

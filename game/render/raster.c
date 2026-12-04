@@ -81,6 +81,11 @@ static uint8_t s_outcode[R_MAX_VERTS];
 
 static bool s_begun;
 static r_camera_t s_cam;
+static uint8_t s_dither_phase; /* r_camera_t.dither_phase */
+/* r_set_dither's, packed: keep | flip << 5; DITHER_NONE: every pixel. */
+#define DITHER_NONE R_DITHER_ALL
+static uint8_t s_dither = DITHER_NONE;
+static const r_skyline_t *s_sky; /* r_set_skyline */
 static float s_light_vis = 1.0f; /* r_set_light_vis */
 static mat4_t s_view;
 static mat4_t s_vp; /* projection * view */
@@ -147,6 +152,10 @@ typedef struct {
                          faded by shade_far, only by the fog */
   bool add;           /* light added (r_draw_glow): solid is the light */
   const ttri_t *tt;   /* a textured triangle (solid, fog and vc unused) */
+  bool dithered;      /* flat, r_set_dither's: keeps the pixels where
+                         (pattern < dkeep) != dflip */
+  uint8_t dkeep;
+  bool dflip;
 } shade_t;
 
 static void unpack(color_t c, int *r, int *g, int *b) {
@@ -213,6 +222,24 @@ static color_t fog_mix(const fog_mix_t *m, int i) {
  * way to the sky, as the palettes do, in 1/256ths. */
 static uint16_t s_fog_w[FOG_LEVELS];
 static int s_sky_r, s_sky_g, s_sky_b;
+/* With a fog gap (r_camera_t.fog_gap): the blend level fog_mix takes for
+ * each fog level (held short of the sky), and how many of every 16
+ * pixels each level keeps (the last R_FOG_DITHER_LEVELS dither out).
+ * Without: level i blends i, every pixel kept. */
+static uint8_t s_fog_map[FOG_LEVELS];
+static uint8_t s_fog_keep[FOG_LEVELS];
+
+/* The ordered dither (r_set_dither, the fog's end): pixel (x, y) is kept
+ * when k_bayer[y & 3][x & 3] < keep. Rows are stored twice so a row
+ * offset by the x phase is 4 entries from k_bayer[r] + phase. */
+static const uint8_t k_bayer[4][8] = {{0, 8, 2, 10, 0, 8, 2, 10},
+                                      {12, 4, 14, 6, 12, 4, 14, 6},
+                                      {3, 11, 1, 9, 3, 11, 1, 9},
+                                      {15, 7, 13, 5, 15, 7, 13, 5}};
+/* The 4 pattern entries for screen row py, indexed by px & 3. */
+static const uint8_t *bayer_row(int py) {
+  return &k_bayer[(py + (s_dither_phase >> 2)) & 3][(4 - (s_dither_phase & 3)) & 3];
+}
 
 /* The fog's colour by screen column, FOG_SEG_W px at a time (sky_begin):
  * the sky's horizon, brighter and warmer looking toward the sun
@@ -708,6 +735,52 @@ static __attribute__((noinline)) void gouraud_rows(const grows_t *t,
   s_stats.g_fog += fogged;
 }
 
+/* A flat row that r_set_dither keeps part of (shade_t.dithered): pixels
+ * px .. pend at depth z (stepping by dzdx), kept where the pattern says
+ * (and where the fog's end keeps them), fogged by fm (NULL: none). The
+ * fog level state (lvl, its colour c and keep kp) carries on as in
+ * fill_triangle's own loop. Returns the pixels written. */
+static __attribute__((noinline)) uint32_t flat_row_dither(
+    uint16_t *zline, color_t *line, int px, int pend, int py, float z,
+    float dzdx, const shade_t *sh, const fog_mix_t *fm, int *lvl_io,
+    color_t *c_io, int *kp_io, uint32_t *fogged) {
+  const float zmax = s_zmax, depth_scale = s_depth_scale;
+  const uint8_t *bay = bayer_row(py);
+  const unsigned dk = sh->dkeep;
+  const bool flip = sh->dflip;
+  int lvl = *lvl_io, kp = *kp_io;
+  color_t c = *c_io;
+  uint32_t written = 0;
+  for (; px <= pend; px++, z += dzdx) {
+    const unsigned b = bay[px & 3];
+    if ((b < dk) == flip) continue;
+    const float zc = z < zmax ? z : zmax;
+    int d = (int)(zc * depth_scale);
+    if (d < 1) d = 1;
+    if (d <= zline[px]) continue;
+    color_t out = sh->solid;
+    if (fm && zc > 0.0f) {
+      const int l = fog_walk(s_fog_t, zc, lvl);
+      if (l != lvl) {
+        lvl = l;
+        c = fog_mix(fm, s_fog_map[l]);
+        kp = s_fog_keep[l];
+        s_stats.fog_changes++;
+      }
+      if (kp < R_DITHER_ALL && b >= (unsigned)kp) continue;
+      out = c;
+      (*fogged)++;
+    }
+    zline[px] = (uint16_t)d;
+    line[px] = out;
+    written++;
+  }
+  *lvl_io = lvl;
+  *kp_io = kp;
+  *c_io = c;
+  return written;
+}
+
 /* Fill the part of a triangle that lies in screen rows band_y0 .. band_y1
  * (inclusive) into the band buffers. The triangle is given in 28.4
  * fixed-point pixel coordinates (pixel centres at +8) with per-vertex
@@ -959,8 +1032,9 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
   color_t c = solid; /* the colour at fog level lvl (fogged) */
   if (fog) {
     fog_mix_init(&fm, solid, fog_target(X));
-    c = fog_mix(&fm, 0);
+    c = fog_mix(&fm, s_fog_map[0]);
   }
+  int kp = s_fog_keep[0]; /* pixels of 16 the fog level lvl keeps */
   const float *const fog_t = s_fog_t;
   const float depth_scale = s_depth_scale;
   int lvl = 0; /* fog level of the last pixel written (fog_walk) */
@@ -1072,7 +1146,12 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
       uint16_t *zline = &s_band_z[(py - band_y0) * FB_W];
       color_t *line = &s_band_px[(py - band_y0) * FB_W];
       float z = zrow + dzdx * (float)k0;
-      if (fog) {
+      if (sh->dithered) {
+        written += flat_row_dither(zline, line, px0 + k0, px0 + k1, py, z,
+                                   dzdx, sh, fog ? &fm : NULL, &lvl, &c, &kp,
+                                   &fogged);
+      } else if (fog) {
+        const uint8_t *bay = bayer_row(py);
         /* The current level's bounds in registers: a pixel in the same
          * level (most) costs two compares. */
         float t_hi = fog_t[lvl], t_lo = fog_t[lvl + 1];
@@ -1081,17 +1160,21 @@ static void fill_triangle(const int32_t X[3], const int32_t Y[3],
           int d = (int)(zc * depth_scale);
           if (d < 1) d = 1;
           if (d > zline[px]) {
-            zline[px] = (uint16_t)d;
-            written++;
             if (zc <= t_lo || zc > t_hi) {
               lvl = fog_walk(fog_t, zc, lvl);
               s_stats.fog_changes++;
               t_hi = fog_t[lvl];
               t_lo = fog_t[lvl + 1];
-              c = fog_mix(&fm, lvl);
+              c = fog_mix(&fm, s_fog_map[lvl]);
+              kp = s_fog_keep[lvl];
             }
-            line[px] = zc > 0.0f ? c : solid;
-            fogged++;
+            /* the fog's end (fog_gap): dithered out */
+            if (kp >= R_DITHER_ALL || bay[px & 3] < kp) {
+              zline[px] = (uint16_t)d;
+              written++;
+              line[px] = zc > 0.0f ? c : solid;
+              fogged++;
+            }
           }
           z += dzdx;
         }
@@ -1173,8 +1256,10 @@ static bool queue_triangle_k(const int32_t X[3], const int32_t Y[3],
   t->color[0] = col[0];
   t->color[1] = col[1];
   t->color[2] = col[2];
-  /* bit 0: fogged; bit 1: a near shadow overlay (shade_t.near) */
-  t->fog = (uint8_t)(fog | (s_queue_shade && s_queue_near ? 2 : 0));
+  /* bit 0: fogged; bit 1: a near shadow overlay (shade_t.near); bits
+   * 2-7: r_set_dither's (DITHER_NONE: none) */
+  t->fog = (uint8_t)(fog | (s_queue_shade && s_queue_near ? 2 : 0) |
+                     (s_dither << 2));
   if (tex) {
     t->kind = TK_TEX;
   } else if (s_queue_shade) {
@@ -1591,8 +1676,34 @@ void r_begin(const r_camera_t *cam) {
   s_depth_scale = 65535.0f * cam->near;
   s_zmax = 1.0f / cam->near;
   s_fog_k = (float)FOG_LEVELS / (cam->fog_end - cam->fog_start);
-  for (int i = 0; i < FOG_LEVELS; i++)
-    s_fog_w[i] = (uint16_t)((i * 256 + (FOG_LEVELS - 1) / 2) / (FOG_LEVELS - 1));
+  s_dither = DITHER_NONE;
+  s_dither_phase = cam->dither_phase;
+  s_sky = NULL;
+  {
+    /* Without a gap, level i blends i / 31 of the way to the sky. With
+     * one, the levels before the last R_FOG_DITHER_LEVELS climb to
+     * (1 - gap) of the way, then hold while the pixels dither out: 12,
+     * 8, 4, 0 of 16 kept for 4 levels. */
+    const float gap = cam->fog_gap > 0.0f ? cam->fog_gap : 0.0f;
+    const int last = FOG_LEVELS - 1 - R_FOG_DITHER_LEVELS; /* top blend */
+    for (int i = 0; i < FOG_LEVELS; i++) {
+      if (gap <= 0.0f) {
+        s_fog_map[i] = (uint8_t)i;
+        s_fog_keep[i] = R_DITHER_ALL;
+        continue;
+      }
+      const float f = (i < last ? (float)i / (float)last : 1.0f) * (1.0f - gap);
+      s_fog_map[i] = (uint8_t)(f * (float)(FOG_LEVELS - 1) + 0.5f);
+      const int k = i - last; /* 1 .. R_FOG_DITHER_LEVELS past it */
+      s_fog_keep[i] = (uint8_t)(k <= 0 ? R_DITHER_ALL
+                                       : R_DITHER_ALL * (R_FOG_DITHER_LEVELS - k) /
+                                             R_FOG_DITHER_LEVELS);
+    }
+  }
+  for (int i = 0; i < FOG_LEVELS; i++) {
+    const int m = s_fog_map[i];
+    s_fog_w[i] = (uint16_t)((m * 256 + (FOG_LEVELS - 1) / 2) / (FOG_LEVELS - 1));
+  }
   unpack(cam->sky, &s_sky_r, &s_sky_g, &s_sky_b);
   fog_thresholds();
   /* No light colours given (zero): white light. */
@@ -1743,6 +1854,15 @@ color_t r_sky_at(int x, int y) {
   return mix565(s_fog_seg[i], s_cam.sky_top, sky_row_w(y));
 }
 
+color_t r_fog_at(int x) {
+  const int f = x - FOG_SEG_W / 2; /* from the first column's middle */
+  if (f <= 0) return s_fog_seg[0];
+  const int i = f / FOG_SEG_W;
+  if (i >= FOG_SEGS - 1) return s_fog_seg[FOG_SEGS - 1];
+  return mix565(s_fog_seg[i], s_fog_seg[i + 1],
+                (f - i * FOG_SEG_W) * 256 / FOG_SEG_W);
+}
+
 void r_flare(float x, float y, float r, color_t add) {
   if (s_n_flares >= R_MAX_FLARES || r < 1.0f || !add) return;
   if (x + r < 0.0f || x - r >= FB_W || y + r < 0.0f || y - r >= FB_H) return;
@@ -1798,7 +1918,8 @@ static void sun_sample_band(int y0, int y1) {
     if (y < y0 || y > y1) continue;
     s_sun_samples++;
     if (x < 0 || x >= FB_W) continue; /* off screen: counts as hidden */
-    s_sun_seen += s_band_z[(y - y0) * FB_W + x] == 0;
+    s_sun_seen += s_band_z[(y - y0) * FB_W + x] == 0 &&
+                  !(s_sky && (y >= s_sky->top[x] || y >= s_sky->top2[x]));
   }
   if (y1 == FB_H - 1)
     s_sun_vis_last = s_sun_samples ? (float)s_sun_seen / 5.0f : 0.0f;
@@ -1812,12 +1933,43 @@ bool r_sun_screen(float *sx, float *sy) {
   return s_sun_on;
 }
 
+/* The skyline (r_set_skyline) over row y of the band: below each
+ * column's top rows, its layers' colours. */
+static int s_sky_min, s_sky_max; /* the skyline's rows: from its highest
+                                    top, and where every column is near */
+static void skyline_row(color_t *row, int y) {
+  const r_skyline_t *sl = s_sky;
+  if (y >= s_sky_max) {
+    memcpy(row, sl->col, sizeof sl->col);
+    return;
+  }
+  s_stats.sky_line_px += FB_W;
+  for (int x = 0; x < FB_W; x++) {
+    if (y >= sl->top[x]) row[x] = sl->col[x];
+    else if (y >= sl->top2[x]) row[x] = sl->col2[x];
+  }
+}
+
 /* Clears a band's colour rows y0 .. y0 + rows - 1 to the sky. */
 static void sky_clear(int y0, int rows) {
+  if (s_sky && y0 == 0) { /* once a frame: the skyline's extent */
+    s_sky_min = FB_H;
+    s_sky_max = 0;
+    for (int x = 0; x < FB_W; x++) {
+      const int t = s_sky->top[x], t2 = s_sky->top2[x];
+      const int lo = t < t2 ? t : t2;
+      if (lo < s_sky_min) s_sky_min = lo;
+      if (t > s_sky_max) s_sky_max = t;
+    }
+  }
   for (int r = 0; r < rows; r++) {
     const int y = y0 + r;
-    const int w = sky_row_w(y);
     color_t *row = &s_band_px[r * FB_W];
+    if (s_sky && y >= s_sky_max) { /* all skyline: no sky to work out */
+      skyline_row(row, y);
+      continue;
+    }
+    const int w = sky_row_w(y);
     if (s_fog_hazy && w < 256) {
       /* Linear between the columns' middles (8.8 fixed point per
        * channel), flat past the first and last; a plain fill where
@@ -1851,15 +2003,24 @@ static void sky_clear(int y0, int rows) {
       const color_t c = mix565(s_cam.sky, s_cam.sky_top, w);
       for (int x = 0; x < FB_W; x++) row[x] = c;
     }
-    if (!s_sun_on) continue;
+    if (!s_sun_on) {
+      if (s_sky && y >= s_sky_min) skyline_row(row, y);
+      continue;
+    }
     /* The sun's glow and disc on this row. */
     const float dy = (float)y + 0.5f - s_sun_y, R = s_cam.sun_glow_px;
-    if (dy * dy >= R * R) continue;
+    if (dy * dy >= R * R) {
+      if (s_sky && y >= s_sky_min) skyline_row(row, y);
+      continue;
+    }
     const float hw = m_sqrtf(R * R - dy * dy);
     int x0 = (int)(s_sun_x - hw), x1 = (int)(s_sun_x + hw);
     if (x0 < 0) x0 = 0;
     if (x1 > FB_W - 1) x1 = FB_W - 1;
-    if (x0 > x1) continue;
+    if (x0 > x1) {
+      if (s_sky && y >= s_sky_min) skyline_row(row, y);
+      continue;
+    }
     const float rd2 = s_cam.sun_disc_px * s_cam.sun_disc_px;
     for (int x = x0; x <= x1; x++) {
       const float dx = (float)x + 0.5f - s_sun_x, d2 = dx * dx + dy * dy;
@@ -1871,6 +2032,7 @@ static void sky_clear(int y0, int rows) {
       }
     }
     s_stats.sky_sun_px += (uint32_t)(x1 - x0 + 1);
+    if (s_sky && y >= s_sky_min) skyline_row(row, y);
   }
 }
 
@@ -1880,6 +2042,15 @@ void r_debug_tex_mark(bool on) { s_tex_mark = on; }
 void r_set_surface_textures(const r_surftex_t *tex, int n) {
   s_surftex = tex;
   s_n_surftex = tex ? n : 0;
+}
+
+void r_set_skyline(const r_skyline_t *sl) { s_sky = sl; }
+
+void r_set_dither(int keep, bool flip) {
+  if (keep < 0) keep = 0;
+  if (keep > R_DITHER_ALL) keep = R_DITHER_ALL;
+  s_dither = (uint8_t)(keep == R_DITHER_ALL && !flip ? DITHER_NONE
+                                                      : keep | (flip ? 32 : 0));
 }
 
 bool r_sphere_visible(vec3_t center, float radius) {
@@ -1919,6 +2090,12 @@ void r_draw_night(const mesh_t *mesh, const mat4_t *model,
   /* Textured triangles are looked at only if some corner is nearer than
    * tex_far. */
   const uint8_t *tmat = s_tex_far > 0.0f && mesh->uv ? mesh->tmat : NULL;
+  /* Dithered (r_set_dither): flat, untextured. */
+  const bool dithered = s_dither != DITHER_NONE;
+  if (dithered) {
+    tmat = NULL;
+    vcol = NULL;
+  }
 
   for (int t = 0; t < mesh->n_tris; t++) {
     const mesh_tri_t *tri = &mesh->tris[t];
@@ -1982,7 +2159,7 @@ void r_draw_night(const mesh_t *mesh, const mat4_t *model,
     n = v3_normalize(n);
     float f3[3];
     light_rgb(v3_dot(n, light) * s_light_vis, f3);
-    if (mesh->vcol) {
+    if (mesh->vcol && !dithered) {
       const color_t *vc = &mesh->vcol[3 * t];
       lit[0] = lit_color3(vc[0], f3);
       lit[1] = vc[1] == vc[0] ? lit[0] : lit_color3(vc[1], f3);
@@ -2313,7 +2490,11 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
       sh.solid = t->color[0];
       sh.vc = t->kind == TK_GOURAUD ? t->color : NULL;
       sh.tt = t->kind == TK_TEX ? &s_ttris[t->color[0]] : NULL;
-      sh.fog = t->fog;
+      sh.fog = (t->fog & 1) != 0;
+      const uint8_t dc = (uint8_t)(t->fog >> 2);
+      sh.dithered = dc != DITHER_NONE;
+      sh.dkeep = dc & 31u;
+      sh.dflip = (dc & 32u) != 0;
       sh.dt = NULL;
       sh.shade = false;
       sh.add = false;

@@ -86,6 +86,7 @@
 #include "render/text.h"
 #include "rig.h"
 #include "save.h"
+#include "skyline.h"
 #include "skater.h"
 #include "strike.h"
 #include "tricks.h"
@@ -1012,6 +1013,8 @@ void game_debug_pvs(bool on) { s_no_pvs = !on; }
 void game_debug_shadow_cap(bool on) { s_no_shadow_cap = !on; }
 void game_debug_frame_time(int64_t us) { s.frame_us_override = us; }
 float game_debug_reach(void) { return s.reach; }
+static float s_last_fog_end;
+float game_debug_fog_end(void) { return s_last_fog_end; }
 void game_debug_view(const float eye[3], const float look[3]) {
   s.fly_eye = v3(eye[0], eye[1], eye[2]);
   s.fly_look = v3(look[0], look[1], look[2]);
@@ -1029,9 +1032,15 @@ void game_debug_challenge(int i) {
 }
 
 
-/* The level: whole chunks culled first, then each mesh by r_draw. Beyond
- * `lod` m (if > 0) a chunk draws its simplified pieces instead. */
+/* The level: whole chunks culled first, then each LOD group at the level
+ * its size on screen picks (tuning.h LOD_*), then each mesh by r_draw. */
 static float s_lod_k = 1.0f; /* game_debug_lod_scale */
+static uint8_t *s_lod_trace; /* game_debug_lod_trace */
+static int s_lod_trace_n;
+void game_debug_lod_trace(uint8_t *per_group, int n) {
+  s_lod_trace = per_group;
+  s_lod_trace_n = n;
+}
 void game_debug_lod_scale(float k) { s_lod_k = k; }
 static bool s_textures = true; /* game_debug_textures */
 void game_debug_textures(bool on) { s_textures = on; }
@@ -1060,66 +1069,127 @@ static const uint8_t *pvs_row(const level_t *lv, vec3_t eye) {
   return NULL;
 }
 
+/* Where a LOD group of `size` m, `dist` m away (from its sphere's
+ * middle, less half its spread), draws (tuning.h LOD_*): returns the
+ * level (0 full .. 3 culled) and *t16, how far into the fade to the next
+ * one, 0 .. R_DITHER_ALL - 1 (0: the level alone). One continuous place,
+ * 0 .. 3, from the projected size (a fade across each threshold), held
+ * near the eye: within LOD_NEAR_FULL m it's 0, rising a level per fade
+ * band beyond. k scales the projected size (the adaptive draw distance;
+ * < 1 coarser). */
+static int lod_pick(float size, float dist, float focal, float k, int *t16) {
+  static const float k_px[3] = {LOD_PX_1, LOD_PX_2, LOD_PX_CULL};
+  const float px = size * focal * k / (dist > 1.0f ? dist : 1.0f);
+  float place = 3.0f;
+  for (int lvl = 0; lvl < 3; lvl++) {
+    const float hi = k_px[lvl] * (1.0f + LOD_FADE),
+                lo = k_px[lvl] * (1.0f - LOD_FADE);
+    if (px > lo) {
+      place = (float)lvl + (px >= hi ? 0.0f : (hi - px) / (hi - lo));
+      break;
+    }
+  }
+  const float near = (dist - LOD_NEAR_FULL) / (LOD_NEAR_FULL * 2.0f * LOD_FADE);
+  if (near < place) place = near < 0.0f ? 0.0f : near;
+  int lvl = (int)place;
+  int t = (int)((place - (float)lvl) * (float)R_DITHER_ALL + 0.5f);
+  if (t >= R_DITHER_ALL) { /* rounds to the next level */
+    lvl++;
+    t = 0;
+  }
+  if (lvl >= 3) {
+    lvl = 3;
+    t = 0;
+  }
+  *t16 = t;
+  return lvl;
+}
+
+/* One instance of the level, posed. */
+static void draw_inst(const lvl_inst_t *in) {
+  mat4_t m = m4_translate(v3(in->x, in->y, in->z));
+  if (in->yaw) {
+    mat4_t r = m4_rotate_y((float)in->yaw * (0.5f * M_PI_F));
+    m = m4_mul(&m, &r);
+  }
+  if (s.night) {
+    /* night colours; props lit by the lamps near them */
+    r_set_light_vis((float)in->lamp * (1.0f / 255.0f));
+    r_draw_night(in->mesh, &m, in->night);
+    r_set_light_vis(0.0f);
+  } else {
+    if (in->sun != 255) r_set_light_vis((float)in->sun * (1.0f / 255.0f));
+    r_draw(in->mesh, &m);
+    if (in->sun != 255) r_set_light_vis(1.0f);
+  }
+}
+
+/* A LOD group at level lvl, fading t16 / R_DITHER_ALL of the way to the
+ * next: what's in both drawn whole, what's only in one dithered (the
+ * two patterns complementary). */
+static void draw_group(const level_t *lv, const lvl_group_t *g, int lvl,
+                       int t16) {
+  const unsigned here = 1u << lvl, next = lvl < 2 ? 2u << lvl : 0u;
+  for (int i = g->first; i < g->first + g->n; i++) {
+    const lvl_inst_t *in = &lv->insts[i];
+    const bool a = (in->lods & here) != 0,
+               b = t16 > 0 && (in->lods & next) != 0;
+    if (!a && !b) continue;
+    if (a && !b && t16 > 0) r_set_dither(t16, true); /* fading out */
+    if (b && !a) r_set_dither(t16, false);            /* fading in */
+    draw_inst(in);
+    r_set_dither(R_DITHER_ALL, false);
+  }
+}
+
 /* The chunks draw_level drew this frame (for the shadow pass). */
 static uint8_t s_drawn_chunks[(512 + 7) / 8];
 
-static void draw_level(const level_t *lv, vec3_t eye, float lod,
+static void draw_level(const level_t *lv, vec3_t eye, float lod_k,
                        float shade_far) {
   const uint8_t *vis = pvs_row(lv, eye);
+  const float half = DEG2RAD(CAM_FOVY_DEG) * 0.5f;
+  const float focal = 0.5f * (float)FB_H * m_cosf(half) / m_sinf(half);
   memset(s_drawn_chunks, 0, sizeof s_drawn_chunks);
-  /* Passes 1 and 2: the shadow overlays of the chunks drawn, over the
-   * whole level: the nearer half of shade_far, then the rest, while the
-   * queue has room (SHADOW_QUEUE_MAX: they're the first detail shed). */
-  for (int pass = 0; pass < (shade_far > 0.0f ? 3 : 1); pass++)
+  if (s_lod_trace) memset(s_lod_trace, 0xFF, (size_t)s_lod_trace_n);
   for (int c = 0; c < lv->n_chunks; c++) {
     const lvl_chunk_t *ch = &lv->chunks[c];
-    int first = ch->first, n = ch->n;
-    if (pass > 0) {
+    if (s_chunk_filter && !(s_chunk_filter[c >> 3] >> (c & 7) & 1)) continue;
+    if (vis && !(vis[c >> 3] >> (c & 7) & 1)) continue; /* behind solid */
+    if (!r_sphere_visible(v3(ch->cx, ch->cy, ch->cz), ch->radius)) continue;
+    if (c < 512) s_drawn_chunks[c >> 3] |= (uint8_t)(1u << (c & 7));
+    for (int gi = ch->group_first; gi < ch->group_first + ch->n_groups; gi++) {
+      const lvl_group_t *g = &lv->groups[gi];
+      if (!r_sphere_visible(v3(g->cx, g->cy, g->cz), g->radius)) continue;
+      const float dx = g->cx - eye.x, dy = g->cy - eye.y, dz = g->cz - eye.z;
+      const float dist = m_sqrtf(dx * dx + dy * dy + dz * dz) -
+                         0.5f * (g->radius - g->size);
+      int t16;
+      const int lvl = lod_pick(g->size, dist, focal, lod_k, &t16);
+      if (s_lod_trace && gi < s_lod_trace_n)
+        s_lod_trace[gi] = (uint8_t)(lvl * R_DITHER_ALL + t16);
+      if (lvl < 3) draw_group(lv, g, lvl, t16);
+    }
+  }
+  /* The shadow overlays of the chunks drawn, over the whole level: the
+   * nearer half of shade_far, then the rest, while the queue has room
+   * (SHADOW_QUEUE_MAX: they're the first detail shed). */
+  for (int pass = 1; shade_far > 0.0f && pass < 3; pass++)
+    for (int c = 0; c < lv->n_chunks; c++) {
+      const lvl_chunk_t *ch = &lv->chunks[c];
       if (!(s_drawn_chunks[c >> 3] >> (c & 7) & 1) || !ch->shade_n) continue;
       const float dx = ch->cx - eye.x, dz = ch->cz - eye.z;
       const float d2 = dx * dx + dz * dz;
-      const float half = 0.5f * shade_far + ch->radius;
+      const float near = 0.5f * shade_far + ch->radius;
       const float far = shade_far + ch->radius;
-      if (pass == 1 ? d2 > half * half : (d2 <= half * half || d2 > far * far))
+      if (pass == 1 ? d2 > near * near : (d2 <= near * near || d2 > far * far))
         continue;
-      first = ch->shade_first;
-      n = ch->shade_n;
       if (!s_no_shadow_cap &&
           r_stats()->tris_queued > SHADOW_QUEUE_MAX * R_MAX_TRIS)
         continue;
-    } else {
-      if (s_chunk_filter && !(s_chunk_filter[c >> 3] >> (c & 7) & 1)) continue;
-      if (vis && !(vis[c >> 3] >> (c & 7) & 1)) continue; /* behind solid */
-      if (!r_sphere_visible(v3(ch->cx, ch->cy, ch->cz), ch->radius)) continue;
-      if (c < 512) s_drawn_chunks[c >> 3] |= (uint8_t)(1u << (c & 7));
-      if (lod > 0.0f && ch->lod_n) {
-        float dx = ch->cx - eye.x, dz = ch->cz - eye.z;
-        float far = lod + ch->radius;
-        if (dx * dx + dz * dz > far * far) {
-          first = ch->lod_first;
-          n = ch->lod_n;
-        }
-      }
+      for (int i = ch->shade_first; i < ch->shade_first + ch->shade_n; i++)
+        draw_inst(&lv->insts[i]);
     }
-    for (int i = first; i < first + n; i++) {
-      const lvl_inst_t *in = &lv->insts[i];
-      mat4_t m = m4_translate(v3(in->x, in->y, in->z));
-      if (in->yaw) {
-        mat4_t r = m4_rotate_y((float)in->yaw * (0.5f * M_PI_F));
-        m = m4_mul(&m, &r);
-      }
-      if (s.night) {
-        /* night colours; props lit by the lamps near them */
-        r_set_light_vis((float)in->lamp * (1.0f / 255.0f));
-        r_draw_night(in->mesh, &m, in->night);
-        r_set_light_vis(0.0f);
-      } else {
-        if (in->sun != 255) r_set_light_vis((float)in->sun * (1.0f / 255.0f));
-        r_draw(in->mesh, &m);
-        if (in->sun != 255) r_set_light_vis(1.0f);
-      }
-    }
-  }
 }
 
 /* Lens flare: when the sun is on screen and showed last frame
@@ -1328,7 +1398,8 @@ static struct {
 static void draw_casting(const mesh_t *m, const mat4_t *model) {
   r_draw(m, model);
   if (s_rshadow.cast &&
-      r_stats()->tris_queued <= RIDER_SHADOW_QUEUE_MAX * R_MAX_TRIS) {
+      (s_no_shadow_cap ||
+       r_stats()->tris_queued <= RIDER_SHADOW_QUEUE_MAX * R_MAX_TRIS)) {
     if (s_rshadow.flat)
       r_draw_shadow(m, model, s_rshadow.at.y, s_rshadow.k);
     else
@@ -1557,11 +1628,10 @@ static void draw_preview(vec3_t at) {
 
 /* Draw distance where the camera is: the zone it's in (blended over the
  * zone's `blend` m outside it), else the level's default. */
-static void zone_fog(const level_t *lv, vec3_t eye, float *fog0, float *fog1,
-                     float *lod) {
+static void zone_fog(const level_t *lv, vec3_t eye, float *fog0,
+                     float *fog1) {
   *fog0 = lv->fog0;
   *fog1 = lv->fog1;
-  *lod = lv->lod;
   for (int i = 0; i < lv->n_zones; i++) {
     const lvl_zone_t *z = &lv->zones[i];
     float dx = eye.x < z->x0 ? z->x0 - eye.x : eye.x > z->x1 ? eye.x - z->x1 : 0.0f;
@@ -1571,7 +1641,6 @@ static void zone_fog(const level_t *lv, vec3_t eye, float *fog0, float *fog1,
     float t = 1.0f - d / z->blend;
     *fog0 += (z->fog0 - *fog0) * t;
     *fog1 += (z->fog1 - *fog1) * t;
-    if (z->lod > 0.0f) *lod = z->lod;
   }
 }
 
@@ -1715,7 +1784,7 @@ void game_sun_camera(r_camera_t *cam) {
 }
 
 static void render_scene(void) {
-  r_camera_t cam;
+  r_camera_t cam = {0};
   bool skater = true;
   vec3_t preview_at = v3(0.0f, 0.0f, 0.0f);
   if (s.state == ST_CHARS) {
@@ -1752,12 +1821,15 @@ static void render_scene(void) {
       cam.target = v3_add(cam.target, d);
     }
   }
-  float lod;
-  zone_fog(s.lv, cam.eye, &cam.fog_start, &cam.fog_end, &lod);
+  zone_fog(s.lv, cam.eye, &cam.fog_start, &cam.fog_end);
   cam.fog_start *= s.reach;
   cam.fog_end *= s.reach;
-  lod *= s.reach * s_lod_k;
   cam.fovy_deg = CAM_FOVY_DEG;
+  /* a skyline behind: the fog stops short and its end dithers out onto
+   * it (the pattern moving with the camcorder's grain) */
+  cam.fog_gap = s.lv->n_skylines ? SKY_FOG_GAP : 0.0f;
+  cam.dither_phase =
+      s.camcorder ? (uint8_t)((s.ticks / TICKS_PER_FRAME) * 7u & 15u) : 0;
   cam.near = CAM_NEAR;
   if (s.night) night_camera(&cam);
   else game_sun_camera(&cam);
@@ -1771,11 +1843,13 @@ static void render_scene(void) {
     cam.shade_far = SHADOW_DIST * (k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k);
     if (s.night) cam.shade_far = 0.0f; /* no sun: no shadows */
   }
+  s_last_fog_end = cam.fog_end;
   r_begin(&cam);
+  skyline_frame(s.lv, &cam, s.night);
   /* by day all is in the sun but what says otherwise; at night nothing
    * is lit by the lamps but what's near them */
   r_set_light_vis(s.night ? 0.0f : 1.0f);
-  draw_level(s.lv, cam.eye, lod, cam.shade_far);
+  draw_level(s.lv, cam.eye, s.reach * s_lod_k, cam.shade_far);
   draw_contacts(s.lv, cam.eye, cam.fog_end);
   draw_decals(s.lv, cam.eye, cam.fog_end);
   if (!s.night) {
@@ -2624,7 +2698,8 @@ static void adapt_reach(void) {
   const uint32_t us = s.frame_us_override >= 0 ? (uint32_t)s.frame_us_override
                                                : perf_last_total();
   if (us > ADAPT_SLOW_US) {
-    s.reach -= ADAPT_DOWN;
+    s.reach -= ADAPT_DOWN * s.reach; /* a share of it: LOD fades are by
+                                        share of size */
     if (s.reach < ADAPT_MIN) s.reach = ADAPT_MIN;
   } else if (us < ADAPT_FAST_US && s.reach < 1.0f) {
     s.reach += ADAPT_UP;

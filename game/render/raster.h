@@ -92,11 +92,13 @@
 #endif
 
 /* Decals queued per frame (quads past the culling) and their screen
- * triangles; more are dropped (r_stats()->decals_dropped). */
+ * triangles; more are dropped (r_stats()->decals_dropped). The city's
+ * fly-through peaks at 34 decals, 67 triangles (2026-12-04; 160 then,
+ * cut for the skyline's RAM). */
 #ifndef R_MAX_DECALS
 #define R_MAX_DECALS 64
 #endif
-#define R_MAX_DECAL_TRIS 160
+#define R_MAX_DECAL_TRIS 120
 
 /* Surface textures (mesh_t.tmat): shade levels per texture, the side
  * array of textured screen triangles (their texture coordinates; when it's
@@ -186,7 +188,32 @@ typedef struct {
    * a 4-row ordered dither instead, so levels mix where they meet. */
   float tex_lod_bias;
   uint8_t tex_dither;
+  /* How far short of the sky the fog stops (0: solid sky at fog_end, as
+   * it always was). With a gap the fog's colour goes 1 - fog_gap of the
+   * way to the sky by R_FOG_DITHER_LEVELS before fog_end and holds there,
+   * and over those last levels the geometry dithers out, pixel by pixel
+   * (the ordered pattern of r_set_dither), onto what's behind: the
+   * skyline (r_set_skyline), as hazy as the fog left it. */
+  float fog_gap;
+  /* Offset of the ordered dither pattern (r_set_dither, the fog's end):
+   * x in bits 0-1, y in bits 2-3 (the camcorder moves it every frame, so
+   * the pattern reads as its grain). */
+  uint8_t dither_phase;
 } r_camera_t;
+
+/* The fog's last levels that dither geometry out when fog_gap > 0 (of
+ * FOG_LEVELS = 32): the far 1/8 of the fog band. */
+#define R_FOG_DITHER_LEVELS 4
+
+/* What shows behind everything, below the sky's horizon and the far
+ * skyline: per screen column, the first row of the near layer (top;
+ * FB_H: none) in col, and of the far layer (top2) in col2 (the near one
+ * wins where both are). Drawn as part of the sky (no depth), so anything
+ * drawn covers it. The caller keeps it (static) for the frame. */
+typedef struct {
+  uint8_t top[FB_W], top2[FB_W];
+  color_t col[FB_W], col2[FB_W];
+} r_skyline_t;
 
 typedef struct {
   uint32_t tris_drawn;  /* source triangles that reached the fill stage */
@@ -245,6 +272,7 @@ typedef struct {
   uint32_t t_level_sum; /* mip levels of the rows, summed */
   uint32_t sky_sun_px; /* sky pixels looked at for the sun's glow */
   uint32_t sky_haze_px; /* sky pixels blended between haze columns */
+  uint32_t sky_line_px; /* sky pixels checked against the skyline's tops */
   /* Time in r_render (platform_perf_micros; 0 in headless runs), not
    * counting emit(): sorting, band clears and triangles; decals. */
   uint32_t us_raster, us_decals;
@@ -264,6 +292,17 @@ void r_debug_tex_slab(float ratio);
 void r_debug_tex_mark(bool on);
 
 void r_begin(const r_camera_t *cam);
+/* The skyline (r_skyline_t) for this frame, after r_begin (which clears
+ * it); NULL: none. */
+void r_set_skyline(const r_skyline_t *sl);
+/* Cross-fades (LOD switches, things appearing): what r_draw queues from
+ * here on keeps `keep` of every 16 pixels in an ordered 4x4 pattern
+ * (r_camera_t.dither_phase), or with `flip` the other 16 - keep, so two
+ * draws with the same keep and opposite flips cover each pixel once. A
+ * dithered mesh is drawn flat (no texture, no Gouraud: its corners'
+ * average). r_begin sets 16, false: everything. */
+#define R_DITHER_ALL 16
+void r_set_dither(int keep, bool flip);
 /* How much of the sun reaches the meshes r_draw lights from here on (not
  * prelit ones): 1 (r_begin's) .. 0 (in shadow: ambient only). */
 void r_set_light_vis(float vis);
@@ -314,6 +353,9 @@ bool r_project(vec3_t p, float *sx, float *sy, float *iw);
 color_t r_sky_row(int y);
 /* The sky's colour at pixel (x, y) (the haze toward the sun included). */
 color_t r_sky_at(int x, int y);
+/* The fog's colour in screen column x (the haze toward the sun included,
+ * linear between the fog's 8-pixel columns as the sky is). */
+color_t r_fog_at(int x);
 /* Where the sun is on screen (the camera of the last r_begin); false if
  * it's behind the camera. */
 bool r_sun_screen(float *sx, float *sy);
