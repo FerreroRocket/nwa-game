@@ -1641,3 +1641,5 @@ To do:
   edges (per-vertex bake). Next: a light decal mode (per-pixel radial
   intensity from the decal's UV, 32x32 blocker texture), leaving the
   lamp out of the bake on the flat ground under it.
+- Not yet checked on the calculator: the frame times above are the bench's
+  estimate. Run the FLY-THROUGH TEST with NIGHT: ON to confirm.
