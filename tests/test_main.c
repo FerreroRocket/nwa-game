@@ -1817,6 +1817,71 @@ static void test_tubes(void) {
  * made (over the top, out along the exit lane, no bail); the slow one
  * isn't (comes off near its top and bails). The mini ramp carries a
  * slow rider back and forth. */
+/* The city's storm drain (levels/city.lvl): from the trench, one push
+ * down the first tunnel, round the loop in its pit and through the second
+ * tunnel to the outfall, whatever the push, no bails; inside a tunnel there's no ground and the tunnel has its own
+ * visibility row, which hides most of the city (what's left is straight
+ * out of the mouths: up the trench, through the pits), and the park's
+ * rows hide the tunnels. */
+static void test_storm_drain(void) {
+  static const int k_push[] = {TICK_HZ / 2, TICK_HZ, 2 * TICK_HZ};
+  for (int k = 0; k < 3; k++) {
+    game_init(0);
+    CHECK(game_start_level("city:drain"));
+    const skater_t *sk = game_skater();
+    bool under = false;
+    float top = -100.0f, max_x = 0.0f;
+    for (int t = 0; t < 40 * TICK_HZ && !sk->bails; t++) {
+      game_update(t < k_push[k] ? BTN_OK : 0);
+      under |= park_underground(sk->pos);
+      if (fabsf(sk->pos.x - 240.0f) < 3.0f && sk->pos.y > top) top = sk->pos.y;
+      if (sk->pos.x > max_x) max_x = sk->pos.x;
+    }
+    printf("%sstorm drain, %.1f s push: loop up to %.2f m (top -7), out to "
+           "x %.1f, bails %u", k ? ", " : "", k_push[k] / (float)TICK_HZ, top,
+           max_x, sk->bails);
+    CHECK(under && top > -7.3f && max_x > 296.0f && sk->bails == 0);
+  }
+  printf("\n");
+  const level_t *lv = &k_level_city;
+  park_set_level(lv);
+  /* in the first tunnel (its axis at x 205: y -6.25): open, no ground */
+  const vec3_t in = v3(205.0f, -6.25f, 45.5f);
+  CHECK(park_underground(in) && !park_solid(in, 0.3f));
+  CHECK(park_solid(v3(205.0f, -0.5f, 45.5f), 0.0f));
+  CHECK(!park_underground(v3(205.0f, 0.5f, 45.5f)));
+  CHECK(lv->pvs_under != NULL);
+  if (!lv->pvs_under) return;
+  const int cells = lv->pvs_w * lv->pvs_h;
+#define CELL(x, z) ((int)(((z) - lv->z0) / lv->pvs_cell) * lv->pvs_w + \
+                    (int)(((x) - lv->x0) / lv->pvs_cell))
+#define BIT(row, c) ((row)[(c) >> 3] >> ((c) & 7) & 1)
+  const int cell = CELL(in.x, in.z);
+  CHECK(lv->pvs_under[cell] != 255);
+  const uint8_t *row = lv->pvs + (2 * cells + lv->pvs_under[cell]) * lv->pvs_stride;
+  const uint8_t *park = lv->pvs + CELL(-100.0f, 0.0f) * lv->pvs_stride;
+  const uint8_t *above = lv->pvs + cell * lv->pvs_stride;
+  int seen = 0, seen_above = 0, tunnels = 0, tunnels_seen = 0;
+  for (int c = 0; c < lv->n_chunks; c++) {
+    const lvl_chunk_t *ch = &lv->chunks[c];
+    seen += BIT(row, c);
+    seen_above += BIT(above, c);
+    if (ch->cy < -2.0f && ch->cx > 178.0f && ch->cx < 292.0f &&
+        fabsf(ch->cz - 46.0f) < 4.0f) {
+      tunnels++;
+      tunnels_seen += BIT(park, c);
+    }
+  }
+#undef BIT
+#undef CELL
+  printf("in the tunnel: %d of %d chunks visible (%d from the ground above "
+         "it); the park "
+         "sees %d of %d tunnel chunks\n", seen, lv->n_chunks, seen_above,
+         tunnels_seen, tunnels);
+  CHECK(seen > 0 && seen < lv->n_chunks / 4);
+  CHECK(tunnels > 4 && tunnels_seen == 0);
+}
+
 static void test_lab_loops(void) {
   static const struct {
     const char *spawn;
@@ -3222,7 +3287,8 @@ static void test_title_and_pause(void) {
  * their cell's ceiling, clear of solids, looking any way), the image with
  * it is the image without it, and it does hide chunks. Allowed: a pixel
  * or two, in a few views, where a near surface has a crack (a T-junction
- * seam in a baked mesh): what shows through it may differ. (30000 views,
+ * seam in a baked mesh): what shows through it may differ, a tunnel under
+ * the ground or the fog (a seam pixel, counted apart). (30000 views,
  * 2026-12-02: one view, one seam pixel.) Views where the queue overflows
  * without it are skipped (that image is the wrong one). */
 static void test_pvs_conservative(void) {
@@ -3238,6 +3304,7 @@ static void test_pvs_conservative(void) {
   uint32_t rng = 12345u;
 #define RND() (rng = rng * 1664525u + 1013904223u, (float)(rng >> 8) / 16777216.0f)
   int tested = 0, culled_views = 0, same = 0, overflowed = 0, bad = 0;
+  int seams = 0;
   uint32_t tris_with = 0, tris_without = 0;
   for (int k = 0; k < 20000 && tested < 3000; k++) {
     const float x = lv->x0 + RND() * (lv->x1 - lv->x0);
@@ -3275,11 +3342,25 @@ static void test_pvs_conservative(void) {
     tris_with += tw;
     tris_without += two;
     if (tw < two) culled_views++;
-    int diff = 0;
+    int diff = 0, cracks = 0;
     for (int y = 0; y < FB_H; y++)
-      for (int x = 0; x < FB_W; x++) diff += with[y][x] != without[y][x];
+      for (int x = 0; x < FB_W; x++) {
+        if (with[y][x] == without[y][x]) continue;
+        diff++;
+        /* a hairline crack: one pixel unlike all four neighbours, which
+         * are the same in both images */
+        const color_t c = with[y][x];
+        bool crack = y > 0 && y < FB_H - 1 && x > 0 && x < FB_W - 1;
+        for (int d = 0; crack && d < 4; d++) {
+          const int ny = y + (d == 0) - (d == 1), nx = x + (d == 2) - (d == 3);
+          crack = with[ny][nx] != c && with[ny][nx] == without[ny][nx];
+        }
+        cracks += crack;
+      }
     if (!diff) {
       same++;
+    } else if (cracks == diff && diff <= 2) {
+      seams++; /* a seam shows what's behind it: here a tunnel or not */
     } else {
       if (diff > 2) bad++;
       if (tested - same <= 5)
@@ -3292,11 +3373,13 @@ static void test_pvs_conservative(void) {
   game_debug_shadow_cap(true);
   CHECK(tested >= 3000);
   CHECK(bad == 0);
-  CHECK(same >= tested - tested / 1000);
+  CHECK(tested - same - seams <= tested / 1000);
+  CHECK(seams <= tested / 100);
   CHECK(culled_views > tested / 4);
-  printf("pvs: %d random views, %d the same image; it culled in %d, "
+  printf("pvs: %d random views, %d the same image (%d differ by a seam "
+         "pixel); it culled in %d, "
          "triangles queued %u -> %u (%d more views overflowed the queue "
-         "without it)\n", tested, same, culled_views, tris_without, tris_with,
+         "without it)\n", tested, same, seams, culled_views, tris_without, tris_with,
          overflowed);
   park_set_level(&k_level_lab);
 }
@@ -4667,14 +4750,21 @@ static void test_play_queue_headroom(void) {
  * pause menu's TELEPORT TO TOP goes to the first one's at once. */
 static void test_lift_and_teleport(void) {
   const level_t *lv = &k_level_city;
-  CHECK(lv->n_lifts == 3); /* the mega ramp, the launch, the arch pipe */
+  /* the mega ramp, the launch, the arch pipe; the storm drain's pits */
+  CHECK(lv->n_lifts == 5);
   for (int li = 0; li < lv->n_lifts; li++) {
     const lvl_lift_t *l = &lv->lifts[li];
     const lvl_spawn_t *top = &lv->spawns[l->spawn];
     s_save_len = 0;
     title_init(0);
     game_start_level("city");
-    game_debug_place((l->x0 + l->x1) * 0.5f, 0.0f, (l->z0 + l->z1) * 0.5f, 0);
+    /* on the pad: the highest surface under its middle */
+    const vec3_t pad = v3((l->x0 + l->x1) * 0.5f, 0.5f, (l->z0 + l->z1) * 0.5f);
+    park_hit_t hits[PARK_MAX_HITS];
+    float y = -100.0f;
+    for (int i = 0, n = park_surfaces(pad, hits, PARK_MAX_HITS); i < n; i++)
+      if (hits[i].normal.y > 0.99f && hits[i].point.y > y) y = hits[i].point.y;
+    game_debug_place(pad.x, y, pad.z, 0);
     game_frame(0);
     CHECK(game_on_lift());
     int frames = 0;
@@ -4686,8 +4776,8 @@ static void test_lift_and_teleport(void) {
     CHECK(!game_on_lift() && near_eq(sk->pos.y, top->y, 1e-3f) &&
           near_eq(sk->pos.x, top->x, 1e-3f) &&
           near_eq(sk->pos.z, top->z, 1e-3f));
-    printf("%slift %d: %.1f s up to %.0f m", li ? ", " : "", li,
-           frames / 30.0f, top->y);
+    printf("%slift %d: %.1f s from %.0f up to %.0f m", li ? ", " : "", li,
+           frames / 30.0f, y, top->y);
     /* It stands on the deck (and isn't instantly lifted again). */
     for (int i = 0; i < 10; i++) game_frame(0);
     CHECK(sk->grounded && near_eq(sk->pos.y, top->y, 1e-3f) &&
@@ -4732,7 +4822,7 @@ static void test_sunken_bowls(void) {
   } k_runs[] = {
       {146.0f, 35.0f, -0.5f * M_PI_F}, /* round bowl, from the west */
       {160.0f, 22.0f, M_PI_F},         /* round bowl, from the north */
-      {170.0f, 44.0f, 0.84f},          /* round bowl, at an angle */
+      {170.5f, 41.0f, 0.84f},          /* round bowl, at an angle */
       {127.0f, 21.0f, M_PI_F},         /* rectangle bowl, from the north */
       {112.8f, 33.0f, -0.5f * M_PI_F}, /* rectangle bowl, from the west */
       {141.0f, 45.0f, 0.6f},           /* rectangle bowl, at a corner */
@@ -7065,6 +7155,7 @@ int main(int argc, char **argv) {
   RUN(test_upscale);
   RUN(test_tubes);
   RUN(test_lab_loops);
+  RUN(test_storm_drain);
   RUN(test_characters);
   RUN(test_character_data);
   RUN(test_quirks_option);

@@ -1787,3 +1787,44 @@ To do:
   straight out (0.7 m off the middle in, 0.7 m off out). Angled in at 1.2
   m/s sideways: drifts off the band's edge and falls. The board turns with
   the twist only, so steering on the loop works.
+- Phase B: the storm drain (city, south of the skatepark; spawn
+  `city:drain`, area STORM DRAIN). A walled trench (pit walls=1, sloping
+  to -5) at x 150..178 -> T1, a 54 m r=2.25 10-sided tunnel falling to
+  -9.75 with a roof grate -> the loop pit (-12, open to the sky: r=2.5
+  striped loop, lift back up) -> T2, 38 m r=2.5 to the outfall pit (-13,
+  quarter pipe, lift). Bounds now x to 320; the park's south fence is
+  split round the trench; three buildings round the pits. One push
+  (0.5..2 s) does the whole run, loop included (test_storm_drain).
+  T1 is ridden up its walls (carving, no floor: pipes take any line).
+- Tunnels (levels/README "Tunnels"): an underground pipe; each open end a
+  mouth on a pit's side (headwall, window in the skirt, gap in the
+  walls); cut into ~12 m chunk pieces; baked light from the mouths and
+  grates (UNDER_*), stains, tide line, a water strip and grate slots,
+  day and night. In a tunnel: no ground (park_surface/park_solid), only
+  the tunnels' shells solid; short dark fog; the rider lit by the
+  tunnel's light (under_light, at least UNDER_RIDER_MIN 0.65), nearly
+  flat (r_scale_light(ka, ks)) so it reads as a lit figure, not a
+  silhouette.
+- Visibility: pvs_under rows for cells a tunnel runs through (the tunnel,
+  and through each mouth the pit's view in its cone); in the normal rows,
+  a tunnel chunk only as deep as a straight line through the mouth gets
+  (and past the far mouth, what's beyond). test_pvs_conservative now
+  counts single crack pixels apart (seams in the ground show a tunnel
+  under them when it's drawn: 15 of 3000 views, 1 px).
+- Frame time: the trench drew its pit's floor and sides under its ramp
+  (now dropped: bury_pits) and an old bush floated over it (removed; the
+  converter now refuses anything standing at ground level over a pit).
+  That view (round bowl looking south-east) was 33.2 ms with the
+  camcorder, over the limit; now the worst frames are where they were.
+- Known: textured surfaces can't go below R_TEX_SHADE0 (0.2), so deep
+  tunnels by night are no darker than the night streets (bluer).
+- RAM 130,862 B (+6 since Phase A; 210 B free). Flash 1,370,652 B
+  binary (+132 KB: the drain's meshes and their night set, the east
+  buildings, the PVS of the wider grid). Bench (the fly path doesn't go
+  underground): day worst 31.8 ms, average 24.5 (UP XF RA DE FX PU 0.18
+  7.07 9.23 1.53 0.78 5.70); camcorder worst 32.3, average 25.3; queue
+  peak 955 fly-through, 1050 in play. Tunnel views draw ~150-700
+  triangles (screenshots).
+- Goldens: drain, drain_night (new); the city's shots moved by a shade
+  step here and there (per-surface tint/grime hashes shift with the new
+  items).

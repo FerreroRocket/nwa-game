@@ -98,6 +98,10 @@ int park_surfaces(vec3_t p, park_hit_t *hits, int max);
 
 /* True if p is over a hole in the ground (a pit: level.h). */
 bool park_in_hole(vec3_t p);
+/* p is underground: below the ground (PARK_UNDER_Y) and not in a hole (a
+ * pit): in a tunnel, or in solid earth. */
+#define PARK_UNDER_Y (-0.25f)
+bool park_underground(vec3_t p);
 
 /* Pushes p out of the solids' sides and keeps it inside the level, for a
  * circle of the given radius in the ground plane. Velocity into a wall is

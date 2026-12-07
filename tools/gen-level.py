@@ -88,6 +88,12 @@ QUADS = {'ne': 1, 'se': 2, 'sw': 4, 'nw': 8, 'all': 15}
 COL_BOX, COL_SLOPE, COL_QP, COL_CORNER, COL_PIPE, COL_LOOP = range(6)
 SHAPE_CAP0, SHAPE_CAP1, SHAPE_FWD_NEG = 1, 2, 4  # lvl_shape_t.flags
 PIPE_SHELL = 1.0     # m: PARK_SHELL in park.c (solid round a pipe's wall)
+# Underground pipes (tunnels): lit by their openings, not the sun.
+UNDER_PIECE = 12.0           # m: a tunnel is cut into render chunks this long
+UNDER_AMB = 0.1              # light with no opening near (of full daylight)
+UNDER_MOUTH = (1.0, 0.22, 6.0)  # a mouth's light: by day, by night, falloff (m)
+UNDER_GRATE = (0.6, 0.12, 3.5)  # a grate's in the roof
+UNDER_MAX = 1.1              # the most light a tunnel surface takes
 VECS = {'n': (0.0, 0.0, -1.0), 'e': (1.0, 0.0, 0.0), 's': (0.0, 0.0, 1.0),
         'w': (-1.0, 0.0, 0.0)}
 CH_KINDS = {'score': 0, 'trick': 1, 'grind': 2, 'combo': 3, 'gap': 4}
@@ -599,6 +605,11 @@ class Level:
         self.decals = []      # dicts (k_decal), checked and baked in emit
         self.shafts = []      # (line, top, bottom, half width)
         self.lamps = []       # (x, z): street lamps (night light)
+        self.pits = []        # dicts (k_pit): tunnel mouths are cut in their walls
+        self.pipes = []       # dicts (k_pipe)
+        self.glows = []       # (x, y, z, day, night, range): light underground
+        self.mouths = []      # (E, D, r, pit, pipe, t): tunnel mouths (join_mouths)
+        self.slopes = []      # (rect, height(x, z)): drawn slopes (bury_pits)
         self.graffiti = []    # (line, texture, at, face): cut in in emit
         self.casters = []     # (points, opacity, kind, item line): convex shadow casters
         self.skylines = []    # (x, y, z, near): panoramas (k_skyline)
@@ -731,6 +742,9 @@ class Level:
             self.add_casters(it, [m for m, _ in self.meshes[n_meshes:]])
         if not self.spawns:
             raise LevelError("a level needs at least one spawn")
+        self.check_over_pits()
+        self.bury_pits()
+        self.join_mouths()
         self.open_slope_seams()
         # Segment order: rails, then edges, then copings (file order within).
         self.segs.sort(key=lambda s: s[3])
@@ -812,6 +826,140 @@ class Level:
             box(x0 - w, x1 + w, fl, 0.0, z1, z1 + w)
             box(x0 - w, x0, fl, 0.0, z0, z1)
             box(x1, x1 + w, fl, 0.0, z0, z1)
+
+    def check_over_pits(self):
+        """Nothing solid may stand on the ground where there is none: a
+        box from the ground up (a prop's trunk or pole, a box) over a pit."""
+        for c in self.cols:
+            if c['kind'] != COL_BOX or abs(c['y0']) > 0.01:
+                continue
+            cx, cz = (c['x0'] + c['x1']) / 2, (c['z0'] + c['z1']) / 2
+            for x0, z0, x1, z1 in self.holes:
+                if x0 < cx < x1 and z0 < cz < z1:
+                    raise LevelError(f"something solid stands at {cx:g},{cz:g}, over a pit "
+                                     f"({x0:g},{z0:g},{x1:g},{z1:g}): move it")
+
+    def bury_pits(self):
+        """Drops a pit's faces wholly under a drawn slope in it (a ramp
+        down into a trench hides its floor and the sides' bottoms): never
+        seen, only drawn. Faces partly under it stay whole (cutting them
+        along the slope would leave T-junctions against its edge)."""
+        for pit in self.pits:
+            px0, pz0, px1, pz1 = pit['rect']
+            inside = [(r, h) for r, h in self.slopes
+                      if r[0] >= px0 - 0.01 and r[1] >= pz0 - 0.01 and
+                      r[2] <= px1 + 0.01 and r[3] <= pz1 + 0.01]
+            if not inside:
+                continue
+
+            def buried(pts):
+                for (x0, z0, x1, z1), h in inside:
+                    if all(x0 - 0.01 <= q[0] <= x1 + 0.01 and z0 - 0.01 <= q[2] <= z1 + 0.01 and
+                           q[1] <= h(min(max(q[0], x0), x1), min(max(q[2], z0), z1)) + 0.01
+                           for q in pts):
+                        return True
+                return False
+            m = pit['mesh']
+            m.polys = [poly for poly in m.polys if not buried(poly[0])]
+
+    def join_mouths(self):
+        """Tunnel mouths: an open end of a pipe on the plane of a pit's
+        side, its axis square to it, the pipe running away from the pit.
+        The pit's side gets a window there (its skirt cut away) and a
+        headwall round the opening; a pit with walls=1 gets solid sides
+        (boxes outside its rim, down past its floor) with a gap for each
+        mouth; each mouth lights the tunnel (UNDER_MOUTH)."""
+        for pp in self.pipes:
+            e = pp['shape']
+            for end in (0, 1):
+                if e['flags'] & (SHAPE_CAP0 if end == 0 else SHAPE_CAP1):
+                    continue
+                t = 0.0 if end == 0 else e['len']
+                E = tuple(e['o'][i] + e['d'][i] * t for i in range(3))
+                D = e['d'] if end == 0 else tuple(-x for x in e['d'])  # into the pipe
+                r = e['r0'] if end == 0 else e['r1']
+                for pit in self.pits:
+                    side = pit_side(pit['rect'], E, D)
+                    if side:
+                        break
+                else:
+                    if pp['under']:
+                        raise LevelError(f"line {pp['line']}: an underground pipe's open end "
+                                         f"must be on a pit's side (its mouth)")
+                    continue
+                self.cut_mouth(pp, pit, side, E, D, r, t)
+        for pit in self.pits:
+            if not pit['walls']:
+                continue
+            x0, z0, x1, z1 = pit['rect']
+            fl = pit['floor']
+            sides = {'n': (x0 - 1, x1 + 1, z0 - 1, z0), 's': (x0 - 1, x1 + 1, z1, z1 + 1),
+                     'w': (x0 - 1, x0, z0, z1), 'e': (x1, x1 + 1, z0, z1)}
+            for k, (bx0, bx1, bz0, bz1) in sides.items():
+                along_x = k in 'ns'
+                lo, hi = (bx0, bx1) if along_x else (bz0, bz1)
+                spans = [(lo, hi)]
+                for g0, g1 in pit['gaps'][k]:
+                    spans = [piece for a, b in spans
+                             for piece in ((a, min(b, g0)), (max(a, g1), b)) if piece[1] - piece[0] > 0.05]
+                for a, b in spans:
+                    if along_x:
+                        self.add_col(kind=COL_BOX, dir=0, walls=15, x0=a, z0=bz0, x1=b, z1=bz1,
+                                     y0=fl - 1.0, y1=0.0, occ=False)
+                    else:
+                        self.add_col(kind=COL_BOX, dir=0, walls=15, x0=bx0, z0=a, x1=bx1, z1=b,
+                                     y0=fl - 1.0, y1=0.0, occ=False)
+
+    def cut_mouth(self, pp, pit, side, E, D, r, t):
+        e = pp['shape']
+        sides = pp['sides']
+        kv = 2.0 / (1.0 + math.cos(math.pi / sides))
+        X = 0 if side in 'ew' else 2      # the side's plane: X = E[X]
+        A = 2 if X == 0 else 0            # along it
+        fl = pit['floor']
+        if E[1] - r < fl - 0.05:
+            raise LevelError(f"line {pp['line']}: a mouth reaches below its pit's floor")
+        ytop = E[1] + r * kv
+        if ytop > 0.0:
+            raise LevelError(f"line {pp['line']}: a mouth must be under the ground")
+        a0, a1 = E[A] - r * kv, E[A] + r * kv
+        m = pit['mesh']
+
+        def on_side(pts, tex):
+            return all(abs(q[X] - E[X]) < 0.01 for q in pts)
+        for c, n in ((a0, A), (a1, A)):
+            p0 = [0.0, 0.0, 0.0]
+            p0[n] = c
+            nn = [0.0, 0.0, 0.0]
+            nn[n] = 1.0
+            m.split(tuple(p0), tuple(nn), pick=on_side)
+        m.split((0.0, ytop, 0.0), (0.0, 1.0, 0.0), pick=on_side)
+        keep = []
+        for poly in m.polys:
+            pts = poly[0]
+            ca = sum(q[A] for q in pts) / len(pts)
+            cy = sum(q[1] for q in pts) / len(pts)
+            if on_side(pts, None) and a0 < ca < a1 and cy < ytop:
+                continue
+            keep.append(poly)
+        m.polys = keep
+        # the headwall: the window less the pipe's opening
+        sec = pipe_section(e, sides)
+        inner = [pipe_point(e, t, c) for c in sec]
+        to2 = lambda q: (q[A], q[1])
+        def to3(a, y):
+            q = [0.0, 0.0, 0.0]
+            q[X], q[A], q[1] = E[X], a, y
+            return tuple(q)
+        rect = [(a0, fl), (a1, fl), (a1, ytop), (a0, ytop)]
+        mat = pit['side']
+        n_face = tuple(-x for x in D)
+        for tri in ring_fill(rect, [to2(q) for q in inner], to2(E)):
+            m.tri(*(to3(*q) for q in tri), n_face, mat)
+        pit['gaps'][side].append((E[A] - r, E[A] + r))
+        self.mouths.append((E, D, r, pit, pp, t))
+        g = tuple(E[i] - D[i] * 1.0 for i in range(3))
+        self.glows.append(g + UNDER_MOUTH)
 
     def open_slope_seams(self):
         """A slope whose top edge lies on a box's face at the box's top
@@ -950,6 +1098,7 @@ class Level:
         self.edge_segs(it, x0, z0, x1, z1, hfun, 1)
         if not self.drawn(it):
             return
+        self.slopes.append(((x0, z0, x1, z1), hfun))
         t, s = it.mat()
         m = Mesh()
         c = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
@@ -1097,6 +1246,7 @@ class Level:
         sides = int(it.num('sides', 10))
         caps = it.get('caps', '')
         outside = it.get('outside', '0') != '0'
+        grates = [f32(float(v)) for v in it.get('grates', '').split(',') if v]
         if any(ch not in 'ab' for ch in caps):
             raise LevelError(f"line {it.line}: caps= takes a, b or ab")
         ax = tuple(b[i] - a[i] for i in range(3))
@@ -1118,12 +1268,44 @@ class Level:
         hi = [max(a[i], b[i]) + rm for i in range(3)]
         self.add_col(kind=COL_PIPE, dir=0, walls=0, x0=lo[0], z0=lo[2], x1=hi[0],
                      z1=hi[2], y0=lo[1], y1=hi[1] - PIPE_SHELL, shape=shape)
+        kv = 2.0 / (1.0 + math.cos(math.pi / sides))
+        under = max(a[1], b[1]) + max(r0, r1) * kv <= 0.01
+        if under and outside:
+            raise LevelError(f"line {it.line}: an underground pipe has no outside to draw")
+        for g in grates:
+            if not 0.6 < g < length - 0.6:
+                raise LevelError(f"line {it.line}: grates= are metres along the pipe, inside it")
+        pp = dict(shape=shape, sides=sides, under=under, line=it.line, meshes=[])
+        self.pipes.append(pp)
         if self.drawn(it):
             t, s = it.mat('concrete')
-            m = pipe_mesh(shape, sides, t, s, outside=outside,
-                          capmat=MATS[it.get('capmat', 'metal')][1])
-            m.no_band = True
-            self.add_mesh(m, lod=True)
+            capmat = MATS[it.get('capmat', 'metal')][1]
+            if not under:
+                m = pipe_mesh(shape, sides, t, s, outside=outside, capmat=capmat)
+                m.no_band = True
+                self.add_mesh(m, lod=True)
+                pp['meshes'].append(m)
+            else:
+                # Underground (a tunnel): in pieces, each a render chunk of
+                # its own (culled through the visibility sets), with a
+                # water strip along the bottom and the grates' light.
+                n = max(1, int(math.ceil(length / UNDER_PIECE)))
+                for g in grates:
+                    if int((g - 0.5) * n / length) != int((g + 0.5) * n / length):
+                        raise LevelError(f"line {it.line}: grate at {g} m straddles two of the "
+                                         f"tunnel's pieces (every {length / n:.2f} m): move it")
+                for k in range(n):
+                    t0, t1 = length * k / n, length * (k + 1) / n
+                    m = pipe_mesh(shape, sides, t, s, capmat=capmat, span=(t0, t1), seg=6.0,
+                                  water=True, grates=[g for g in grates if t0 <= g < t1])
+                    m.no_band = True
+                    m.under = True
+                    m.shape, m.span = shape, (t0, t1)
+                    self.add_mesh(m, lod=True)
+                    pp['meshes'].append(m)
+            for g in grates:
+                q = tuple(a[i] + d[i] * g - w[i] * (min(r0, r1) - 0.3) for i in range(3))
+                self.glows.append(q + UNDER_GRATE)
 
     def k_loop(self, it):
         """A loop: at= the floor under the bottom of its entry lane, fwd=
@@ -1522,6 +1704,7 @@ class Level:
         fl = f32(it.num('floor', required=True))
         if fl >= 0:
             raise LevelError(f"line {it.line}: pit floor= must be below 0")
+        walls = it.get('walls', '0') != '0'
         self.holes.append((x0, z0, x1, z1))
         self.add_col(kind=COL_BOX, dir=0, walls=0, x0=x0, z0=z0, x1=x1,
                      z1=z1, y0=fl - 1.0, y1=fl)
@@ -1541,6 +1724,9 @@ class Level:
                        (sgn * nx, 0, sgn * nz), side)
         m.no_ao = True  # one quad whose corners are under the bowl's walls
         self.add_mesh(m, lod=True)
+        self.pits.append(dict(rect=(x0, z0, x1, z1), floor=fl, walls=walls, mesh=m,
+                              side=side, line=it.line,
+                              gaps={'n': [], 'e': [], 's': [], 'w': []}))
 
     def k_lift(self, it):
         x0, z0, x1, z1 = it.rect()
@@ -1822,24 +2008,77 @@ def corner_mesh(cx, cz, r0, r, h, base, R, mask, top, deck, side,
     return m
 
 
+def pit_side(rect, E, D):
+    """The side of a pit (rect) a pipe's end E lies on, the pipe running
+    away from the pit along D (n/e/s/w), or None."""
+    x0, z0, x1, z1 = rect
+    if abs(D[0]) > 0.95:
+        if D[0] > 0 and abs(E[0] - x1) < 0.05 and z0 < E[2] < z1:
+            return 'e'
+        if D[0] < 0 and abs(E[0] - x0) < 0.05 and z0 < E[2] < z1:
+            return 'w'
+    if abs(D[2]) > 0.95:
+        if D[2] > 0 and abs(E[2] - z1) < 0.05 and x0 < E[0] < x1:
+            return 's'
+        if D[2] < 0 and abs(E[2] - z0) < 0.05 and x0 < E[0] < x1:
+            return 'n'
+    return None
+
+
+def ring_fill(outer, inner, c):
+    """Triangles (2D) covering the convex polygon `outer` less the convex
+    polygon `inner` inside it, both round the point c: per inner edge,
+    the wedge from c through its ends out to the outer boundary."""
+    def ang(p):
+        return math.atan2(p[1] - c[1], p[0] - c[0])
+
+    def ray_out(p):
+        dx, dy = p[0] - c[0], p[1] - c[1]
+        best = None
+        for i in range(len(outer)):
+            a, b = outer[i], outer[(i + 1) % len(outer)]
+            ex, ey = b[0] - a[0], b[1] - a[1]
+            den = dx * ey - dy * ex
+            if abs(den) < 1e-12:
+                continue
+            s_ = ((a[0] - c[0]) * ey - (a[1] - c[1]) * ex) / den
+            u = ((a[0] - c[0]) * dy - (a[1] - c[1]) * dx) / den
+            if s_ > 0 and -1e-9 <= u <= 1 + 1e-9 and (best is None or s_ < best):
+                best = s_
+        return (c[0] + dx * best, c[1] + dy * best)
+    pts = sorted(inner, key=ang)
+    out = []
+    for i in range(len(pts)):
+        p, q = pts[i], pts[(i + 1) % len(pts)]
+        a_p, a_q = ang(p), ang(q)
+        if a_q <= a_p:
+            a_q += 2 * math.pi
+        chain = [ray_out(p)]
+        for o in sorted(outer, key=lambda o: (ang(o) - a_p) % (2 * math.pi)):
+            ao = ang(o)
+            while ao <= a_p:
+                ao += 2 * math.pi
+            if ao < a_q:
+                chain.append(o)
+        chain.append(ray_out(q))
+        for k in range(len(chain) - 1):
+            out.append((p, chain[k], chain[k + 1]))
+        out.append((p, chain[-1], q))
+    return out
+
+
 def tube_basis(shape):
     d, w = shape['d'], shape['w']
     v = (d[1] * w[2] - d[2] * w[1], d[2] * w[0] - d[0] * w[2], d[0] * w[1] - d[1] * w[0])
     return d, w, v
 
 
-def pipe_mesh(shape, sides, inner, outer, outside=False, capmat=None, seg=4.0):
-    """A pipe's inside: `sides` flat faces whose vertices are a little
-    outside the true circle and middles a little inside (half each way),
-    a flat face at the bottom; with a floor, the faces below it cut off
-    by it. Rows of vertices every `seg` m along it (lighting, culling)."""
-    m = Mesh()
-    d, w, v = tube_basis(shape)
-    o, length = shape['o'], shape['len']
+def pipe_section(shape, sides):
+    """A pipe's cross-section at unit radius (pipe_mesh): (down, side)
+    points, CCW seen from the start looking along the axis; with a
+    floor, cut off by it."""
     half = math.pi / sides
     kv = 2.0 / (1.0 + math.cos(half))  # vertex radius / true radius
-    # the cross-section at unit radius: (down, side) points, CCW seen
-    # from the start looking along the axis
     sec = [(kv * math.cos(half + 2 * half * i), kv * math.sin(half + 2 * half * i))
            for i in range(sides)]
     fl = shape['floor']
@@ -1854,23 +2093,75 @@ def pipe_mesh(shape, sides, inner, outer, outside=False, capmat=None, seg=4.0):
                 t = (f - p[0]) / (q[0] - p[0])
                 clipped.append((f, p[1] + (q[1] - p[1]) * t))
         sec = clipped
-    nl = max(1, int(math.ceil(length / seg)))
+    return sec
+
+
+def pipe_point(shape, t, c, scale=1.0):
+    """The point at t along a pipe, at (down, side) c of its radius."""
+    d, w, v = tube_basis(shape)
+    o, length = shape['o'], shape['len']
+    r = (shape['r0'] + (shape['r1'] - shape['r0']) * t / length) * scale
+    return tuple(o[i] + d[i] * t + (w[i] * c[0] + v[i] * c[1]) * r for i in range(3))
+
+
+WATER = (54, 62, 58)   # a tunnel's water strip (flat: no texture)
+GRATE = (250, 240, 190)  # a grate's daylight in a tunnel's roof (lit as is)
+
+
+def pipe_mesh(shape, sides, inner, outer, outside=False, capmat=None, seg=4.0,
+              span=None, water=False, grates=()):
+    """A pipe's inside: `sides` flat faces whose vertices are a little
+    outside the true circle and middles a little inside (half each way),
+    a flat face at the bottom; with a floor, the faces below it cut off
+    by it. Rows of vertices every `seg` m along it (lighting, culling).
+    span=(t0, t1): only that stretch (its caps only at the pipe's ends).
+    water: a dark strip of water along the bottom face. grates: m along
+    it, a grate's slot of daylight in the roof face there."""
+    m = Mesh()
+    d, w, v = tube_basis(shape)
+    length = shape['len']
+    half = math.pi / sides
+    kv = 2.0 / (1.0 + math.cos(half))
+    sec = pipe_section(shape, sides)
+    t0, t1 = span if span else (0.0, length)
+    nl = max(1, int(math.ceil((t1 - t0) / seg)))
+    # rows of vertices: every seg m, and round each grate's slots
+    slots = [(g - 0.5, g + 0.5) for g in grates]
+    ts = sorted(set([t0 + (t1 - t0) * k / nl for k in range(nl + 1)] +
+                    [x for sl in slots for x in sl]))
 
     def P(t, c, scale=1.0):
-        r = (shape['r0'] + (shape['r1'] - shape['r0']) * t / length) * scale
-        return tuple(o[i] + d[i] * t + (w[i] * c[0] + v[i] * c[1]) * r for i in range(3))
-    for k in range(nl):
-        ta, tb = length * k / nl, length * (k + 1) / nl
+        return pipe_point(shape, t, c, scale)
+    kc = kv * math.cos(half)  # the bottom and top faces' distance (unit radius)
+    top = sides // 2 - 1 if sides % 2 == 0 else None  # the face along the roof
+    for ta, tb in zip(ts, ts[1:]):
+        r = shape['r0'] + (shape['r1'] - shape['r0']) * (ta + tb) / 2 / length
+        slot = any(a <= ta + 1e-6 and tb <= b + 1e-6 for a, b in slots)
         for i in range(len(sec)):
             c0, c1 = sec[i], sec[(i + 1) % len(sec)]
             mid = ((c0[0] + c1[0]) / 2, (c0[1] + c1[1]) / 2)
             n_in = tuple(-(w[j] * mid[0] + v[j] * mid[1]) for j in range(3))
-            m.quad(P(ta, c0), P(ta, c1), P(tb, c1), P(tb, c0), n_in, inner)
+            # the bottom face: water down its middle; the roof's: a slot
+            strip = None
+            if water and i == len(sec) - 1 and not shape['floor']:
+                strip = (0.32 / r, TexCol(WATER, None))
+            elif slot and i == top:
+                strip = (0.4 / r, TexCol(GRATE, None))
+            if strip is None:
+                m.quad(P(ta, c0), P(ta, c1), P(tb, c1), P(tb, c0), n_in, inner)
+            else:
+                hw, col = strip
+                sg = 1.0 if c0[1] < c1[1] else -1.0
+                e0, e1 = (c0[0], -sg * hw), (c0[0], sg * hw)
+                for a, b, cc in ((c0, e0, inner), (e0, e1, col), (e1, c1, inner)):
+                    m.quad(P(ta, a), P(ta, b), P(tb, b), P(tb, a), n_in, cc)
             if outside:
                 th = 1.0 + 0.25 / shape['r0']
                 m.quad(P(ta, c0, th), P(ta, c1, th), P(tb, c1, th), P(tb, c0, th),
                        tuple(-x for x in n_in), outer)
     for end, t, nd in ((0, 0.0, d), (1, length, tuple(-x for x in d))):
+        if (end == 0 and t0 > 0.0) or (end == 1 and t1 < length):
+            continue
         capped = shape['flags'] & (SHAPE_CAP0 if end == 0 else SHAPE_CAP1)
         if capped:
             m.poly([P(t, c) for c in sec], nd, capmat or outer)
@@ -2167,10 +2458,14 @@ class Solids:
 
     def solid(self, x, y, z):
         near = self.grid.get((int(math.floor(x / self.CELL)), int(math.floor(z / self.CELL))), ())
-        if y < 0 and not any(h[0] < x < h[2] and h[1] < z < h[3] for h in self.holes) \
-                and not in_tube(near, (x, y, z)):
-            return True
+        tunnel = False
+        if y < 0 and not any(h[0] < x < h[2] and h[1] < z < h[3] for h in self.holes):
+            if not in_tube(near, (x, y, z)):
+                return True
+            tunnel = y < -0.25  # in a tunnel: only the tunnels' shells (park.c)
         for c in near:
+            if tunnel and c['kind'] not in (COL_PIPE, COL_LOOP):
+                continue
             if col_solid(c, x, y, z):
                 return True
         return False
@@ -2534,6 +2829,64 @@ def contact_runs(lv, solids):
     return runs
 
 
+def under_light(lv, p, n, night):
+    """The light at a point of a tunnel (facing n), of full daylight: a
+    little everywhere, and each opening's (lv.glows) falling off with
+    distance, more on surfaces facing it."""
+    k = UNDER_AMB * (0.5 if night else 1.0)
+    for gx, gy, gz, day, nt, rng in lv.glows:
+        d = math.dist(p, (gx, gy, gz))
+        if d > rng * 12:
+            continue
+        u = ((gx - p[0]) / max(d, 1e-6), (gy - p[1]) / max(d, 1e-6), (gz - p[2]) / max(d, 1e-6))
+        face = 0.55 + 0.45 * max(0.0, sum(n[i] * u[i] for i in range(3)))
+        k += (nt if night else day) * face / (1.0 + (d / rng) ** 2)
+    return min(UNDER_MAX, k)
+
+
+def under_bake(lv, mesh, key):
+    """Bakes a tunnel piece's colours (instead of bake, light_mesh,
+    night_mesh and the sun's shadows): stains and grime on the concrete
+    (darker streaks down the walls, a green-black tide line low down, the
+    grime texture on the lower half and here and there), then its light
+    from the openings per corner (under_light), by day and by night. The
+    water strip takes the same light; a grate's slots are daylight."""
+    mesh.baked = mesh.lit = mesh.shadowed = True
+    mesh.overlays = []
+    night_out = []
+    for poly in mesh.polys:
+        pts, col = poly[0], poly[1]
+        n = unit(poly_normal(pts))
+        if tuple(col) == GRATE:
+            poly[2] = None
+            night_out.append((q565([v * 0.1 for v in col]), None))
+            continue
+        c = list(col)
+        if tuple(col) != WATER:
+            mid = tuple(round(sum(q[i] for q in pts) / len(pts) / 2.0) for i in range(3))
+            h = hash01('stain', key, mid)
+            if n[1] > 0.55:      # low down: the tide line
+                c = [c[0] * 0.62, c[1] * 0.7, c[2] * 0.6]
+            elif n[1] > -0.2:    # the walls: streaks
+                f = 0.72 + 0.2 * (h[0] + 1) / 2
+                c = [v * f for v in c]
+            else:                # the roof: soot
+                c = [v * 0.84 for v in c]
+            tex = poly[3]
+            if tex is not None and TEXINFO[tex][4] is not None and (n[1] > 0.2 or h[1] > 0.2):
+                poly[3] = TEXINFO[tex][4]
+        day = [q565([c[i] * under_light(lv, q, n, False) for i in range(3)]) for q in pts]
+        nite = [q565([c[i] * under_light(lv, q, n, True) for i in range(3)]) for q in pts]
+        flat = q565([sum(x[i] for x in day) / len(day) for i in range(3)])
+        nflat = q565([sum(x[i] for x in nite) / len(nite) for i in range(3)])
+        steps = (8, 4, 8)
+        spread = lambda cs: any(max(x[i] for x in cs) - min(x[i] for x in cs) > steps[i] for i in range(3))
+        poly[1] = flat
+        poly[2] = day if spread(day) else None
+        night_out.append((nflat, nite if spread(nite) else None))
+    mesh.night = night_out
+
+
 def light_mesh(mesh, shadows=None):
     """Bakes the sun into a level mesh's colours (as raster.c lights a face:
     ambient + the rest * max(0, n.L), per corner), so it's drawn prelit.
@@ -2709,7 +3062,7 @@ def night_mesh(mesh, light):
 # sun onto it: a convex polygon, exact for a convex caster.
 SHADOW_MIN_AREA = 0.01  # m^2: shadows overlapping a polygon less are ignored
 SHADOW_CELL = 4.0       # m: caster grid
-SHADOW_LOW = -6.0       # m: lowest receiver (shadows are swept down to it)
+SHADOW_LOW = -12.0      # m: lowest receiver (shadows are swept down to it)
 SHADOW_KINDS = ('box', 'building', 'slope', 'stairs', 'qp', 'loft', 'corner', 'pit',
                 'lamp', 'rail', 'bench', 'tree', 'bush', 'sign')
 SHADOW_DARK_TILE = 36.0  # m^2: ground tiles this big wholly in shadow are baked
@@ -3457,6 +3810,257 @@ def chunk_pvs(lv, chunk_keys):
     return rows, rows_hi, ceils, cw, chh
 
 
+# Underground (tunnels: chunks of their own, after the grid's). From above
+# the ground they're seen only through their mouths; from inside a tunnel,
+# only what's in line through the tunnels, the pits and the mouths.
+PVS_UNDER_STEP = 0.5   # m: rays underground are marched in steps this long
+PVS_UNDER_PAD = 0.75   # m: mouths count this much wider (sampled eyes)
+
+
+def under_open(lv, tubes, p):
+    """Open space for an underground ray: above the ground, in a pit
+    (above its floor), or in a tunnel."""
+    if p[1] >= 0.0:
+        return True
+    for pit in lv.pits:
+        x0, z0, x1, z1 = pit['rect']
+        if x0 < p[0] < x1 and z0 < p[2] < z1 and p[1] > pit['floor']:
+            return True
+    return in_tube(tubes, p)
+
+
+def under_ray(lv, tubes, a, b, fog):
+    d = math.dist(a, b)
+    if d > fog:
+        return True  # too far to see: left in (the fog culls it)
+    n = max(1, int(math.ceil(d / PVS_UNDER_STEP)))
+    for k in range(1, n):
+        f = k / n
+        if not under_open(lv, tubes, tuple(a[i] + (b[i] - a[i]) * f for i in range(3))):
+            return False
+    return True
+
+
+def mouth_disc(E, D, r):
+    """Points across a mouth (just out of the tunnel), for rays."""
+    u = (0.0, 1.0, 0.0)
+    v = unit((D[1] * u[2] - D[2] * u[1], D[2] * u[0] - D[0] * u[2], D[0] * u[1] - D[1] * u[0]))
+    pts = [tuple(E[i] - D[i] * 0.05 for i in range(3))]
+    for su, sv in ((0.7, 0), (-0.7, 0), (0, 0.7), (0, -0.7)):
+        pts.append(tuple(E[i] - D[i] * 0.05 + (u[i] * su + v[i] * sv) * r for i in range(3)))
+    return pts
+
+
+def through_disc(e, E, r, D, c, rc):
+    """Can a ray from e through the mouth disc (E, radius r, facing into
+    the tunnel along D) reach the sphere (c, rc)? A cone test, the disc
+    padded (PVS_UNDER_PAD); the sphere must be past the disc's plane."""
+    ax = [E[i] - e[i] for i in range(3)]
+    da = math.sqrt(sum(x * x for x in ax))
+    to = [c[i] - e[i] for i in range(3)]
+    dt = math.sqrt(sum(x * x for x in to))
+    if dt <= rc or da <= r + PVS_UNDER_PAD:
+        return True
+    half = math.asin(min(1.0, (r + PVS_UNDER_PAD) / da))
+    grow = math.asin(min(1.0, rc / dt))
+    cosang = sum(ax[i] * to[i] for i in range(3)) / (da * dt)
+    return math.acos(max(-1.0, min(1.0, cosang))) <= half + grow
+
+
+def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, first_under):
+    """Fixes the tunnels' bits in the rows (eyes above the ground or in a
+    pit) and solves rows for eyes underground. Returns (rows, rows_hi,
+    under rows, per cell its under row or 255)."""
+    under = [i for i, (key, _) in enumerate(chunk_keys) if key >= first_under]
+    if not under:
+        return rows, rows_hi, [], []
+    tubes = [c for c in lv.cols if c['kind'] in (COL_PIPE, COL_LOOP)]
+    fog = max([lv.fog[1]] + [z[5] for z in lv.zones]) * PVS_FOV_K
+    x0, z0, size = lv.bounds[0], lv.bounds[1], PVS_CELL
+    # each tunnel chunk: points just inside its wall (rings every 2 m)
+    targets, pieces = {}, {}
+    for ci in under:
+        m = by_chunk[chunk_keys[ci][0]][0][0]
+        t0, t1 = m.span
+        n = max(1, int(math.ceil((t1 - t0) / 2.0)))
+        pts = []
+        for k in range(n + 1):
+            t = t0 + 0.05 + (t1 - t0 - 0.1) * k / n
+            for a in range(8):
+                a = 2 * math.pi * (a + 0.5) / 8
+                pts.append(pipe_point(m.shape, t, (0.95 * math.cos(a), 0.95 * math.sin(a))))
+        targets[ci] = pts
+        pieces.setdefault(id(m.shape), []).append((ci, t0, t1))
+    sphere = {ci: (chunks[ci][0], chunks[ci][1]) for ci in range(len(chunks))}
+    mouths = [(E, D, r, pit, mouth_disc(E, D, r), pp, tm) for E, D, r, pit, pp, tm in lv.mouths]
+    # what each mouth sees of the tunnels
+    from_mouth = [{ci for ci in under if any(under_ray(lv, tubes, d, q, fog)
+                                             for d in mo[4] for q in targets[ci])}
+                  for mo in mouths]
+    # the mouth at a tunnel's other end
+    far = [next((k for k, mo2 in enumerate(mouths) if mo2[5] is mo[5] and mo2[6] != mo[6]), None)
+           for mo in mouths]
+    # a grid of points across each mouth (rays from outside go through them)
+    grids = []
+    for E, D, r, *_ in mouths:
+        u = (0.0, 1.0, 0.0)
+        v = unit((D[1] * u[2] - D[2] * u[1], D[2] * u[0] - D[0] * u[2], D[0] * u[1] - D[1] * u[0]))
+        g = []
+        for a in range(-3, 4):
+            for b in range(-3, 4):
+                fa, fb = a / 3, b / 3
+                if fa * fa + fb * fb <= 1.0001:
+                    g.append(tuple(E[i] + (u[i] * fa + v[i] * fb) * r * 0.98 for i in range(3)))
+        grids.append(g)
+
+    def reach(e, shape, tm, dp):
+        """How far along the tunnel (t) the ray from e through dp (on the
+        mouth at t = tm) gets before it meets the wall."""
+        o, d, L, r = shape['o'], shape['d'], shape['len'], shape['r0']
+        A = [e[i] - o[i] for i in range(3)]
+        B = [dp[i] - e[i] for i in range(3)]
+        Ad = sum(A[i] * d[i] for i in range(3))
+        Bd = sum(B[i] * d[i] for i in range(3))
+        qa = [A[i] - Ad * d[i] for i in range(3)]
+        qb = [B[i] - Bd * d[i] for i in range(3)]
+        a = sum(x * x for x in qb)
+        if a < 1e-12 or shape['r1'] != shape['r0']:
+            return L - tm  # along the axis (or a cone): all the way
+        b = 2 * sum(qa[i] * qb[i] for i in range(3))
+        c = sum(x * x for x in qa) - r * r
+        disc = b * b - 4 * a * c
+        if disc < 0:
+            return tm
+        s2 = (-b + math.sqrt(disc)) / (2 * a)
+        return max(0.0, min(L, Ad + s2 * Bd))
+
+    def set_bit(row, ci, on):
+        row[ci >> 3] = (row[ci >> 3] | (1 << (ci & 7))) if on else (row[ci >> 3] & ~(1 << (ci & 7)))
+
+    def above_rows(src, hi):
+        out = []
+        for cell, row in enumerate(src):
+            row = bytearray(row)
+            i, j = cell % pw, cell // pw
+            cx0, cz0 = x0 + i * size, z0 + j * size
+            lo, top = (ceils[cell], ceils[cell] + PVS_HI) if hi else (0.3, ceils[cell])
+            nh = max(1, int(math.ceil((top - lo) / 1.5)))
+            hs = [lo + (top - lo) * k / nh for k in range(nh + 1)]
+            eyes = [(cx0 + size * a / 4, y, cz0 + size * b / 4)
+                    for a in range(5) for b in range(5) for y in hs]
+            if not hi:
+                for pit in lv.pits:  # eyes down in a pit
+                    px0, pz0, px1, pz1 = pit['rect']
+                    ax0, ax1 = max(px0, cx0), min(px1, cx0 + size)
+                    az0, az1 = max(pz0, cz0), min(pz1, cz0 + size)
+                    if ax0 < ax1 and az0 < az1:
+                        fl = pit['floor']
+                        eyes += [(ax0 + (ax1 - ax0) * a / 4, y, az0 + (az1 - az0) * b / 4)
+                                 for a in range(5) for b in range(5)
+                                 for y in (fl + 0.3, fl + 1.5, fl * 0.6, fl * 0.3, -0.3)]
+            seen = set()
+            for mi, (E, D, r, pit, _, pp, tm) in enumerate(mouths):
+                corners = [(cx0, cz0), (cx0 + size, cz0), (cx0, cz0 + size), (cx0 + size, cz0 + size)]
+                if all((x - E[0]) * D[0] + (z - E[2]) * D[2] >= 0.0 for x, z in corners) and \
+                        not any(e[1] < 0 for e in eyes):
+                    continue  # behind the mouth: it faces away
+                px0, pz0, px1, pz1 = pit['rect']
+                pad = PVS_UNDER_PAD
+                best = None  # the furthest t reached (from the mouth)
+                for e in eyes:
+                    if math.dist(e, E) > fog:
+                        best = pp['shape']['len']
+                        break
+                    if (e[0] - E[0]) * D[0] + (e[2] - E[2]) * D[2] + (e[1] - E[1]) * D[1] >= 0.0:
+                        continue
+                    for dp in grids[mi]:
+                        if e[1] >= 0.0:
+                            f = e[1] / (e[1] - dp[1])
+                            x, z = e[0] + (dp[0] - e[0]) * f, e[2] + (dp[2] - e[2]) * f
+                            if not (px0 - pad < x < px1 + pad and pz0 - pad < z < pz1 + pad):
+                                continue
+                        elif not (px0 < e[0] < px1 and pz0 < e[2] < pz1):
+                            continue
+                        t = reach(e, pp['shape'], tm, dp)
+                        got = t if tm == 0.0 else pp['shape']['len'] - t
+                        if best is None or got > best:
+                            best = got
+                if best is None:
+                    continue
+                L = pp['shape']['len']
+                best = min(L, best + 1.0)  # a metre's margin
+                for ci, t0, t1 in pieces[id(pp['shape'])]:
+                    if (t0 < best) if tm == 0.0 else (t1 > L - best):
+                        seen.add(ci)
+                if best >= L - 1e-3:
+                    if far[mi] is not None:
+                        seen |= from_mouth[far[mi]]
+                    row = bytearray(a | b for a, b in zip(row, beyond[mi]))
+                    seen |= {ci for ci in under if beyond[mi][ci >> 3] >> (ci & 7) & 1}
+            for ci in under:
+                set_bit(row, ci, ci in seen)
+            out.append(bytes(row))
+        return out
+    # eyes underground: samples along every tunnel, by cell
+    eyes_at = {}
+    for pp in lv.pipes:
+        if not pp['under']:
+            continue
+        e = pp['shape']
+        n = max(1, int(math.ceil(e['len'] / 1.0)))
+        for k in range(n + 1):
+            t = e['len'] * k / n
+            for c in ((0.0, 0.0), (0.55, 0.0), (-0.55, 0.0), (0.0, 0.55), (0.0, -0.55)):
+                q = pipe_point(e, t, c)
+                i, j = int((q[0] - x0) // size), int((q[2] - z0) // size)
+                if 0 <= i < pw and 0 <= j < ph:
+                    eyes_at.setdefault(j * pw + i, []).append(q)
+    index = [255] * (pw * ph)
+    under_rows = []
+    stride = (len(chunks) + 7) // 8
+    for cell in sorted(eyes_at):
+        eyes = eyes_at[cell]
+        row = bytearray(stride)
+        for ci in under:
+            if any(under_ray(lv, tubes, e, q, fog) for e in eyes for q in targets[ci]):
+                set_bit(row, ci, True)
+        for mi, (E, D, r, pit, disc, _, _) in enumerate(mouths):
+            through = [e for e in eyes if any(under_ray(lv, tubes, e, d, fog) for d in disc)]
+            if not through:
+                continue
+            # what's beyond: what the pit's cell sees, in the cone
+            q = tuple(E[i] - D[i] * 1.0 for i in range(3))
+            pc = int((q[2] - z0) // size) * pw + int((q[0] - x0) // size)
+            for src in (rows[pc], rows_hi[pc]):
+                for ci in range(len(chunks)):
+                    if ci in under or not (src[ci >> 3] >> (ci & 7)) & 1:
+                        continue
+                    c, rc = sphere[ci]
+                    if any(through_disc(e, tuple(E[i] - D[i] * 0.0 for i in range(3)), r,
+                                        D, c, rc) for e in through):
+                        set_bit(row, ci, True)
+        if len(under_rows) >= 255:
+            raise LevelError("too many underground PVS cells")
+        index[cell] = len(under_rows)
+        under_rows.append(bytes(row))
+    # a ray that gets to a tunnel's far end goes on as from inside there
+    # (the eye rows of the cells round its last 2 m)
+    beyond = []
+    for E, D, r, pit, _, pp, tm in mouths:
+        e = pp['shape']
+        L = e['len']
+        acc = bytearray(stride)
+        for t in (L - 2.0, L - 1.0, L) if tm == 0.0 else (2.0, 1.0, 0.0):
+            q = pipe_point(e, t, (0.0, 0.0))
+            c = int((q[2] - z0) // size) * pw + int((q[0] - x0) // size)
+            if 0 <= c < pw * ph and index[c] != 255:
+                acc = bytearray(a | b for a, b in zip(acc, under_rows[index[c]]))
+        beyond.append(bytes(acc))
+    rows = above_rows(rows, False)
+    rows_hi = above_rows(rows_hi, True)
+    return rows, rows_hi, under_rows, index
+
+
 def pvs_solve(cw, chh, size, x0, z0, fog_max, occ, ceils, chunk_keys):
     """tools/pvs.c on one set of ceilings: a row of chunk bits per cell."""
     lines = [f"{cw} {chh} {size!r} {x0!r} {z0!r} {PVS_STEP!r} {fog_max * PVS_FOV_K!r}",
@@ -3935,7 +4539,13 @@ def emit_level(lv, out, mesh_names):
         i = min(cw - 1, max(0, int((x - x0) // chunk)))
         j = min(chh - 1, max(0, int((z - z0) // chunk)))
         return j * cw + i
+    n_under = 0
     for mesh, lod in lv.meshes:  # lod: the far version, or None
+        if getattr(mesh, 'under', False):
+            # a tunnel's piece: a chunk of its own, after the grid's
+            by_chunk[cw * chh + n_under] = [(mesh, lod)]
+            n_under += 1
+            continue
         pts = [q for t in mesh.tris for q in t[0]]
         cxm = sum(q[0] for q in pts) / len(pts)
         czm = sum(q[2] for q in pts) / len(pts)
@@ -3994,6 +4604,9 @@ def emit_level(lv, out, mesh_names):
                 raise LevelError(f"line {line}: shaft: no sun at {tuple(round(v, 1) for v in q)}")
     for key in sorted(by_chunk):
         for m, far in by_chunk[key]:
+            if getattr(m, 'under', False):
+                under_bake(lv, m, key)  # its light, not the sun's
+                continue
             shadow_split(m, shadows)
             if far is not None:
                 shadow_split(far, shadows, soft=far is not m)
@@ -4124,10 +4737,11 @@ def emit_level(lv, out, mesh_names):
                 q = ground_quad(m.rect, tris)
                 if q is not None and len(q) < len(tris):
                     l1 = q
-            if not floor and len(l1) > BOX_TRIS:
+            under = getattr(m, 'under', False)
+            if not floor and not under and len(l1) > BOX_TRIS:
                 bm = box_mesh_of(l1)
                 l2 = bm.tris
-            if not floor:
+            if not floor and not under:
                 sky_objects.append((l1, None))
             if l1 is tris:
                 parts = [(3 if l2 else LOD_ALL, tris, True)]
@@ -4253,9 +4867,12 @@ def emit_level(lv, out, mesh_names):
         lv.stats['skylines'] = len(sky_rows)
     lv.stats.update(chunks=len(chunks), pieces=len(mesh_defs), tris=n_tris,
                     shadow_tris=n_over)
-    pvs_rows, pvs_hi, pvs_ceil = [], [], []
+    pvs_rows, pvs_hi, pvs_ceil, pvs_under, pvs_index = [], [], [], [], []
     if chunk_keys and len(chunk_keys) == len(chunks):
         pvs_rows, pvs_hi, pvs_ceil, pw, ph = chunk_pvs(lv, chunk_keys)
+        pvs_rows, pvs_hi, pvs_under, pvs_index = under_pvs(
+            lv, by_chunk, chunks, chunk_keys, pvs_rows, pvs_hi, pvs_ceil, pw, ph, cw * chh)
+        lv.stats['pvs_under_rows'] = len(pvs_under)
 
     night_syms = set()
     for sym, piece, prelit, textured in mesh_defs:
@@ -4364,14 +4981,18 @@ def emit_level(lv, out, mesh_names):
     stride = (len(chunks) + 7) // 8
     if pvs_rows:
         out.append(f"static const uint8_t {p}_pvs[] = {{")
-        for row in pvs_rows + pvs_hi:  # the high tier after
+        for row in pvs_rows + pvs_hi + pvs_under:  # the high tier, underground after
             out.append("    " + ", ".join(f"0x{b:02X}" for b in row) + ",")
         out.append("};")
         arr(f"{p}_pvs_ceil", 'uint8_t', pvs_ceil)
+        under_c = "NULL"
+        if pvs_under:
+            arr(f"{p}_pvs_under", 'uint8_t', pvs_index)
+            under_c = f"{p}_pvs_under"
         pvs_c = (f"{p}_pvs, {p}_pvs_ceil, {pw}, {ph}, {cfloat(PVS_CELL)}, {stride}, "
-                 f"{cfloat(PVS_HI)}")
+                 f"{cfloat(PVS_HI)}, {under_c}")
     else:
-        pvs_c = "NULL, NULL, 0, 0, 0.0f, 0, 0.0f"
+        pvs_c = "NULL, NULL, 0, 0, 0.0f, 0, 0.0f, NULL"
     out.append(f"static const lvl_spawn_t {p}_spawns[] = {{")
     for name, x, y, z, yaw in lv.spawns:
         out.append(f"    {{{cstr(name)}, {cfloat(x)}, {cfloat(y)}, {cfloat(z)}, {cfloat(yaw)}}},")
@@ -4449,6 +5070,8 @@ def emit_level(lv, out, mesh_names):
     lv.stats['shadow_decal_textures'] = len(tex_sym)
     table(f"{p}_lamps", 'lvl_lamp_t',
           ["{%s, %s}" % (cfloat(x), cfloat(z)) for x, z in lv.lamps])
+    table(f"{p}_glows", 'lvl_glow_t',
+          ["{%s}" % ", ".join(cfloat(v) for v in g) for g in lv.glows])
     table(f"{p}_shadows", 'lvl_shadow_t',
           ["{%s, %s, %d, %d, %d, %d, %s, %d, %d}" % (
               ", ".join(cfloat(v) for v in c), cfloat(math.hypot(hw, hh)),
@@ -4473,6 +5096,7 @@ def emit_level(lv, out, mesh_names):
     out.append(f"    {p}_shafts, {len(lv.shafts)},")
     out.append(f"    {p}_shadows, {len(shadow_decals)},")
     out.append(f"    {p}_lamps, {len(lv.lamps)},")
+    out.append(f"    {p}_glows, {len(lv.glows)},")
     out.append(f"    {p}_skylines, {len(sky_rows)}, {rgb565(back_day)}, {rgb565(back_night)},")
     out.append(f"    {rgb565(ground[0])}, {rgb565(ground[1])}}};")
 

@@ -17,7 +17,7 @@ errors.
 | `slope` | rect, `y=low,high up=dir mat grind= walls=` | planar wedge rising toward `up`: banks, kickers, hubbas (`grind=` edges follow the slope). |
 | `qp` | rect, `face=dir r= h=r base=0 mat deckmat walls= sides=1 sag=0.03 rise=0` | quarter pipe whose riding surface faces `face`; foot on that edge of the rect, deck behind. `h<r`: part of the arc (a kicker); `h>r`: adds vert. Its coping is a lip segment. `rise=`: on a slope, its base rising that much from the x0/z0 end to the other (pair it with a `slope` for the flat between two walls). `sag=`: a coarser mesh (max gap to the true arc). |
 | `loft` | rect, `face=dir r=r0,r1 h=h0,h1 base=0 mat deckmat sides` | lofted quarter pipe: like `qp`, but its radius and height go from r0/h0 at the x0/z0 end to r1/h1 at the other (shallow bank to near-vert). Ridden any way up (the board stays on while the curve holds it). |
-| `pipe` | `a=x,y,z b=x,y,z r= r1=r floor= sides=10 caps= outside=0 mat capmat` | the inside of a pipe (cylinder, or a cone to `r1`) along a..b (any axis); `floor=`: a flat floor that far below the axis; `caps=a`/`b`/`ab`: closed ends; `outside=1`: draw its outside too. Ridden any way up; its 1 m shell is solid. |
+| `pipe` | `a=x,y,z b=x,y,z r= r1=r floor= sides=10 caps= outside=0 grates= mat capmat` | the inside of a pipe (cylinder, or a cone to `r1`) along a..b (any axis); `floor=`: a flat floor that far below the axis; `caps=a`/`b`/`ab`: closed ends; `outside=1`: draw its outside too. Ridden any way up; its 1 m shell is solid. A pipe wholly under the ground is a **tunnel** (below). `grates=`: tunnels only, distances along it (m) of a grate in the roof letting light in. |
 | `loop` | `at=x,y,z fwd=dir side=dir r= width=2.5 offset= stripe=yellow` | a vertical loop: `at` the floor under its bottom on the way in, entered heading `fwd`; `stripe=`: its edges' material; the band drifts `offset` toward `side` on the way round, so the way out runs beside the way in. Ridden any way up. |
 | `corner` | `at=cx,cz r0= r= h= quad=ne/se/sw/nw/all base deck=1 mat sag=0.03` | bowl corner: the transition swept round a vertical axis, flat inside radius `r0`, with a deck out to the square. |
 | `stairs` | rect, `top bottom=0 steps= down=dir mat` | treads stepping down toward `down`. |
@@ -26,7 +26,7 @@ errors.
 | `building` | rect, `h floors= mat` | tall solid box with window bands. |
 | `floor` | rect, `mat mat2= checker=` | ground paint (1 m grid; later floors win; checker of `mat`/`mat2`). Not drawn under solids. |
 | `road` | `path=x,z,x,z,... width=10 r=0 edge=0 mat=road edgemat=sidewalk` | ground paint along a path, its corners rounded with radius `r`, square ends, an `edge` m border either side; in file order with the floors. |
-| `pit` | rect, `floor= mat` | a hole in the ground (no ground inside) with a floor `floor` m down (negative). Its rim must be covered by bowl decks or transitions (sunken bowls: put their `base` at the floor). |
+| `pit` | rect, `floor= mat walls=0` | a hole in the ground (no ground inside) with a floor `floor` m down (negative). Its rim must be covered by bowl decks or transitions (sunken bowls: put their `base` at the floor), or `walls=1`: solid sides (1 m boxes outside the rim, from below the floor up to the ground), left open where a tunnel's mouth is. |
 | `lamp`, `tree` | `at=x,z` (`tree`: `base size`) | street lamp / tree; the pole or trunk is solid (a thin box up to the lamp or the crown's top). Trees are one shared mesh per size, placed as instances. |
 | `bush` | `at=x,z base=0 size=1` | low bush (shared mesh), solid to its top (1 m: too tall to ollie). |
 | `sign` | `at=x,z base=0 to=PLAZA/PARK/MEGA dir=n/e/s/w` | signpost: an arrow board pointing `dir`, coloured by destination (shared mesh); the game writes `to` over it within 28 m. Its post is solid. |
@@ -101,3 +101,28 @@ drop early and go below `LOD_PX_CULL` px. Within `LOD_NEAR_FULL` m it's
 always level 0. Each switch, appearance and disappearance cross-fades over
 a band of sizes (`LOD_FADE`) with a 4x4 ordered dither, the two levels in
 complementary pixels (no blending), moving with the camcorder's grain.
+
+**Tunnels.** A `pipe` wholly below the ground (its top under y = 0) is a
+storm drain: inside it there's no ground (the game and the converter
+treat a point in a tunnel as open even under y = 0, and only the tunnels'
+shells as solid there, not what stands on the ground above). Each open
+end must be a **mouth**: on a side of a `pit`, its axis square to that
+side, running away from the pit, wholly under the ground and not below
+the pit's floor (errors otherwise). The pit's side gets a window there
+and a headwall round the opening. Tunnels are cut into pieces of about
+12 m (`UNDER_PIECE`), each its own render chunk; a grate must not
+straddle two (an error: move it). Their colour is baked from the
+openings, not the sun: a little light everywhere (`UNDER_AMB`) plus each
+mouth's and grate's falling off with distance (`UNDER_MOUTH`,
+`UNDER_GRATE`), by day and by night; walls get water stains and a tide
+line, the roof is darker, and a dark water strip runs along the floor.
+In the game the rider is lit by the same light (`under_light`, at least
+`UNDER_RIDER_MIN`, nearly flat) and the fog is short and dark
+(`UNDER_FOG_*`). Textured surfaces go no darker than the textures'
+lowest shade (`R_TEX_SHADE0`).
+
+Visibility: tunnel chunks get their own rows (`pvs_under`, per cell that
+a tunnel runs through), solved by the converter: from inside a tunnel
+you see that tunnel and, out of its mouths, what the pit sees in the
+cone through the mouth; from above the ground a tunnel is seen only
+through its mouth, as deep as a straight line through the mouth gets.

@@ -313,6 +313,10 @@ void r_set_dither(int keep, bool flip);
 /* How much of the sun reaches the meshes r_draw lights from here on (not
  * prelit ones): 1 (r_begin's) .. 0 (in shadow: ambient only). */
 void r_set_light_vis(float vis);
+/* Scales the frame's light, ambient by ka and the sun by ks, on what's
+ * drawn from now on (lit at run time: the rider, props); r_scale_light(1
+ * / ka, 1 / ks) undoes it. */
+void r_scale_light(float ka, float ks);
 void r_draw(const mesh_t *mesh, const mat4_t *model);
 /* r_draw, a prelit mesh in its night colours (mesh_night_t; NULL: its
  * own). */

@@ -1076,6 +1076,11 @@ static const uint8_t *pvs_row(const level_t *lv, vec3_t eye) {
   const int i = (int)fx, j = (int)fz;
   if (i >= lv->pvs_w || j >= lv->pvs_h) return NULL;
   const int cell = j * lv->pvs_w + i;
+  if (park_underground(eye)) { /* in a tunnel: its own rows */
+    if (!lv->pvs_under || lv->pvs_under[cell] == 255) return NULL;
+    return lv->pvs +
+           (2 * lv->pvs_w * lv->pvs_h + lv->pvs_under[cell]) * lv->pvs_stride;
+  }
   const float ceil = (float)lv->pvs_ceil[cell];
   if (eye.y <= ceil) return lv->pvs + cell * lv->pvs_stride;
   if (eye.y <= ceil + lv->pvs_hi) /* the high tier */
@@ -1658,6 +1663,23 @@ static void zone_fog(const level_t *lv, vec3_t eye, float *fog0,
   }
 }
 
+/* The light on the rider at p (of the sun's): 1 above the ground and in
+ * the pits; in a tunnel, the openings' (level.h lvl_glow_t) as the
+ * tunnel's walls are baked (tools/gen-level.py under_light), held at
+ * UNDER_RIDER_MIN or more so the rider stays readable. */
+static float under_light(const level_t *lv, vec3_t p) {
+  if (!park_underground(p)) return 1.0f;
+  p.y += 0.8f; /* the body's middle */
+  float k = s.night ? 0.5f * UNDER_AMB : UNDER_AMB;
+  for (int i = 0; i < lv->n_glows; i++) {
+    const lvl_glow_t *g = &lv->glows[i];
+    const float dx = g->x - p.x, dy = g->y - p.y, dz = g->z - p.z;
+    const float q = (dx * dx + dy * dy + dz * dz) / (g->range * g->range);
+    k += (s.night ? g->night : g->day) / (1.0f + q);
+  }
+  return k < UNDER_RIDER_MIN ? UNDER_RIDER_MIN : k > 1.0f ? 1.0f : k;
+}
+
 static void draw_markers(const level_t *lv) {
   float spin = (float)s.ticks * (1.5f * TICK_DT);
   mat4_t rot = m4_rotate_y(spin);
@@ -1848,6 +1870,15 @@ static void render_scene(void) {
   cam.near = CAM_NEAR;
   if (s.night) night_camera(&cam);
   else game_sun_camera(&cam);
+  if (park_underground(cam.eye)) {
+    /* in a tunnel: a short, dark fog (the sky shows only through the
+     * mouths), no haze */
+    cam.fog_start = UNDER_FOG_START * s.reach;
+    cam.fog_end = UNDER_FOG_END * s.reach;
+    cam.sky = s.night ? UNDER_FOG_NIGHT : UNDER_FOG_DAY;
+    cam.sun_haze_k = 0.0f;
+    cam.fog_gap = 0.0f;
+  }
   cam.tex_far = s_textures ? TEX_FAR * s_tex_far_k * s.reach : 0.0f;
   cam.tex_lod_bias = s_lod_bias;
   cam.tex_dither = s_lod_dither;
@@ -1882,7 +1913,13 @@ static void render_scene(void) {
   if (skater) {
     strike_draw(&s_pose);
     rider_shadow_begin(&s.sk);
+    /* in a tunnel: lit by its openings, nearly flat (UNDER_RIDER_SUN of
+     * the sun's shading left), not by the sun */
+    const float dim = under_light(s.lv, s.sk.pos);
+    const float ka = dim * UNDER_RIDER_AMB, ks = dim * UNDER_RIDER_SUN;
+    if (dim != 1.0f) r_scale_light(ka, ks);
     draw_skater(&s.sk, &s.tricks, &s.rig);
+    if (dim != 1.0f) r_scale_light(1.0f / ka, 1.0f / ks);
     rider_shadow_end();
   }
   if (s.state == ST_CHARS) {

@@ -237,6 +237,10 @@ static bool in_tube_space(vec3_t p, float m) {
   return false;
 }
 
+bool park_underground(vec3_t p) {
+  return p.y < PARK_UNDER_Y && !park_in_hole(p);
+}
+
 bool park_in_hole(vec3_t p) {
   for (int i = 0; i < s_lv->n_holes; i++) {
     const lvl_hole_t *h = &s_lv->holes[i];
@@ -426,6 +430,8 @@ static bool col_surface(int ci, int part, vec3_t p, park_hit_t *hit) {
 bool park_surface(int id, vec3_t p, park_hit_t *hit) {
   if (id == SURF_GROUND) {
     if (park_in_hole(p)) return false;
+    /* in a tunnel just under it: no ground */
+    if (p.y < PARK_UNDER_Y && in_tube_space(p, 0.0f)) return false;
     hit->id = id;
     hit->point = v3(p.x, 0.0f, p.z);
     hit->normal = v3(0.0f, 1.0f, 0.0f);
@@ -932,12 +938,20 @@ static bool col_solid(const lvl_col_t *c, vec3_t p, float m) {
 }
 
 bool park_solid(vec3_t p, float m) {
-  /* the ground: solid below it, but for holes and tunnels */
-  if (p.y < m && !park_in_hole(p) && !in_tube_space(p, m)) return true;
+  /* the ground: solid below it, but for holes and tunnels; in a tunnel
+   * only the tunnels' shells are (not what stands on the ground above) */
+  bool tunnel = false;
+  if (p.y < m && !park_in_hole(p)) {
+    if (!in_tube_space(p, m)) return true;
+    tunnel = p.y < PARK_UNDER_Y;
+  }
   const uint16_t *idx;
   int k = cols_near(p, &idx);
-  for (int i = 0; i < k; i++)
-    if (col_solid(&s_lv->cols[idx[i]], p, m)) return true;
+  for (int i = 0; i < k; i++) {
+    const lvl_col_t *c = &s_lv->cols[idx[i]];
+    if (tunnel && c->kind != COL_PIPE && c->kind != COL_LOOP) continue;
+    if (col_solid(c, p, m)) return true;
+  }
   return false;
 }
 

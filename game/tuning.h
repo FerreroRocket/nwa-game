@@ -483,6 +483,22 @@
 #define CAM_PIPE_RAISE 0.3f
 #define CAM_PIPE_LOOK 0.55f
 #define CAM_PIPE_REACH 4.0f
+
+/* Tunnels (underground pipes, tools/gen-level.py under_light): the eye
+ * in one sees a short dark fog (the sky only through the mouths); the
+ * rider is lit by the openings as the walls are, UNDER_AMB with none
+ * near (the generator's), never darker than UNDER_RIDER_MIN. */
+#define UNDER_FOG_START 22.0f
+#define UNDER_FOG_END 90.0f
+#define UNDER_FOG_DAY RGB565(26, 26, 28)
+#define UNDER_FOG_NIGHT RGB565(8, 8, 10)
+#define UNDER_AMB 0.1f
+#define UNDER_RIDER_MIN 0.65f
+/* ... and lit nearly flat there: the ambient light x UNDER_RIDER_AMB, the
+ * sun's x UNDER_RIDER_SUN (SUN_AMBIENT 0.4: a face gets 0.62 .. 0.77 of
+ * the light, whichever way it faces) */
+#define UNDER_RIDER_AMB 1.55f
+#define UNDER_RIDER_SUN 0.25f
 /* The sun, low in the west-south-west (golden hour, 22 degrees up): the
  * direction its light travels (need not be unit) and the ambient share of
  * the light (0..1). A surface's colour is its base colour times, per

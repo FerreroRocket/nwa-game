@@ -138,6 +138,12 @@ typedef struct {
   uint16_t shade_first, shade_n;
 } lvl_chunk_t;
 
+/* A light underground: at (x, y, z), `day` (`night`) of full daylight,
+ * falling off as 1 / (1 + (d / range)^2). */
+typedef struct {
+  float x, y, z, day, night, range;
+} lvl_glow_t;
+
 /* A skyline (tools/gen-level.py skyline_bake): the distant scene round a
  * spot (x, z; eye y up), drawn behind everything (game/skyline.c). Per
  * column (SKY_COLS round it, by game/skyline.c sky_angle): the near
@@ -311,12 +317,16 @@ typedef struct {
    * pvs_ceil[cell] m up; a hidden chunk is behind solid from all of it.
    * The high tier, rows pvs[(pvs_w * pvs_h + cell) * pvs_stride ..], is
    * the same for the eye up to pvs_hi m above that. Higher, or outside
-   * the grid, every chunk may be seen. NULL: none. */
+   * the grid, every chunk may be seen. NULL: none. Underground (the eye
+   * below the ground, not in a hole: in a tunnel), cell's row is
+   * pvs[(2 * pvs_w * pvs_h + pvs_under[cell]) * pvs_stride ..]; 255 (or
+   * pvs_under NULL): every chunk. */
   const uint8_t *pvs, *pvs_ceil;
   uint16_t pvs_w, pvs_h;
   float pvs_cell;
   uint16_t pvs_stride;
   float pvs_hi;
+  const uint8_t *pvs_under;
   const lvl_spawn_t *spawns;
   uint8_t n_spawns;
   const lvl_area_t *areas;
@@ -345,6 +355,10 @@ typedef struct {
   uint16_t n_shadows;
   const lvl_lamp_t *lamps;
   uint8_t n_lamps;
+  /* Light underground (tools/gen-level.py under_light): tunnel mouths
+   * and grates; the rider in a tunnel is lit by them (game.c). */
+  const lvl_glow_t *glows;
+  uint8_t n_glows;
   /* Skylines (none: the fog goes all the way to the sky, as before), the
    * far layer's colour by day and by night, and the ground's beyond the
    * draw distance (under the near layer's buildings: seen from high up). */

@@ -1,7 +1,7 @@
 # The city: a plaza in the middle (7a), a winding hill road east to the
 # skatepark (7b) and one west to the mega ramp area (7c).
 # x east, z south (north = -z), y up; metres. Format: levels/README.md.
-level name=city bounds=-300,-60,210,60 fog=40,128 ground=road
+level name=city bounds=-300,-60,320,60 fog=40,128 ground=road
 # The distant scene, behind everything (levels/README.md `skyline`):
 # panoramas along the city, blended as you go; hills all round.
 skyline at=0,0
@@ -232,7 +232,6 @@ tree at=150,57.5 base=3
 tree at=172,58 base=3
 tree at=190,57.5 base=3
 bush at=120,48
-bush at=164,48
 # The mega area: grass hills north, south and west.
 floor rect=-300,-60,-112,-50 mat=grass
 floor rect=-300,54,-112,60 mat=grass
@@ -373,7 +372,8 @@ bush at=-118,-40
 # DROP's landing (z -48..-44, through a gap in the west fence) is inside.
 floor rect=112,-50,196,46 mat=parkconcrete
 box rect=112,-50,196,-49.6 top=1.0 mat=metal
-box rect=112,45.6,196,46 top=1.0 mat=metal
+box rect=112,45.6,150,46 top=1.0 mat=metal
+box rect=178,45.6,196,46 top=1.0 mat=metal
 box rect=195.6,-49.6,196,45.6 top=1.0 mat=metal
 box rect=112,-49.6,112.4,-48 top=1.0 mat=metal
 box rect=112,-44,112.4,-10 top=1.0 mat=metal
@@ -468,6 +468,30 @@ tree at=142,40
 tree at=196.8,-30
 tree at=196.8,0
 tree at=196.8,30
+
+# ================================================== storm drains
+# From the skatepark's south side (the fence opens for it) a trench drops (18 %) to the mouth of
+# the first storm drain: a 4.5 m ten-sided concrete pipe running east
+# under the buildings, falling 7 m (13 %) to the loop pit, a shaft open
+# to the sky 12 m down, with a striped loop on its floor; out the far
+# side the second, wider drain (5 m) falls on to the outfall. Both drains are long
+# enough to carve over the top. Lit only by their mouths and a grate in
+# each roof; lifts in the pits take you back up to the trench.
+pit rect=150,42.5,178,48.5 floor=-5 walls=1
+slope rect=150,42.5,178,48.5 y=-5,0 up=w mat=parkconcrete
+pipe a=178,-2.75,45.5 b=232,-9.75,45.5 r=2.25 sides=10 grates=12 mat=concrete
+pit rect=232,36,254,58 floor=-12 walls=1
+loop at=240,-12,45.5 fwd=e side=s r=2.5 offset=2.5 stripe=yellow
+pipe a=254,-9.5,48.75 b=292,-10.5,48.75 r=2.5 sides=10 grates=24 mat=concrete
+pit rect=292,30,312,60 floor=-13 walls=1
+qp rect=307,30,312,60 face=w r=4 h=4 base=-13 walls=none mat=ramp
+lift rect=250,53,253,56 spawn=drain
+lift rect=294,55,297,58 spawn=drain
+# Above, out of reach: the east blocks round the shafts.
+building rect=212,-60,320,26 h=12 mat=bldg2 floors=3
+building rect=212,26,228,60 h=10 mat=bldg1 floors=2
+building rect=258,26,288,60 h=14 mat=bldg3 floors=3
+building rect=314,26,320,60 h=10 mat=bldg4 floors=2
 
 # ================================================== graffiti and decals
 # Graffiti is baked into the walls: `graffiti` gives a wall texture's
@@ -566,6 +590,15 @@ decal tex=oil_small at=118,0,8 face=up size=1.2,1.2
 decal tex=crack_long at=145,0,25 face=up size=4.2,2.1
 decal tex=crack_long at=126,0,-37.7 face=up size=4.2,2.1
 
+# -- the storm drains
+graffiti tex=park_throw at=164,-2.5,42.5 face=s
+graffiti tex=park_tag at=172,-4,48.5 face=n
+graffiti tex=park_throw at=244,-11.5,36 face=s
+graffiti tex=park_tag at=236,-11.5,58 face=n
+graffiti tex=park_tag at=300,-12.5,30 face=s
+decal tex=puddle_a at=246,-12,53 face=up size=3.2,1.6
+decal tex=oil_big at=236,-12,40 face=up size=2.4,2.4
+
 spawn name=plaza at=-14,0,22 yaw=0
 spawn name=tier at=0,1.0,-28 yaw=180
 spawn name=westplat at=-31,2.0,-34 yaw=180
@@ -584,8 +617,11 @@ spawn name=parkhill at=80,2.5,-46 yaw=-90
 spawn name=megahill at=-80,4,43 yaw=90
 # ... and the arch pipe's bottom end, facing the back wall's quarter pipe.
 spawn name=pipeend at=-150,1.333,37.5 yaw=-90
+spawn name=drain at=140,0,44.5 yaw=-90
+spawn name=drainloop at=233.5,-12,45.5 yaw=-90
 area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
+area id=drain name="STORM DRAIN" spawn=drain
 spawn name=megatop at=-276,20,-30 yaw=-90
 spawn name=launchtop at=-193,5,15 yaw=-90
 spawn name=pipetop at=-186,8.733,29 yaw=180

@@ -1,0 +1,9 @@
+# The storm drain (levels/city.lvl): from the park's trench, one push,
+# down the first tunnel (dim, lit from its mouths, water strip, grates),
+# round the striped loop in its pit, through the second tunnel to the
+# outfall's quarter pipe. Golden: tests/golden/drain/.
+start city:drain
+seed 1
+2 OK down
+60 OK up
+600 end

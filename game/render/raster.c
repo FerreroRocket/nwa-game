@@ -1733,6 +1733,13 @@ static bool sphere_outside(vec3_t center, float r) {
 
 void r_set_light_vis(float vis) { s_light_vis = vis; }
 
+void r_scale_light(float ka, float ks) {
+  for (int c = 0; c < 3; c++) {
+    s_cam.amb_rgb[c] *= ka;
+    s_cam.sun_rgb[c] *= ks;
+  }
+}
+
 /* ------------------------------------------------------------------- sky */
 
 #define SKY_TOP_SIN 0.55f /* the gradient reaches sky_top this high up */

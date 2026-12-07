@@ -220,11 +220,13 @@ class Output(unittest.TestCase):
         self.assertIn("const level_t k_level_city", text)
         lab = levels[0]
         # The lab reproduces the original hand-written colliders, then
-        # its south strip: a loop, a lofted quarter pipe, roll-ins, a full
-        # pipe.
+        # its south strip: loops (each with a roll-in and a catch quarter
+        # pipe), a full pipe, a lofted quarter pipe, a mini ramp.
         qp, ledge, rail = lab.cols[:3]
-        self.assertEqual([c['kind'] for c in lab.cols[3:]],
-                         [gl.COL_LOOP, gl.COL_QP, gl.COL_QP, gl.COL_PIPE, gl.COL_QP])
+        kinds = [c['kind'] for c in lab.cols[3:]]
+        self.assertEqual(kinds.count(gl.COL_LOOP), 4)
+        self.assertEqual(kinds.count(gl.COL_PIPE), 1)
+        self.assertEqual(set(kinds), {gl.COL_LOOP, gl.COL_PIPE, gl.COL_QP})
         self.assertEqual((qp['a'], qp['b'], qp['c']), (-6.0, -8.0, gl.f32(-9.2)))
         self.assertEqual(ledge['x0'], gl.f32(-4.5 - gl.f32(0.6)))
         self.assertEqual(rail['y1'], gl.f32(0.7))
@@ -735,6 +737,95 @@ class Graffiti(unittest.TestCase):
             level("graffiti tex=poster_gig at=0,0,0 face=s\n")
         with self.assertRaises(gl.LevelError):
             level("graffiti tex=brick_mo at=0,0,0 face=up\n")
+
+
+TUNNEL = ("pit rect=0,-3,6,3 floor=-6 walls=1\n"
+          "pipe a=6,-3,0 b=30,-3,0 r=2 sides=8 caps=b grates=6 mat=concrete\n")
+
+
+class Tunnels(unittest.TestCase):
+    def test_ring_fill_covers_the_ring(self):
+        def area(t):
+            (ax, ay), (bx, by), (cx, cy) = t
+            return abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) / 2
+        outer = [(-3, -2), (3, -2), (3, 4), (-3, 4)]
+        inner = [(math.cos(a) * 1.5, 1 + math.sin(a) * 1.5)
+                 for a in (2 * math.pi * k / 8 for k in range(8))]
+        inner_area = 8 * 0.5 * 1.5 * 1.5 * math.sin(2 * math.pi / 8)
+        tris = gl.ring_fill(outer, inner, (0, 1))
+        self.assertAlmostEqual(sum(area(t) for t in tris), 36 - inner_area, places=6)
+
+    def test_pit_side(self):
+        r = (0, -3, 6, 3)
+        self.assertEqual(gl.pit_side(r, (6, -3, 0), (1, 0, 0)), 'e')
+        self.assertEqual(gl.pit_side(r, (0, -3, 1), (-1, 0, 0)), 'w')
+        self.assertEqual(gl.pit_side(r, (2, -3, 3), (0, 0, 1)), 's')
+        self.assertIsNone(gl.pit_side(r, (6, -3, 0), (-1, 0, 0)))  # into the pit
+        self.assertIsNone(gl.pit_side(r, (6, -3, 5), (1, 0, 0)))   # past its end
+        self.assertIsNone(gl.pit_side(r, (6, -3, 0), (0.7, 0, 0.7)))  # askew
+
+    def test_mouth(self):
+        lv = level(TUNNEL, "level name=t bounds=-20,-20,40,20\nspawn name=s at=-10,0,0\n")
+        pp, = lv.pipes
+        self.assertTrue(pp['under'])
+        self.assertEqual(len(pp['meshes']), 2)  # 24 m in 12 m pieces
+        self.assertTrue(all(m.under for m in pp['meshes']))
+        pit, = lv.pits
+        self.assertEqual(len(pit['gaps']['e']), 1)
+        g0, g1 = pit['gaps']['e'][0]
+        self.assertLess(g0, -1.9)
+        self.assertGreater(g1, 1.9)
+        # the mouth's light and the grate's
+        self.assertEqual(len(lv.glows), 2)
+        # the east wall is two boxes, either side of the mouth
+        east = [c for c in lv.cols if c['kind'] == gl.COL_BOX and c['x0'] == 6]
+        self.assertEqual(len(east), 2)
+        self.assertTrue(all(c['z1'] <= g0 + 1e-6 or c['z0'] >= g1 - 1e-6 for c in east))
+        # the ground's gone in the tunnel, not over it
+        sol = gl.Solids(lv)
+        self.assertFalse(sol.solid(18, -3, 0))
+        self.assertTrue(sol.solid(18, -0.3, 0))
+
+    def test_mouth_errors(self):
+        head = "level name=t bounds=-20,-20,40,20\nspawn name=s at=-10,0,0\n"
+        bad = {
+            "on a pit's side": "pit rect=0,-3,6,3 floor=-6\n"
+                               "pipe a=7,-3,0 b=30,-3,0 r=2 sides=8 caps=b\n",
+            "below its pit's floor": "pit rect=0,-3,6,3 floor=-4\n"
+                                     "pipe a=6,-3,0 b=30,-3,0 r=2 sides=8 caps=b\n",
+            "grate": "pit rect=0,-3,6,3 floor=-6\n"
+                     "pipe a=6,-3,0 b=30,-3,0 r=2 sides=8 caps=b grates=12.2\n",
+        }
+        for msg, body in bad.items():
+            with self.assertRaises(gl.LevelError, msg=msg) as cm:
+                level(body, head)
+            self.assertIn(msg.split()[0], str(cm.exception))
+
+    def test_nothing_stands_over_a_pit(self):
+        with self.assertRaises(gl.LevelError):
+            level("pit rect=0,-3,6,3 floor=-2\nbush at=3,0\n")
+        # high up (a roof over it) is fine
+        level("pit rect=0,-3,6,3 floor=-2\nbox rect=1,-1,5,1 base=3 top=3.5\n")
+
+    def test_faces_under_a_slope_are_dropped(self):
+        lv = level("pit rect=0,-3,6,3 floor=-2\nslope rect=0,-3,6,3 y=-2,0 up=w\n")
+        pit, = lv.pits
+        polys = [pts for pts, *_ in pit['mesh'].polys]
+        # no floor, no west side (the slope is at the ground there)
+        self.assertFalse(any(all(q[1] == -2 for q in pts) for pts in polys))
+        self.assertFalse(any(all(q[0] == 0 for q in pts) for pts in polys))
+        # the east side (at the slope's foot) and the long sides stay
+        self.assertTrue(any(all(q[0] == 6 for q in pts) for pts in polys))
+        self.assertTrue(any(all(q[2] == -3 for q in pts) for pts in polys))
+
+    def test_tunnel_is_dim_and_lit_by_its_mouth(self):
+        lv = level(TUNNEL, "level name=t bounds=-20,-20,40,20\nspawn name=s at=-10,0,0\n")
+        n = (0.0, 1.0, 0.0)
+        near = gl.under_light(lv, (7, -4.8, 0), n, False)
+        deep = gl.under_light(lv, (24, -4.8, 0), n, False)
+        self.assertGreater(near, deep)
+        self.assertLess(deep, 0.5)
+        self.assertGreaterEqual(deep, gl.UNDER_AMB)
 
 
 class TextureArt(unittest.TestCase):
