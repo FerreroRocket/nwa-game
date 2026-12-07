@@ -1555,8 +1555,34 @@ class Level:
                              x1=max(a[0], b[0]), y0=0.0, y1=a[1])
         if self.drawn(it):
             t, s = it.mat('yellow')
-            self.add_mesh(rail_mesh(a, b, w, t, MATS['lamp'][0],
-                                    int(it.num('posts', 2))), lod=False)
+            posts = int(it.num('posts', 2))
+            feet = [self.post_foot(x, z, y, it) for x, y, z in rail_posts(a, b, posts)]
+            self.add_mesh(rail_mesh(a, b, w, t, MATS['lamp'][0], posts, feet),
+                          lod=False)
+
+    def post_foot(self, x, z, top, it):
+        """Where a post under a rail at (x, top, z) stands: on the ground
+        (y = 0) unless that's open (a pit, a tunnel) or above the rail; then
+        on the highest solid under it (a pit's floor, a box). A post with
+        nothing under it is an error: it would run to y = 0 (14 m poles up
+        out of a deep pit, seen as black lines against the sky)."""
+        hole = any(x0 < x < x1 and z0 < z < z1 for x0, z0, x1, z1 in self.holes)
+        if top > 0 and not hole:
+            return 0.0
+        y = min(top, 0.0) if not hole else top
+        cols = [c for c in self.cols if c['x0'] < x < c['x1'] and c['z0'] < z < c['z1']]
+        while y > top - 40:
+            if any(col_solid(c, x, y, z) for c in cols):
+                lo, hi = y, y + 0.05
+                for _ in range(12):
+                    mid = (lo + hi) / 2
+                    lo, hi = (mid, hi) if any(col_solid(c, x, mid, z) for c in cols) else (lo, mid)
+                return round(lo, 3)
+            if y <= 0 and not hole and not in_tube(self.cols, (x, y, z)):
+                return 0.0
+            y -= 0.05
+        raise LevelError(f"line {it.line}: a post under this rail stands on nothing "
+                         f"(at {x:.2f},{z:.2f}): put the rail over a floor")
 
     def k_floor(self, it):
         x0, z0, x1, z1 = it.rect()
@@ -2342,7 +2368,7 @@ def loft_mesh(face, u0, u1, r0, r1, h0, h1, base, foot, back, top, deck, side,
     return m
 
 
-def rail_mesh(a, b, w, bar, post, posts):
+def rail_mesh(a, b, w, bar, post, posts, feet=None):
     m = Mesh()
     ax, ay, az = a
     bx, by, bz = b
@@ -2366,14 +2392,21 @@ def rail_mesh(a, b, w, bar, post, posts):
     m.quad(bot[3], bot[2], top[2], top[3], (px, 0, pz), bar)
     m.quad(bot[0], top[0], top[3], bot[3], (-ux, -slope, -uz), bar)
     m.quad(bot[1], top[1], top[2], bot[2], (ux, slope, uz), bar)
-    if posts > 0:
-        for k in range(posts):
-            s = 0.12 + 0.76 * (k / (posts - 1) if posts > 1 else 0.5)
-            x, z = ax + dx * s, az + dz * s
-            y = ay + (by - ay) * s - th
-            box_mesh(m, x - 0.05, x + 0.05, 0, y, z - 0.05, z + 0.05, post,
+    for (x, y, z), foot in zip(rail_posts(a, b, posts), feet or [0.0] * posts):
+        y -= th
+        if y > foot:
+            box_mesh(m, x - 0.05, x + 0.05, foot, y, z - 0.05, z + 0.05, post,
                      post, skip=('-y', '+y'))
     return m
+
+
+def rail_posts(a, b, posts):
+    """Where a rail's posts meet its bar: (x, top of the bar, z) each."""
+    out = []
+    for k in range(posts):
+        s = 0.12 + 0.76 * (k / (posts - 1) if posts > 1 else 0.5)
+        out.append(tuple(a[i] + (b[i] - a[i]) * s for i in range(3)))
+    return out
 
 
 # ----------------------------------------------------------------- output

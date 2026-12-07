@@ -876,6 +876,24 @@ class Tunnels(unittest.TestCase):
         with self.assertRaises(gl.LevelError):
             level("loft rect=0,-2,10,0 face=s r=8,2 h=0.02,3\n")
 
+    def test_rail_posts_stand_on_what_is_under_them(self):
+        # A rail down in a pit: its posts reach its floor, not the street
+        # (posts used to run up to y = 0: 14 m poles out of the spillway
+        # basin, thin black lines against the sky).
+        lv = level("pit rect=0,-6,10,6 floor=-8\n"
+                   "rail name=r a=2,-7.5,0 b=8,-7.5,0\n"
+                   "box rect=-10,-6,-4,6 top=0.5\n"
+                   "rail name=q a=-9,1.0,0 b=-5,1.0,0\n")
+        ys = [p[1] for m, _ in lv.meshes for poly in m.polys for p in poly[0]
+              if 1.5 < p[0] < 8.5 and abs(p[2]) < 0.2]
+        self.assertTrue(ys)
+        self.assertLessEqual(max(ys), -7.5 + 1e-6)   # nothing above the rail
+        self.assertGreaterEqual(min(ys), -8.0 - 1e-6)  # nothing below the floor
+        # on the street a rail's posts still go to the ground
+        ys = [p[1] for m, _ in lv.meshes for poly in m.polys for p in poly[0]
+              if -9.2 < p[0] < -4.8 and abs(p[2]) < 0.2 and p[1] < 0.5]
+        self.assertIn(0.0, ys)
+
     def test_tunnel_is_dim_and_lit_by_its_mouth(self):
         lv = level(TUNNEL, "level name=t bounds=-20,-20,40,20\nspawn name=s at=-10,0,0\n")
         n = (0.0, 1.0, 0.0)
