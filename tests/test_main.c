@@ -1591,6 +1591,172 @@ static float heading(const skater_t *sk) {
   return m_atan2f(-sk->fwd.x, -sk->fwd.z);
 }
 
+/* Riding a surface any way up (park_surface_free) from a set speed: how
+ * far round it went. */
+typedef struct {
+  float max_y;      /* highest the board got */
+  float min_up_y;   /* lowest board up.y while on the surface (-1: upside down) */
+  float cam_min_up; /* lowest camera up.y */
+  bool detached;    /* left the surface while upside-ish (up.y < 0) */
+  int bails_at;     /* tick of the first bail, -1 */
+} tube_run_t;
+
+static tube_run_t tube_run(sim_t *m, float seconds, skater_input_t in) {
+  tube_run_t r = {0.0f, 1.0f, 1.0f, false, -1};
+  int ticks = (int)(seconds * TICK_HZ + 0.5f);
+  for (int i = 0; i < ticks; i++) {
+    bool was = m->sk.grounded;
+    float up_was = m->sk.up.y;
+    uint32_t bails = m->sk.bails;
+    sim_run(m, 1.0f / TICK_HZ, in);
+    if (m->sk.pos.y > r.max_y) r.max_y = m->sk.pos.y;
+    if (m->sk.grounded && m->sk.up.y < r.min_up_y) r.min_up_y = m->sk.up.y;
+    if (m->cam.up.y < r.cam_min_up) r.cam_min_up = m->cam.up.y;
+    if (was && !m->sk.grounded && up_was < 0.0f && m->sk.bails == bails)
+      r.detached = true;
+    if (m->sk.bails != bails && r.bails_at < 0) r.bails_at = i;
+    if (getenv("TUBE_TRACE"))
+      printf("  %3d pos %6.2f %5.2f %6.2f vel %6.2f %6.2f %6.2f up %5.2f %5.2f %5.2f g%d s%d bail%d\n",
+             i, m->sk.pos.x, m->sk.pos.y, m->sk.pos.z, m->sk.vel.x, m->sk.vel.y,
+             m->sk.vel.z, m->sk.up.x, m->sk.up.y, m->sk.up.z, m->sk.grounded,
+             m->sk.surface, (int)m->sk.bails);
+  }
+  return r;
+}
+
+/* Loops, pipes and lofted ramps in the lab (levels/lab.lvl, its south
+ * strip). On them the board stays on while v^2 x the bend outdoes the
+ * gravity pulling it off: a 3 m loop is made from ~12.5 m/s and fallen
+ * out of near the top from 10.5; the full pipe is carved over its
+ * ceiling at speed; the camera rolls round with the board and comes back
+ * exactly level; and a fast rider's push speed (quirks) makes the loop
+ * where the neutral one's doesn't. */
+static void test_tubes(void) {
+  sim_t m;
+  /* The pieces are where the level says. */
+  park_set_level(&k_level_lab);
+  CHECK(level_spawn(&k_level_lab, "loop") >= 0);
+  {
+    park_hit_t hits[PARK_MAX_HITS];
+    int n = park_surfaces(v3(0.0f, 6.0f, 38.5f), hits, PARK_MAX_HITS);
+    bool top = false;
+    for (int i = 0; i < n; i++)
+      top |= park_surface_kind(hits[i].id) == SURFK_LOOP &&
+             hits[i].normal.y < -0.99f && fabsf(hits[i].dist) < 0.01f;
+    CHECK(top); /* the loop's top, half way across: upside down */
+  }
+  /* Made: in at 12.5 m/s, round, out on the exit lane, no bail. */
+  sim_reset(&m, -3.0f, 37.0f, -0.5f * M_PI_F);
+  m.sk.vel = v3(13.5f, 0.0f, 0.0f);
+  tube_run_t r = tube_run(&m, 3.5f, inp(false, false, false, false));
+  printf("loop: in at 13.5 m/s: top %.2f m, board up.y down to %.2f, camera "
+         "%.2f, out at x %.1f z %.1f, %.1f m/s, bails %u\n",
+         r.max_y, r.min_up_y, r.cam_min_up, m.sk.pos.x, m.sk.pos.z,
+         skater_speed(&m.sk), m.sk.bails);
+  CHECK(m.sk.bails == 0 && m.sk.grounded && r.max_y > 5.8f &&
+        r.min_up_y < -0.99f && r.cam_min_up < -0.5f && !r.detached);
+  CHECK(m.sk.pos.x > 8.0f && m.sk.pos.z > 39.0f && m.sk.pos.z < 42.5f);
+  CHECK(m.cam_bad == 0);
+  /* ... and the camera comes back level, exactly. */
+  sim_run(&m, 2.0f, inp(false, false, false, true));
+  printf("loop: 2 s on: camera up %.4f %.4f %.4f roll %.3f\n", m.cam.up.x,
+         m.cam.up.y, m.cam.up.z, m.cam.roll);
+  CHECK(m.cam.up.x == 0.0f && m.cam.up.y == 1.0f && m.cam.up.z == 0.0f &&
+        m.cam.roll == 0.0f);
+  /* Too slow: comes off past the side, falls, lands upside down: a bail. */
+  sim_reset(&m, -3.0f, 37.0f, -0.5f * M_PI_F);
+  m.sk.vel = v3(10.5f, 0.0f, 0.0f);
+  r = tube_run(&m, 4.0f, inp(false, false, false, false));
+  printf("loop: in at 10.5 m/s: came off at up to %.2f m (board up.y %.2f), "
+         "bails %u (reason %d)\n", r.max_y, r.min_up_y, m.sk.bails,
+         m.sk.bail_reason);
+  CHECK(r.detached && r.max_y > 4.0f && r.max_y < 5.8f && m.sk.bails == 1);
+  /* The speed at which it's made: the rule, v^2 / r against g at the
+   * top, less what rolling loses on the way. */
+  float made = 0.0f;
+  for (float v = 10.0f; v < 14.0f && made == 0.0f; v += 0.25f) {
+    sim_reset(&m, -4.0f, 37.0f, -0.5f * M_PI_F);
+    m.sk.vel = v3(v, 0.0f, 0.0f);
+    tube_run_t q = tube_run(&m, 3.5f, inp(false, false, false, false));
+    if (getenv("TUBE_SCAN"))
+      printf("  %.2f m/s: top %.2f, x %.1f z %.1f, bails %u\n", v, q.max_y,
+             m.sk.pos.x, m.sk.pos.z, m.sk.bails);
+    if (m.sk.bails == 0 && m.sk.pos.x > 4.0f) made = v;
+  }
+  printf("loop: made from %.2f m/s (no losses: %.2f)\n", made,
+         m_sqrtf(5.0f * GRAVITY * 3.0f));
+  CHECK(made > 12.0f && made < 13.5f);
+
+  /* The full pipe: carving across it at speed goes up the wall, over the
+   * ceiling and down the other side, on the board all the way. */
+  sim_reset(&m, -8.0f, 56.0f, -0.5f * M_PI_F);
+  m.sk.vel = v3(5.0f, 0.0f, 11.5f);
+  m.sk.fwd = v3_normalize(m.sk.vel);
+  r = tube_run(&m, 1.5f, inp(false, false, false, false));
+  printf("pipe: across at 11.5 m/s: up to %.2f m (ceiling 4.44), board up.y "
+         "down to %.2f, bails %u\n", r.max_y, r.min_up_y, m.sk.bails);
+  CHECK(m.sk.bails == 0 && r.max_y > 4.3f && r.min_up_y < -0.95f &&
+        !r.detached && m.cam_bad == 0 && r.cam_min_up < -0.5f);
+  /* Slower, it comes off the wall short of the ceiling. */
+  sim_reset(&m, -8.0f, 56.0f, -0.5f * M_PI_F);
+  m.sk.vel = v3(5.0f, 0.0f, 8.5f);
+  m.sk.fwd = v3_normalize(m.sk.vel);
+  r = tube_run(&m, 3.0f, inp(false, false, false, false));
+  printf("pipe: across at 8.5 m/s: up to %.2f m, bails %u\n", r.max_y,
+         m.sk.bails);
+  CHECK(r.max_y < 4.3f && r.detached && m.sk.bails == 1);
+  /* Carving up from rolling along it (LEFT held), at speed. */
+  sim_reset(&m, -11.0f, 56.0f, -0.5f * M_PI_F);
+  m.sk.vel = v3(12.0f, 0.0f, 0.0f);
+  r = tube_run(&m, 1.2f, inp(false, false, true, false));
+  printf("pipe: carving at 12 m/s: up to %.2f m, board up.y down to %.2f, "
+         "bails %u\n", r.max_y, r.min_up_y, m.sk.bails);
+  CHECK(r.max_y > 2.5f && m.sk.bails == 0 && m.cam_bad == 0);
+
+  /* Quirks: rolling in at 12.5 m/s, pushing all the way to the loop's
+   * foot: a rider with 1.5x the push speed holds the speed against the
+   * friction (pushing is up to 1.5 x PUSH_MAX_SPEED) and makes it; the
+   * neutral one can't push at that speed, slows and doesn't. */
+  rider_t fast = k_rider_neutral; /* only the push speed of a fast one */
+  for (int i = 0; i < CHARACTER_COUNT; i++)
+    if (k_characters[i].rider.push_speed > fast.push_speed)
+      fast.push_speed = k_characters[i].rider.push_speed;
+  CHECK(fast.push_speed > 1.2f);
+  for (int k = 0; k < 2; k++) {
+    sim_reset(&m, -14.0f, 37.0f, -0.5f * M_PI_F);
+    skater_set_rider(&m.sk, k ? &fast : &k_rider_neutral);
+    m.sk.vel = v3(12.5f, 0.0f, 0.0f);
+    tube_run_t q = {0.0f, 1.0f, 1.0f, false, -1};
+    for (int t = 0; t < 8 * TICK_HZ; t++) { /* push until the loop's foot */
+      tube_run_t s1 = tube_run(&m, 1.0f / TICK_HZ,
+                               inp(m.sk.pos.x < -0.5f && m.sk.pos.y < 0.01f &&
+                                       m.sk.bails == 0, false, false, false));
+      if (s1.max_y > q.max_y) q.max_y = s1.max_y;
+    }
+    printf("loop: pushing in, %s: top %.2f m, out at x %.1f, bails %u\n",
+           k ? "fast rider" : "neutral", q.max_y, m.sk.pos.x, m.sk.bails);
+    if (k) CHECK(m.sk.bails == 0 && q.max_y > 5.8f && m.sk.pos.x > 4.0f);
+    else CHECK(q.max_y < 5.8f && m.sk.pos.x < 0.0f); /* not made */
+  }
+
+  /* The lofted ramp: 1.5 m high at its west end, 4 m at its east. At
+   * 7 m/s (2.5 m of climb) the west end is cleared, the board out over its
+   * coping into the air; the east end is climbed part way and ridden back
+   * down, never leaving it. */
+  for (int k = 0; k < 2; k++) {
+    sim_reset(&m, k ? 25.0f : 7.0f, 38.0f, M_PI_F);
+    m.sk.vel = v3(0.0f, 0.0f, 7.0f);
+    r = tube_run(&m, 3.0f, inp(false, false, false, false));
+    bool aired = m.max_air_y > 0.0f;
+    printf("loft: %s end at 7 m/s: up to %.2f m, %s, bails %u, back at z "
+           "%.1f\n", k ? "high" : "low", r.max_y,
+           aired ? "aired" : "stayed on", m.sk.bails, m.sk.pos.z);
+    if (k) CHECK(!aired && r.max_y > 2.0f && r.max_y < 3.0f &&
+                 m.sk.bails == 0 && m.sk.pos.z < 43.0f);
+    else CHECK(aired && r.max_y > 1.5f);
+  }
+}
+
 /* Pushing builds speed up to the cap, friction slows a coasting board, and
  * braking stops it. Open ground, heading +z. */
 static void test_skater_push_coast_brake(void) {
@@ -6452,7 +6618,7 @@ static void test_strike_excluded(void) {
     for (int i = 0; i < CHARACTER_COUNT; i++)
       if (!strcmp(k_characters[i].name, riders[r])) ch = i;
     CHECK(ch >= 0);
-    for (uint32_t seed = 0; seed < 3; seed++) {
+    for (uint32_t seed = 0; seed < 4; seed++) {
       game_init(seed);
       game_debug_character(ch);
       game_set_quirks(true);
@@ -6641,6 +6807,9 @@ static void test_strike_spots(void) {
     /* ... and at impact, the rider clear of it. */
     while (strike_state()->phase == STRIKE_FALL) game_update(ride ? BTN_OK : 0);
     CHECK(render_game(fb));
+    if (!test_on_screen(v3(c.x, c.y + 0.2f, c.z), 0.0f))
+      printf("strike %d: spot %.1f %.1f %.1f rider %.1f %.1f %.1f\n", i, c.x,
+             c.y, c.z, sk->pos.x, sk->pos.y, sk->pos.z);
     CHECK(test_on_screen(v3(c.x, c.y + 0.2f, c.z), 0.0f));
     const float rx = sk->pos.x - c.x, rz = sk->pos.z - c.z;
     CHECK(rx * rx + rz * rz > 1.5f * 1.5f);
@@ -6751,6 +6920,7 @@ int main(int argc, char **argv) {
   if (argc > 2 && !strcmp(argv[1], "--trace")) return trace_replay(argv[2]);
   s_only = argc > 1 ? argv[1] : NULL;
   RUN(test_upscale);
+  RUN(test_tubes);
   RUN(test_characters);
   RUN(test_character_data);
   RUN(test_quirks_option);

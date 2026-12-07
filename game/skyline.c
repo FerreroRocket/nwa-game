@@ -58,7 +58,7 @@ static int row_of(float ux, float uz, float t, vec3_t f, vec3_t u,
 
 void skyline_frame(const level_t *lv, const r_camera_t *cam, bool night) {
   s_work = 0;
-  if (!lv->n_skylines) return;
+  if (!lv->n_skylines || r_rolled()) return; /* rolled: none drawn */
   const vec3_t eye = cam->eye;
   /* Weights: 1 / (d^2 + W0^2)^2, normalised, less SKY_W_MIN; d counts
    * height SKY_W_DY times (from high up the view changes faster: a

@@ -1815,6 +1815,7 @@ static void render_scene(void) {
   } else {
     cam.eye = s.cam.eye;
     cam.target = s.cam.focus;
+    if (s.cam.up.y != 1.0f) cam.up = s.cam.up; /* rolled */
     if (s.state == ST_PLAY) { /* ALI STRIKE's impact shakes it */
       const vec3_t d = strike_shake(s.ticks);
       cam.eye = v3_add(cam.eye, d);

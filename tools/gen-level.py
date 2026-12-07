@@ -85,7 +85,11 @@ DIRS = {'n': 0, 'e': 1, 's': 2, 'w': 3}
 SIDE_BIT = {'w': 1, 'e': 2, 'n': 4, 's': 8}
 QUADS = {'ne': 1, 'se': 2, 'sw': 4, 'nw': 8, 'all': 15}
 
-COL_BOX, COL_SLOPE, COL_QP, COL_CORNER = range(4)
+COL_BOX, COL_SLOPE, COL_QP, COL_CORNER, COL_PIPE, COL_LOOP = range(6)
+SHAPE_CAP0, SHAPE_CAP1, SHAPE_FWD_NEG = 1, 2, 4  # lvl_shape_t.flags
+PIPE_SHELL = 1.0     # m: PARK_SHELL in park.c (solid round a pipe's wall)
+VECS = {'n': (0.0, 0.0, -1.0), 'e': (1.0, 0.0, 0.0), 's': (0.0, 0.0, 1.0),
+        'w': (-1.0, 0.0, 0.0)}
 CH_KINDS = {'score': 0, 'trick': 1, 'grind': 2, 'combo': 3, 'gap': 4}
 
 # Materials: (top, side) colours, RGB888. All original, plain colours.
@@ -753,7 +757,7 @@ class Level:
             # convex, or near enough (stairs, ramps: their hull)
             for m in meshes:
                 self.casters.append(([q for poly in m.polys for q in poly[0]], 1.0, k, it.line))
-        elif k in ('corner', 'qp'):
+        elif k in ('corner', 'qp', 'loft'):
             # concave: the solid under each upward face of its far version
             # (fewer, bigger faces), so a transition doesn't shade itself
             # (its hull would) and a bowl shades its own floor
@@ -1078,6 +1082,143 @@ class Level:
             far = corner_mesh(cx, cz, r0, r, h, base, R, mask, t, dt, s, coarse=True)
             near.soft_shadow = far.soft_shadow = True  # (shadow_split)
             self.add_mesh(near, lod=True, coarse=far)
+
+    # -- pipes, loops, lofted ramps (ridden any way up: park.h)
+    def k_pipe(self, it):
+        """A tube's inside along any axis (a..b), radius r (r1 at b: a
+        cone), `sides` flat faces; floor=: a flat floor that far below
+        the axis; caps=a/b/ab: closed ends; outside=1: its outer side
+        drawn too (out in the open)."""
+        a = tuple(f32(v) for v in it.nums('a', 3, required=True))
+        b = tuple(f32(v) for v in it.nums('b', 3, required=True))
+        r0 = f32(it.num('r', required=True))
+        r1 = f32(it.num('r1', r0))
+        fl = f32(it.num('floor', 0.0))
+        sides = int(it.num('sides', 10))
+        caps = it.get('caps', '')
+        outside = it.get('outside', '0') != '0'
+        if any(ch not in 'ab' for ch in caps):
+            raise LevelError(f"line {it.line}: caps= takes a, b or ab")
+        ax = tuple(b[i] - a[i] for i in range(3))
+        length = math.sqrt(sum(v * v for v in ax))
+        if length < 0.5 or sides < 6 or min(r0, r1) < 0.5:
+            raise LevelError(f"line {it.line}: pipe too short, thin or few-sided")
+        if fl and (r0 != r1 or fl >= min(r0, r1)):
+            raise LevelError(f"line {it.line}: a floor needs a round pipe (r1 = r) and floor < r")
+        d = unit(ax)
+        w = (d[1] * d[0], d[1] * d[1] - 1.0, d[1] * d[2])  # down, square to d
+        if math.sqrt(sum(v * v for v in w)) < 1e-3:
+            w = (1.0, 0.0, 0.0)  # a vertical shaft: any way
+        w = unit(w)
+        flags = (SHAPE_CAP0 if 'a' in caps else 0) | (SHAPE_CAP1 if 'b' in caps else 0)
+        shape = dict(o=a, d=d, w=w, len=length, r0=r0, r1=r1, floor=fl,
+                     width=0.0, offset=0.0, dr=0.0, dh=0.0, flags=flags)
+        rm = max(r0, r1) + PIPE_SHELL
+        lo = [min(a[i], b[i]) - rm for i in range(3)]
+        hi = [max(a[i], b[i]) + rm for i in range(3)]
+        self.add_col(kind=COL_PIPE, dir=0, walls=0, x0=lo[0], z0=lo[2], x1=hi[0],
+                     z1=hi[2], y0=lo[1], y1=hi[1] - PIPE_SHELL, shape=shape)
+        if self.drawn(it):
+            t, s = it.mat('concrete')
+            m = pipe_mesh(shape, sides, t, s, outside=outside,
+                          capmat=MATS[it.get('capmat', 'metal')][1])
+            m.no_band = True
+            self.add_mesh(m, lod=True)
+
+    def k_loop(self, it):
+        """A loop: at= the floor under the bottom of its entry lane, fwd=
+        the way in, side= the way the exit lane is from the entry lane
+        (offset= m over the turn), r= radius, width= the band's."""
+        at = tuple(f32(v) for v in it.nums('at', 3, required=True))
+        fwd, side = it.get('fwd', required=True), it.get('side', required=True)
+        if fwd not in VECS or side not in VECS:
+            raise LevelError(f"line {it.line}: fwd= and side= are n, e, s or w")
+        F, X = VECS[fwd], VECS[side]
+        if abs(sum(F[i] * X[i] for i in range(3))) > 1e-6:
+            raise LevelError(f"line {it.line}: fwd= and side= must be square")
+        r = f32(it.num('r', required=True))
+        width = f32(it.num('width', 2.5))
+        offset = f32(it.num('offset', width + 0.5))
+        if offset < width:
+            raise LevelError(f"line {it.line}: offset= must be at least the width (lanes apart)")
+        # forward = up x axis, or the other way (SHAPE_FWD_NEG)
+        f0 = (X[2], 0.0, -X[0])
+        flags = 0 if f0 == F else SHAPE_FWD_NEG
+        o = (at[0], f32(at[1] + r), at[2])
+        shape = dict(o=o, d=X, w=(0.0, -1.0, 0.0), len=0.0, r0=r, r1=r, floor=0.0,
+                     width=width, offset=offset, dr=0.0, dh=0.0, flags=flags)
+        ends = [tuple(o[i] + X[i] * s_ for i in range(3)) for s_ in (-width, offset + width)]
+        rm = r + 0.5
+        lo = [min(e[i] for e in ends) - rm for i in range(3)]
+        hi = [max(e[i] for e in ends) + rm for i in range(3)]
+        self.add_col(kind=COL_LOOP, dir=0, walls=0, x0=lo[0], z0=lo[2], x1=hi[0],
+                     z1=hi[2], y0=at[1], y1=o[1] + r, shape=shape)
+        if self.drawn(it):
+            t, s = it.mat('concrete')
+            stripe = MATS[it.get('stripe', 'yellow')][0]
+            m = loop_mesh(shape, F, t, s, stripe)
+            m.no_band = True
+            self.add_mesh(m, lod=True)
+
+    def k_loft(self, it):
+        """A quarter pipe (qp) whose radius and height change along it:
+        r=r0,r1 h=h0,h1 from its x0/z0 end to the other; for walls that
+        go from a shallow bank to a steep transition."""
+        x0, z0, x1, z1 = it.rect()
+        face = it.get('face', required=True)
+        if face not in DIRS:
+            raise LevelError(f"line {it.line}: face= must be n, e, s or w")
+        r0, r1 = (f32(v) for v in it.nums('r', 2, required=True))
+        h0, h1 = (f32(v) for v in it.nums('h', 2, required=True))
+        base = f32(it.num('base', 0.0))
+
+        def ext_of(r, h):
+            return r if h >= r else math.sqrt(r * r - (r - h) * (r - h))
+        if face == 's':
+            foot, back, sgn = z1, z0, -1
+        elif face == 'n':
+            foot, back, sgn = z0, z1, 1
+        elif face == 'e':
+            foot, back, sgn = x1, x0, -1
+        else:
+            foot, back, sgn = x0, x1, 1
+        depth = abs(foot - back)
+        if depth + 1e-4 < max(ext_of(r0, h0), ext_of(r1, h1)):
+            raise LevelError(f"line {it.line}: loft footprint is shallower than its transition")
+        u0, u1 = (x0, x1) if face in 'ns' else (z0, z1)
+        span = u1 - u0
+        walls = self.walls_mask(it, 15 & ~SIDE_BIT[face])
+        shape = dict(o=(0.0, 0.0, 0.0), d=(0.0, 0.0, 0.0), w=(0.0, 0.0, 0.0), len=0.0,
+                     r0=0.0, r1=0.0, floor=0.0, width=0.0, offset=0.0,
+                     dr=f32((r1 - r0) / span), dh=f32((h1 - h0) / span), flags=0)
+        if self.drawn(it):
+            self.solid_floor.append((x0, z0, x1, z1))
+        self.add_col(kind=COL_QP, dir=DIRS[face], walls=walls, x0=x0, z0=z0, x1=x1,
+                     z1=z1, y0=base, y1=f32(base + max(h0, h1)), r=r0, h=h0, a=foot,
+                     b=f32(foot + sgn * ext_of(r0, h0)), c=back, k=0.0, shape=shape,
+                     loft=(r0, r1, h0, h1))
+        n = max(1, int(math.ceil(span / 2.0)))
+        cops = []
+        for k in range(n + 1):
+            u = u0 + span * k / n
+            r, h = r0 + (r1 - r0) * k / n, h0 + (h1 - h0) * k / n
+            cop = foot + sgn * ext_of(r, h)
+            cops.append((u, base + h, cop))
+        for (ua, ya, ca), (ub, yb, cb) in zip(cops, cops[1:]):
+            if face in 'ns':
+                self.add_seg((ua, ya, ca), (ub, yb, cb), 1, 2)
+            else:
+                self.add_seg((ca, ya, ua), (cb, yb, ub), 1, 2)
+        if self.drawn(it):
+            t, s = it.mat('ramp')
+            dt = MATS[it.get('deckmat', 'concrete')][0]
+            sides = it.get('sides', '1') != '0'
+            meshes = [loft_mesh(face, u0, u1, r0, r1, h0, h1, base, foot, back, t, dt, s,
+                                sides=sides, coarse=c) for c in (False, True)]
+            meshes[0].no_band = True
+            for m in meshes:
+                m.soft_shadow = True
+            self.add_mesh(meshes[0], lod=True, coarse=meshes[1])
 
     def k_stairs(self, it):
         x0, z0, x1, z1 = it.rect()
@@ -1681,6 +1822,163 @@ def corner_mesh(cx, cz, r0, r, h, base, R, mask, top, deck, side,
     return m
 
 
+def tube_basis(shape):
+    d, w = shape['d'], shape['w']
+    v = (d[1] * w[2] - d[2] * w[1], d[2] * w[0] - d[0] * w[2], d[0] * w[1] - d[1] * w[0])
+    return d, w, v
+
+
+def pipe_mesh(shape, sides, inner, outer, outside=False, capmat=None, seg=4.0):
+    """A pipe's inside: `sides` flat faces whose vertices are a little
+    outside the true circle and middles a little inside (half each way),
+    a flat face at the bottom; with a floor, the faces below it cut off
+    by it. Rows of vertices every `seg` m along it (lighting, culling)."""
+    m = Mesh()
+    d, w, v = tube_basis(shape)
+    o, length = shape['o'], shape['len']
+    half = math.pi / sides
+    kv = 2.0 / (1.0 + math.cos(half))  # vertex radius / true radius
+    # the cross-section at unit radius: (down, side) points, CCW seen
+    # from the start looking along the axis
+    sec = [(kv * math.cos(half + 2 * half * i), kv * math.sin(half + 2 * half * i))
+           for i in range(sides)]
+    fl = shape['floor']
+    if fl:
+        f = fl / shape['r0']
+        clipped = []
+        for i in range(sides):
+            p, q = sec[i], sec[(i + 1) % sides]
+            if p[0] <= f + 1e-9:
+                clipped.append(p)
+            if (p[0] - f) * (q[0] - f) < 0:
+                t = (f - p[0]) / (q[0] - p[0])
+                clipped.append((f, p[1] + (q[1] - p[1]) * t))
+        sec = clipped
+    nl = max(1, int(math.ceil(length / seg)))
+
+    def P(t, c, scale=1.0):
+        r = (shape['r0'] + (shape['r1'] - shape['r0']) * t / length) * scale
+        return tuple(o[i] + d[i] * t + (w[i] * c[0] + v[i] * c[1]) * r for i in range(3))
+    for k in range(nl):
+        ta, tb = length * k / nl, length * (k + 1) / nl
+        for i in range(len(sec)):
+            c0, c1 = sec[i], sec[(i + 1) % len(sec)]
+            mid = ((c0[0] + c1[0]) / 2, (c0[1] + c1[1]) / 2)
+            n_in = tuple(-(w[j] * mid[0] + v[j] * mid[1]) for j in range(3))
+            m.quad(P(ta, c0), P(ta, c1), P(tb, c1), P(tb, c0), n_in, inner)
+            if outside:
+                th = 1.0 + 0.25 / shape['r0']
+                m.quad(P(ta, c0, th), P(ta, c1, th), P(tb, c1, th), P(tb, c0, th),
+                       tuple(-x for x in n_in), outer)
+    for end, t, nd in ((0, 0.0, d), (1, length, tuple(-x for x in d))):
+        capped = shape['flags'] & (SHAPE_CAP0 if end == 0 else SHAPE_CAP1)
+        if capped:
+            m.poly([P(t, c) for c in sec], nd, capmat or outer)
+        elif outside:
+            th = 1.0 + 0.25 / shape['r0']
+            for i in range(len(sec)):
+                c0, c1 = sec[i], sec[(i + 1) % len(sec)]
+                m.quad(P(t, c0), P(t, c1), P(t, c1, th), P(t, c0, th),
+                       tuple(-x for x in nd), outer)
+    return m
+
+
+def loop_mesh(shape, F, inner, outer, stripe, n=24, edge=0.3):
+    """A loop's band: n pieces round, its inner face in three strips
+    across (the edges striped), its outer face one."""
+    m = Mesh()
+    X, o, R = shape['d'], shape['o'], shape['r0']
+    width, offset = shape['width'], shape['offset']
+    kv = 2.0 / (1.0 + math.cos(math.pi / n))
+    dark = (40, 40, 44)
+
+    def P(a, s_, rr):
+        c = s_ + offset * a / (2 * math.pi)
+        return tuple(o[i] + X[i] * c + rr * (math.sin(a) * F[i] - math.cos(a) * (1.0 if i == 1 else 0.0))
+                     for i in range(3))
+    across = [-width / 2, -width / 2 + edge, width / 2 - edge, width / 2]
+    for k in range(n):
+        a0, a1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+        am = (a0 + a1) / 2
+        n_in = tuple(-(math.sin(am) * F[i] - math.cos(am) * (1.0 if i == 1 else 0.0)) for i in range(3))
+        for j in range(3):
+            sa, sb = across[j], across[j + 1]
+            col = inner if j == 1 else (stripe if k % 2 == 0 else dark)
+            m.quad(P(a0, sa, R * kv), P(a0, sb, R * kv), P(a1, sb, R * kv), P(a1, sa, R * kv),
+                   n_in, col)
+        ro = R * kv + 0.15
+        m.quad(P(a0, across[0], ro), P(a0, across[3], ro), P(a1, across[3], ro),
+               P(a1, across[0], ro), tuple(-x for x in n_in), outer)
+    return m
+
+
+def loft_mesh(face, u0, u1, r0, r1, h0, h1, base, foot, back, top, deck, side,
+              sides=True, coarse=False):
+    """A quarter pipe whose radius and height change from the u0 end to
+    the u1 end: sections every ~2 m (one at each end if coarse), each the
+    same number of arc pieces (so they join), quads between."""
+    m = Mesh()
+    span = u1 - u0
+    n = 1 if coarse else max(1, int(math.ceil(span / 2.0)))
+    depth = abs(foot - back)
+
+    def ang_of(r, h):
+        return math.pi / 2 if h >= r else math.acos((r - h) / r)
+    segs = max(arc_segments(r, ang_of(r, h)) for r, h in ((r0, h0), (r1, h1)))
+    if coarse:
+        segs = max(2, segs // 3)
+
+    def W(u, y, w):
+        y += base
+        if face == 's':
+            return (u, y, foot + w)
+        if face == 'n':
+            return (u, y, foot - w)
+        if face == 'e':
+            return (foot + w, y, u)
+        return (foot - w, y, u)
+
+    def N(nu, ny, nw):
+        if face == 's':
+            return (nu, ny, nw)
+        if face == 'n':
+            return (nu, ny, -nw)
+        if face == 'e':
+            return (nw, ny, nu)
+        return (-nw, ny, nu)
+    secs = []
+    for k in range(n + 1):
+        f = k / n
+        r, h = r0 + (r1 - r0) * f, h0 + (h1 - h0) * f
+        ang = ang_of(r, h)
+        prof = [(-r * math.sin(a), r - r * math.cos(a)) for a in (ang * i / segs for i in range(segs + 1))]
+        prof.append((-r, h) if h > r else prof[-1])
+        secs.append((u0 + span * f, h, prof))
+    for k in range(n):
+        (ua, ha, pa), (ub, hb, pb) = secs[k], secs[k + 1]
+        for i in range(segs + 1):
+            if pa[i] == pa[i + 1] and pb[i] == pb[i + 1]:
+                continue
+            dw, dy = (pa[i + 1][0] - pa[i][0]) + (pb[i + 1][0] - pb[i][0]),                      (pa[i + 1][1] - pa[i][1]) + (pb[i + 1][1] - pb[i][1])
+            nn = (0, -dw, dy)  # square to the profile, toward the front
+            ln = math.hypot(dw, dy) or 1.0
+            m.quad(W(ua, pa[i][1], pa[i][0]), W(ub, pb[i][1], pb[i][0]), W(ub, pb[i + 1][1], pb[i + 1][0]),
+                   W(ua, pa[i + 1][1], pa[i + 1][0]), N(0, nn[1] / ln, nn[2] / ln), top)
+        wa, wb = pa[-1][0], pb[-1][0]
+        if -depth < min(wa, wb) - 1e-4:
+            m.quad(W(ua, ha, wa), W(ub, hb, wb), W(ub, hb, -depth), W(ua, ha, -depth), N(0, 1, 0), deck)
+        m.quad(W(ua, 0, -depth), W(ub, 0, -depth), W(ub, hb, -depth), W(ua, ha, -depth), N(0, 0, -1), side)
+    if sides:
+        for (u, h, prof), nu in ((secs[0], -1), (secs[-1], 1)):
+            pts = prof + [(-depth, h)]
+            for i in range(len(pts) - 1):
+                (wa, ya), (wb, yb) = pts[i], pts[i + 1]
+                if (wa, ya) == (wb, yb):
+                    continue
+                m.tri(W(u, 0, -depth), W(u, ya, wa), W(u, yb, wb), N(nu, 0, 0), side)
+    return m
+
+
 def rail_mesh(a, b, w, bar, post, posts):
     m = Mesh()
     ax, ay, az = a
@@ -1868,9 +2166,11 @@ class Solids:
                     self.grid.setdefault((i, j), []).append(c)
 
     def solid(self, x, y, z):
-        if y < 0 and not any(h[0] < x < h[2] and h[1] < z < h[3] for h in self.holes):
+        near = self.grid.get((int(math.floor(x / self.CELL)), int(math.floor(z / self.CELL))), ())
+        if y < 0 and not any(h[0] < x < h[2] and h[1] < z < h[3] for h in self.holes) \
+                and not in_tube(near, (x, y, z)):
             return True
-        for c in self.grid.get((int(math.floor(x / self.CELL)), int(math.floor(z / self.CELL))), ()):
+        for c in near:
             if col_solid(c, x, y, z):
                 return True
         return False
@@ -1892,6 +2192,54 @@ def qp_frame(c, x, z):
     return lz, u, c['y0'] + c['k'] * u
 
 
+def qp_rh(c, u):
+    """A quarter pipe's radius and height at u along it (a loft's
+    change; held at its ends)."""
+    if not c.get('loft'):
+        return c['r'], c['h']
+    along = c['x1'] - c['x0'] if c['dir'] in (0, 2) else c['z1'] - c['z0']
+    f = max(0.0, min(1.0, u / along))
+    r0, r1, h0, h1 = c['loft']
+    return r0 + (r1 - r0) * f, h0 + (h1 - h0) * f
+
+
+def tube_local(e, p):
+    """A point in a pipe's or loop's frame (park.c tube_local): t along
+    the axis, the rest q, |q|."""
+    rel = [p[i] - e['o'][i] for i in range(3)]
+    t = sum(rel[i] * e['d'][i] for i in range(3))
+    q = [rel[i] - e['d'][i] * t for i in range(3)]
+    return t, q, math.sqrt(sum(v * v for v in q))
+
+
+def loop_angle(e, q):
+    X = e['d']
+    f = (X[2], 0.0, -X[0])
+    if e['flags'] & SHAPE_FWD_NEG:
+        f = tuple(-v for v in f)
+    a = math.atan2(sum(q[i] * f[i] for i in range(3)), -q[1])
+    return a + 2 * math.pi if a < 0 else a
+
+
+def in_tube(cols, p, m=0.0):
+    """p is inside a pipe or a loop (open space below the ground)."""
+    for c in cols:
+        if c['kind'] == COL_PIPE:
+            e = c['shape']
+            t, q, dd = tube_local(e, p)
+            if not 0 <= t <= e['len']:
+                continue
+            r = e['r0'] + (e['r1'] - e['r0']) * t / e['len']
+            if dd < r - m and not (e['floor'] and sum(q[i] * e['w'][i] for i in range(3)) > e['floor'] - m):
+                return True
+        elif c['kind'] == COL_LOOP:
+            e = c['shape']
+            t, q, dd = tube_local(e, p)
+            if dd < e['r0'] - m and -e['width'] < t < e['offset'] + e['width']:
+                return True
+    return False
+
+
 def col_solid(c, x, y, z):
     kind = c['kind']
     if not (c['x0'] < x < c['x1'] and c['z0'] < z < c['z1']):
@@ -1903,13 +2251,33 @@ def col_solid(c, x, y, z):
              1: (x - c['x0']) / (c['x1'] - c['x0']), 3: (c['x1'] - x) / (c['x1'] - c['x0'])}[c['dir']]
         return y < c['y0'] + (c['y1'] - c['y0']) * t
     if kind == COL_QP:
-        lz, _, base = qp_frame(c, x, z)
-        if y >= base + c['h']:
+        lz, u, base = qp_frame(c, x, z)
+        r, h = qp_rh(c, u)
+        if y >= base + h:
             return False
-        dy = y - (base + c['r'])
-        if c['h'] > c['r'] and dy > 0:
-            return lz < -c['r']
-        return math.hypot(dy, lz) > c['r']
+        dy = y - (base + r)
+        if h > r and dy > 0:
+            return lz < -r
+        return math.hypot(dy, lz) > r
+    if kind == COL_PIPE:
+        e = c['shape']
+        t, q, dd = tube_local(e, (x, y, z))
+        if not -0.0 <= t <= e['len']:
+            return bool(e['flags'] & SHAPE_CAP0 and -PIPE_SHELL < t < 0 and dd < e['r0']) or \
+                bool(e['flags'] & SHAPE_CAP1 and e['len'] < t < e['len'] + PIPE_SHELL and dd < e['r1'])
+        r = e['r0'] + (e['r1'] - e['r0']) * t / e['len']
+        if dd > r + PIPE_SHELL:
+            return False
+        if e['floor'] and sum(q[i] * e['w'][i] for i in range(3)) > e['floor']:
+            return True
+        return dd > r
+    if kind == COL_LOOP:
+        e = c['shape']
+        t, q, dd = tube_local(e, (x, y, z))
+        if not e['r0'] < dd < e['r0'] + 0.3:
+            return False
+        mid = e['offset'] * loop_angle(e, q) / (2 * math.pi)
+        return abs(t - mid) < e['width'] / 2
     if kind == COL_CORNER:
         dx, dz = x - c['a'], z - c['b']
         quad = (1 if dz <= 0 else 2) if dx >= 0 else (4 if dz >= 0 else 8)
@@ -1984,13 +2352,14 @@ def wear_at(lv, p, n):
             along = c['x1'] - c['x0'] if c['dir'] in (0, 2) else c['z1'] - c['z0']
             if not -1e-3 <= u <= along + 1e-3:
                 continue
-            ext = c['r'] if c['h'] > c['r'] else math.sqrt(c['r'] ** 2 - (c['r'] - c['h']) ** 2)
+            cr, chh = qp_rh(c, u)
+            ext = cr if chh > cr else math.sqrt(cr ** 2 - (cr - chh) ** 2)
             # the riding surface (not its ends or back), near the foot
             ax = (1, 0, 0) if c['dir'] in (0, 2) else (0, 0, 1)
             if abs(sum(n[i] * ax[i] for i in range(3))) > 0.5 or n[1] < -0.1:
                 continue
             depth = -lz
-            if -1e-3 <= depth < ext * 0.5 and p[1] < base + c['h'] * 0.5:
+            if -1e-3 <= depth < ext * 0.5 and p[1] < base + chh * 0.5:
                 w = max(w, 1.0 - depth / (ext * 0.5))
         elif c['kind'] == COL_CORNER:
             rho = math.hypot(p[0] - c['a'], p[2] - c['b'])
@@ -2341,7 +2710,7 @@ def night_mesh(mesh, light):
 SHADOW_MIN_AREA = 0.01  # m^2: shadows overlapping a polygon less are ignored
 SHADOW_CELL = 4.0       # m: caster grid
 SHADOW_LOW = -6.0       # m: lowest receiver (shadows are swept down to it)
-SHADOW_KINDS = ('box', 'building', 'slope', 'stairs', 'qp', 'corner', 'pit',
+SHADOW_KINDS = ('box', 'building', 'slope', 'stairs', 'qp', 'loft', 'corner', 'pit',
                 'lamp', 'rail', 'bench', 'tree', 'bush', 'sign')
 SHADOW_DARK_TILE = 36.0  # m^2: ground tiles this big wholly in shadow are baked
 SHADOW_SPLIT_MIN = 1.5  # m: polygons thinner than this aren't cut: they
@@ -3484,14 +3853,27 @@ def emit_level(lv, out, mesh_names):
     gw = int(math.ceil((x1 - x0) / cell))
     gh = int(math.ceil((z1 - z0) / cell))
 
-    # colliders
+    # colliders (pipes, loops and lofts: their shapes first)
+    shapes = [c['shape'] for c in lv.cols if c.get('shape')]
+    if shapes:
+        out.append(f"static const lvl_shape_t {p}_shapes[] = {{")
+        for e in shapes:
+            out.append("    {%s, %d}," % (", ".join(cfloat(v) for v in (
+                *e['o'], *e['d'], *e['w'], e['len'], e['r0'], e['r1'], e['floor'],
+                e['width'], e['offset'], e['dr'], e['dh'])), e['flags']))
+        out.append("};")
     out.append(f"static const lvl_col_t {p}_cols[] = {{")
+    ns = 0
     for c in lv.cols:
-        out.append("    {%d, %d, %d, %d, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s}," % (
+        ref = "NULL"
+        if c.get('shape'):
+            ref = f"&{p}_shapes[{ns}]"
+            ns += 1
+        out.append("    {%d, %d, %d, %d, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s}," % (
             c['kind'], c['dir'], c['walls'], c['flags'], cfloat(c['x0']),
             cfloat(c['z0']), cfloat(c['x1']), cfloat(c['z1']), cfloat(c['y0']),
             cfloat(c['y1']), cfloat(c['r']), cfloat(c['h']), cfloat(c['a']),
-            cfloat(c['b']), cfloat(c['c']), cfloat(c['k'])))
+            cfloat(c['b']), cfloat(c['c']), cfloat(c['k']), ref))
     out.append("};")
     out.append(f"static const lvl_seg_t {p}_segs[] = {{")
     for a, b, flags, _, _ in lv.segs:

@@ -17,6 +17,12 @@ typedef struct {
   float manual_side; /* +1 / -1: which way the camera swings for it */
   float flip;     /* 0 .. 1, eased: in an air with a body flip */
   float flip_side; /* +1 / -1: which way the camera swings for it */
+  /* Riding a surface any way up (park_surface_free: pipes, loops,
+   * lofted ramps): `roll` eases to 1 and `up` (the camera's up) toward
+   * the board's, so the view rolls round with it; off it, back to 0 and
+   * the world's up (exactly, once close). */
+  float roll;
+  vec3_t up;
   vec3_t focus;   /* point looked at, lagged */
   vec3_t ideal;   /* lagged position, before collision */
   vec3_t eye;     /* final position: ideal, moved out of geometry */

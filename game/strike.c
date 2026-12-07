@@ -212,11 +212,45 @@ bool strike_spot_ok(vec3_t c, const strike_in_t *in, float *y) {
   if (seg_dist(c, sk->pos, far) < STRIKE_BEHIND_CLEAR) return false;
   if (!spot_flat(c, sk->pos.y, y)) return false;
   c.y = *y;
+  /* The rider's way there and on flat too (rolling straight on, as
+   * foreseen: not up a ramp and off somewhere else). */
+  for (int i = 0; i <= 8; i++) { /* and on, for pushing faster */
+    const float t = STRIKE_FALL_TIME * (i ? 0.25f * (float)i : 0.05f);
+    const vec3_t q = v3_add(sk->pos, ahead(sk, t));
+    float yq;
+    if (!flat_at(q.x, q.z, sk->pos.y, &yq) || absf(yq - sk->pos.y) > 0.02f ||
+        park_solid(v3(q.x, yq + 0.4f, q.z), 0.3f))
+      return false;
+  }
   /* In view now (the shadow) and at impact, the camera having moved
-   * with the rider. */
+   * with the rider: rolling on as now, or pushing on (speeding up by a
+   * push's mean, PUSH_ACCEL x PUSH_TIME a PUSH_CYCLE, to the most a push
+   * gives). */
   const vec3_t d = ahead(sk, STRIKE_FALL_TIME);
-  return seen(c, in->eye, in->look) &&
-         seen(c, v3_add(in->eye, d), v3_add(in->look, d));
+  const float v = m_sqrtf(sk->vel.x * sk->vel.x + sk->vel.z * sk->vel.z);
+  float v1 = v + PUSH_ACCEL * PUSH_TIME / PUSH_CYCLE * STRIKE_FALL_TIME;
+  if (v1 < v) v1 = v;
+  if (v1 > PUSH_MAX_SPEED * sk->rider.push_speed)
+    v1 = v > PUSH_MAX_SPEED * sk->rider.push_speed
+             ? v
+             : PUSH_MAX_SPEED * sk->rider.push_speed;
+  const vec3_t dp = v > 0.1f ? v3_scale(d, 0.5f * (v + v1) / v) : d;
+  if (!seen(c, in->eye, in->look) ||
+      !seen(c, v3_add(in->eye, d), v3_add(in->look, d)) ||
+      !seen(c, v3_add(in->eye, dp), v3_add(in->look, dp)))
+    return false;
+  /* Moving, the camera may still be swinging round behind the rider:
+   * seen from there too (settled, CAM_DIST behind the way it goes). */
+  if (v > CAM_TRACK_SPEED) {
+    const vec3_t back = v3(-sk->vel.x / v * CAM_DIST, CAM_HEIGHT,
+                           -sk->vel.z / v * CAM_DIST);
+    const vec3_t lift = v3(0.0f, CAM_LOOK_HEIGHT, 0.0f);
+    for (int k = 0; k < 2; k++) {
+      const vec3_t at = v3_add(sk->pos, k ? dp : d);
+      if (!seen(c, v3_add(at, back), v3_add(at, lift))) return false;
+    }
+  }
+  return true;
 }
 
 /* Looks for a spot (STRIKE_TRIES of them) in front of the camera,

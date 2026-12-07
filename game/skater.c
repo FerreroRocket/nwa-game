@@ -45,8 +45,11 @@ static vec3_t ortho_dir(vec3_t n, vec3_t a, vec3_t b, vec3_t c) {
 }
 
 /* Grounded: the topmost surface within snapping range whose normal is close
- * enough to the board's up. */
-static bool find_ground(vec3_t p, vec3_t up, park_hit_t *out) {
+ * enough to the board's up; on a surface ridden any way up (a pipe, a
+ * loop, a lofted ramp: park_surface_free), any part of the same collider
+ * whatever its angle (what holds the board on there is the curve:
+ * attached). */
+static bool find_ground(vec3_t p, vec3_t up, int surface, park_hit_t *out) {
   const float min_cos = m_cosf(SNAP_MAX_TURN);
   bool found = false;
   park_hit_t hits[PARK_MAX_HITS];
@@ -54,13 +57,29 @@ static bool find_ground(vec3_t p, vec3_t up, park_hit_t *out) {
   for (int i = 0; i < n; i++) {
     park_hit_t h = hits[i];
     if (h.dist > SNAP_ABOVE || h.dist < -SNAP_BELOW) continue;
-    if (v3_dot(h.normal, up) < min_cos) continue;
+    if (v3_dot(h.normal, up) < min_cos &&
+        !(park_surface_free(h.id) && park_same_collider(h.id, surface)))
+      continue;
     if (!found || h.dist < out->dist) {
       *out = h;
       found = true;
     }
   }
   return found;
+}
+
+/* On a surface ridden any way up, the curve has to hold the board on: it
+ * stays while v^2 x the bend (the push the surface has to give to turn the
+ * motion) is more than the part of gravity pulling it off. Anything else
+ * holds whenever it's within reach. */
+static bool surface_holds(const park_hit_t *h, vec3_t v) {
+  if (!park_surface_free(h->id)) return true;
+  vec3_t vt = v3_sub(v, v3_scale(h->normal, v3_dot(v, h->normal)));
+  float sp = v3_length(vt);
+  float bend =
+      sp > 1e-3f ? park_surface_bend(h->id, h->point, v3_scale(vt, 1.0f / sp))
+                 : 0.0f;
+  return v3_dot(vt, vt) * bend + GRAVITY * h->normal.y >= 0.0f;
 }
 
 /* Airborne: a surface the board went through this tick, moving into it.
@@ -75,6 +94,8 @@ static bool find_landing(vec3_t p, vec3_t v, park_hit_t *out) {
     if (h.dist >= 0.0f) continue;
     float vn = v3_dot(v, h.normal);
     if (vn >= 0.0f || h.dist < vn * TICK_DT - 0.02f) continue;
+    /* not onto a ceiling that wouldn't hold it (just off it, falling) */
+    if (!surface_holds(&h, v)) continue;
     if (!found || h.dist < out->dist) {
       *out = h;
       found = true;
@@ -857,8 +878,10 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
    * at the lip goes higher. */
   bool pop = in.pop > 0.0f;
   if (v.y < 0.0f || n.y > 0.9f) sk->lip_popped = false;
+  const surf_kind_t kind_was = park_surface_kind(sk->surface);
   bool lip_pop = pop && !sk->lip_popped && n.y < LIP_POP_MAX_UP &&
-                 n.y > -LIP_POP_MAX_UP && v.y > 0.5f;
+                 n.y > -LIP_POP_MAX_UP && v.y > 0.5f &&
+                 kind_was != SURFK_PIPE && kind_was != SURFK_LOOP;
   if (lip_pop) sk->lip_popped = true;
   if (pop) {
     if (lip_pop)
@@ -873,10 +896,29 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
   bool crash = hit_walls(sk, &p, &v);
   bool shaky = false; /* a transition roll failed (rider_t.trans_bail) */
   park_hit_t h;
-  if (!pop && find_ground(p, n, &h)) {
+  bool on = !pop && find_ground(p, n, sk->surface, &h);
+  if (on && !surface_holds(&h, v)) on = false;
+  if (on) {
     /* Follow the surface: velocity turned into its plane, speed kept. */
     float sp = v3_length(v);
     v = with_speed(tangent(v, h.normal), sp);
+    /* A loop: lean to stay in its band as it shifts sideways. */
+    vec3_t lax, lar;
+    float pitch, off;
+    if (park_loop_lane(h.id, h.point, &lax, &lar, &pitch, &off)) {
+      float want = pitch * v3_dot(v, lar) - LOOP_LANE_K * off;
+      v = v3_add(v, v3_scale(lax, (want - v3_dot(v, lax)) * lag_k(LOOP_LANE_LAG)));
+      v = with_speed(tangent(v, h.normal), sp);
+      /* the board turns with it (the wheels would scrub it off) */
+      if (sp > FAKIE_MIN_SPEED)
+        sk->fwd = v3_scale(v, (sk->fakie ? -1.0f : 1.0f) / sp);
+    } else if (park_loop_lane(sk->surface, p, &lax, &lar, &pitch, &off)) {
+      /* Off a loop onto its exit lane: straight along the lane (what
+       * drifted sideways round the loop turned back to its line). */
+      v = with_speed(v3_sub(v, v3_scale(lax, v3_dot(v, lax))), sp);
+      if (sp > FAKIE_MIN_SPEED)
+        sk->fwd = v3_scale(v, (sk->fakie ? -1.0f : 1.0f) / sp);
+    }
     sk->pos = h.point;
     sk->vel = v;
     sk->up = h.normal;

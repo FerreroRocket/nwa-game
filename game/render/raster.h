@@ -156,6 +156,10 @@ typedef struct {
 typedef struct {
   vec3_t eye;
   vec3_t target;
+  /* The camera's up (need not be square to the view): (0, 0, 0) is the
+   * world's up. Rolled (anything else), the sky is the plain gradient,
+   * tilted with the view: no skyline, no haze. */
+  vec3_t up;
   float fovy_deg;
   float near;
   float fog_start; /* fog starts at this view depth ... */
@@ -293,6 +297,8 @@ void r_debug_tex_slab(float ratio);
 void r_debug_tex_mark(bool on);
 
 void r_begin(const r_camera_t *cam);
+/* This frame's camera is rolled (r_camera_t.up): no skyline. */
+bool r_rolled(void);
 /* The skyline (r_skyline_t) for this frame, after r_begin (which clears
  * it); NULL: none. */
 void r_set_skyline(const r_skyline_t *sl);

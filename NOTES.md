@@ -1702,3 +1702,41 @@ To do:
   tower view settles at 60-74%: it's ~27-29 ms at full reach).
 - Released as v1.5.1 (2026-12-07): the tower-top skyline fix, tag on
   winding-roads, asset Skate.nwa.
+
+## Loops, tunnels and the spillway (2026-12-07)
+- Phase A (surface-following physics, lab only so far). New colliders
+  (levels/README): `pipe` (COL_PIPE: cylinder or cone
+  on any axis, caps, flat floor cut), `loop` (COL_LOOP: vertical circle,
+  band drifting `offset` sideways from way in to way out), `loft` (COL_QP
+  with a shape: radius and height change along it). Each points at a
+  lvl_shape_t (new last field of lvl_col_t; NULL for the rest).
+- On these (park_surface_free) the board stays on while v^2 x the bend
+  (park_surface_bend) >= the gravity pulling it off, any way up; the 40
+  degree snap limit doesn't apply within the same collider. The same rule
+  stops a landing on a ceiling that can't hold the board (it used to
+  re-land every other tick). A loop steers the board along its band
+  (LOOP_LANE_*) and straightens it out onto the exit lane.
+- Camera: up eases to the board's (CAM_UP_LAG 0.05: at 0.12 it trailed
+  ~40 degrees round a 2.25 m pipe at 13 m/s), CAM_ROLL_* behind along the
+  motion; back to exactly level off them. Rolled, the renderer tilts the
+  view (r_camera_t.up), the sky is the plain gradient (no skyline, haze).
+  On these surfaces the focus is kept on the rider's side of the wall
+  (a bail against a pipe wall used to put the eye outside).
+- Lab south strip (bounds now z -30..90; old tests and replays stay in
+  |x|,|z| < 30): r=3 loop at x 0 z 37 with a 12 m roll-in (spawn
+  `lab:loop`), 34 m r=2.25 full pipe at z 56 with a 10 m roll-in
+  (`lab:pipe`), loft 1.5 -> 4 m high (`lab:loft`). Measured: the loop is
+  made from ~12.5 m/s at its foot (13 m/s 4 m out; lossless 12.1), not
+  from 10.5 (falls off near the top, bails); pushing alone tops out at 8.5
+  m/s (12.75 with a 1.5x push quirk, which then makes it from a 12.5 m/s
+  run-in where the neutral rider doesn't). The pipe's ceiling from ~11
+  m/s across. Unit test test_tubes; replays loop, pipe.
+- ALI STRIKE spot picking was fooled by the new lab layout's random
+  draws: now the rider's way ahead must be flat and clear, and the spot
+  seen also with the rider pushing on and with the camera settled behind.
+- col_wall: walls of solids are ignored more than 1.5 m below their base
+  only underground (for tunnels under buildings).
+- RAM 130,856 B (+36; 216 B free). Flash 1,188,952 B binary. Bench
+  (city unchanged): day worst 31.8 ms, average 24.5 (UP XF RA DE FX PU
+  0.18 7.06 9.22 1.55 0.78 5.70); camcorder worst 32.3, average 25.3;
+  queue peak 917 fly-through, 1050 in play.

@@ -79,20 +79,37 @@ static bool qp_along_in(const lvl_col_t *c, vec3_t p, float m) {
 /* A quarter pipe on a slope (k != 0) as the level one it is at p: its
  * base and top raised for p's place along it. Anything else as is. */
 static const lvl_col_t *qp_at(const lvl_col_t *c, vec3_t p, lvl_col_t *tmp) {
-  if (c->kind != COL_QP || c->k == 0.0f) return c;
+  if (c->kind != COL_QP || (c->k == 0.0f && !c->shape)) return c;
   *tmp = *c;
-  float u = c->dir == DIR_S || c->dir == DIR_N ? p.x - c->x0 : p.z - c->z0;
+  const bool along_x = c->dir == DIR_S || c->dir == DIR_N;
+  float u = along_x ? p.x - c->x0 : p.z - c->z0;
   tmp->y0 += c->k * u;
   tmp->y1 += c->k * u;
+  if (c->shape) {
+    /* Lofted: the radius and height at u (held at the ends), and the
+     * coping where that puts it. */
+    const float len = along_x ? c->x1 - c->x0 : c->z1 - c->z0;
+    const float uc = u < 0.0f ? 0.0f : u > len ? len : u;
+    tmp->r = c->r + c->shape->dr * uc;
+    tmp->h = c->h + c->shape->dh * uc;
+    tmp->y1 = tmp->y0 + tmp->h;
+    const float d = tmp->r - tmp->h;
+    const float ext = tmp->h >= tmp->r ? tmp->r : m_sqrtf(tmp->r * tmp->r - d * d);
+    tmp->b = c->dir == DIR_S || c->dir == DIR_E ? c->a - ext : c->a + ext;
+  }
   return tmp;
 }
 
 /* A sloped quarter pipe's surface normal from the level one's: tilted
- * back along the slope (rise k per metre along the ramp). */
+ * back along the slope (rise k per metre along the ramp); a lofted one's
+ * (radius changing dr per metre) tilted along it by dr times how far up
+ * the transition it is (1 - the normal's up, local). */
 static vec3_t qp_tilt_normal(const lvl_col_t *c, vec3_t n) {
-  if (c->kind != COL_QP || c->k == 0.0f) return n;
+  if (c->kind != COL_QP || (c->k == 0.0f && !c->shape)) return n;
   vec3_t along = c->dir == DIR_S || c->dir == DIR_N ? v3(1.0f, 0.0f, 0.0f)
                                                     : v3(0.0f, 0.0f, 1.0f);
+  if (c->shape && c->shape->dr != 0.0f && n.y < 1.0f)
+    n = v3_add(n, v3_scale(along, c->shape->dr * (1.0f - n.y)));
   return v3_normalize(v3_sub(n, v3_scale(along, c->k * n.y)));
 }
 
@@ -141,6 +158,83 @@ static bool corner_local(const lvl_col_t *c, vec3_t p, qp_local_t *q,
   q->lz = c->c - rr;
   q->d = m_sqrtf(q->dy * q->dy + q->lz * q->lz);
   return true;
+}
+
+/* ------------------------------------------------------- pipes, loops */
+
+/* A point in a pipe's or loop's frame: t along the axis from its start,
+ * q the rest (square to the axis), d = |q|. */
+typedef struct {
+  float t, d;
+  vec3_t q;
+} tube_local_t;
+
+static tube_local_t tube_local(const lvl_shape_t *e, vec3_t p) {
+  tube_local_t l;
+  const vec3_t o = v3(e->ox, e->oy, e->oz), ax = v3(e->dx, e->dy, e->dz);
+  const vec3_t rel = v3_sub(p, o);
+  l.t = v3_dot(rel, ax);
+  l.q = v3_sub(rel, v3_scale(ax, l.t));
+  l.d = v3_length(l.q);
+  return l;
+}
+
+/* A pipe's radius at t, and its slope (radius change per metre). */
+static float pipe_radius(const lvl_shape_t *e, float t, float *slope) {
+  *slope = (e->r1 - e->r0) / e->len;
+  return e->r0 + *slope * t;
+}
+
+/* A loop: the angle round from the bottom (0 .. 2 pi, forward first),
+ * and the band's middle (along the axis) there. */
+static vec3_t loop_fwd(const lvl_shape_t *e) {
+  /* forward = up x axis (or axis x up): horizontal, square to the axis */
+  vec3_t f = v3(e->dz, 0.0f, -e->dx);
+  return e->flags & SHAPE_FWD_NEG ? v3_scale(f, -1.0f) : f;
+}
+static float loop_angle(const lvl_shape_t *e, vec3_t q) {
+  const vec3_t f = loop_fwd(e);
+  float a = m_atan2f(v3_dot(q, f), -q.y);
+  if (a < 0.0f) a += 2.0f * M_PI_F;
+  return a;
+}
+static float loop_mid(const lvl_shape_t *e, float a) {
+  return e->offset * a * (1.0f / (2.0f * M_PI_F));
+}
+
+/* True if p is inside a pipe (in its length, inside its wall, above its
+ * floor) by more than m: open space below the ground. */
+static bool pipe_inside(const lvl_col_t *c, vec3_t p, float m) {
+  const lvl_shape_t *e = c->shape;
+  tube_local_t l = tube_local(e, p);
+  if (l.t < 0.0f || l.t > e->len) return false;
+  float slope, r = pipe_radius(e, l.t, &slope);
+  if (l.d > r - m) return false;
+  if (e->floor > 0.0f &&
+      v3_dot(l.q, v3(e->wx, e->wy, e->wz)) > e->floor - m)
+    return false;
+  return true;
+}
+
+/* A loop's open space: inside its circle (it stands in a room). */
+static bool loop_inside(const lvl_col_t *c, vec3_t p, float m) {
+  const lvl_shape_t *e = c->shape;
+  tube_local_t l = tube_local(e, p);
+  return l.d < e->r0 - m && l.t > -e->width && l.t < e->offset + e->width;
+}
+
+/* p is in open space below the ground: inside a pipe or a loop listed
+ * near it. */
+static bool in_tube_space(vec3_t p, float m) {
+  const uint16_t *idx;
+  int k = cols_near(p, &idx);
+  for (int i = 0; i < k; i++) {
+    const lvl_col_t *c = &s_lv->cols[idx[i]];
+    if (c->kind == COL_PIPE ? pipe_inside(c, p, m)
+                            : c->kind == COL_LOOP && loop_inside(c, p, m))
+      return true;
+  }
+  return false;
 }
 
 bool park_in_hole(vec3_t p) {
@@ -277,6 +371,53 @@ static bool col_surface(int ci, int part, vec3_t p, park_hit_t *hit) {
       hit->point = v3(c->a + ux * rp, c->y0 + y, c->b + uz * rp);
       return true;
     }
+    case COL_PIPE: {
+      const lvl_shape_t *e = c->shape;
+      tube_local_t l = tube_local(e, p);
+      if (l.t < 0.0f || l.t > e->len || l.d < 0.3f) return false;
+      const vec3_t w = v3(e->wx, e->wy, e->wz);
+      float slope, r = pipe_radius(e, l.t, &slope);
+      if (part == PART_DECK) {
+        /* the flat floor: a chord plane below the axis */
+        if (e->floor <= 0.0f) return false;
+        const vec3_t ax = v3(e->dx, e->dy, e->dz);
+        const vec3_t side = v3_cross(ax, w);
+        float hw2 = r * r - e->floor * e->floor;
+        float s = v3_dot(l.q, side);
+        if (hw2 <= 0.0f || s * s > hw2) return false;
+        hit->id = id;
+        hit->dist = e->floor - v3_dot(l.q, w);
+        hit->normal = v3_scale(w, -1.0f);
+        hit->point = v3_add(p, v3_scale(w, hit->dist));
+        return true;
+      }
+      if (part != PART_TOP) return false;
+      const vec3_t out = v3_scale(l.q, 1.0f / l.d);
+      if (e->floor > 0.0f && v3_dot(out, w) * r > e->floor) return false;
+      /* the wall in the plane through the axis: d = r0 + slope t */
+      const float k = 1.0f / m_sqrtf(1.0f + slope * slope);
+      hit->id = id;
+      hit->dist = (r - l.d) * k;
+      hit->normal = v3_scale(
+          v3_sub(v3_scale(v3(e->dx, e->dy, e->dz), slope), out), k);
+      hit->point = v3_sub(p, v3_scale(hit->normal, hit->dist));
+      return true;
+    }
+    case COL_LOOP: {
+      if (part != PART_TOP) return false;
+      const lvl_shape_t *e = c->shape;
+      tube_local_t l = tube_local(e, p);
+      if (l.d < 0.3f) return false;
+      const float mid = loop_mid(e, loop_angle(e, l.q));
+      if (l.t < mid - 0.5f * e->width || l.t > mid + 0.5f * e->width)
+        return false;
+      const vec3_t out = v3_scale(l.q, 1.0f / l.d);
+      hit->id = id;
+      hit->dist = e->r0 - l.d;
+      hit->normal = v3_scale(out, -1.0f);
+      hit->point = v3_sub(p, v3_scale(hit->normal, hit->dist));
+      return true;
+    }
     default:
       return false;
   }
@@ -305,7 +446,8 @@ int park_surfaces(vec3_t p, park_hit_t *hits, int max) {
   int k = cols_near(p, &idx);
   for (int i = 0; i < k; i++) {
     const lvl_col_t *c = &s_lv->cols[idx[i]];
-    int parts = c->kind == COL_QP ? 3 : c->kind == COL_CORNER ? 3 : 1;
+    int parts = c->kind == COL_QP ? 3 : c->kind == COL_CORNER ? 3
+                : c->kind == COL_PIPE ? 2 : 1;
     for (int part = 0; part < parts && n < max; part++)
       if (col_surface(idx[i], part, p, &hits[n])) n++;
   }
@@ -320,6 +462,8 @@ surf_kind_t park_surface_kind(int id) {
   switch (s_lv->cols[ci].kind) {
     case COL_BOX: return SURFK_FLAT;
     case COL_SLOPE: return SURFK_SLOPE;
+    case COL_PIPE: return SURFK_PIPE;
+    case COL_LOOP: return SURFK_LOOP;
     default:
       return part == PART_TOP ? SURFK_TRANS
              : part == PART_DECK ? SURFK_FLAT
@@ -374,6 +518,9 @@ static bool col_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float r,
   const float gx1 = c->x1 + ((c->walls & 2u) ? r : 0.0f);
   const float gz0 = c->z0 - ((c->walls & 4u) ? r : 0.0f);
   const float gz1 = c->z1 + ((c->walls & 8u) ? r : 0.0f);
+  /* Underground, well below a solid's base (in a tunnel under it), it's
+   * no wall. */
+  if (p->y < -1.5f && p->y < c->y0 - 1.5f) return false;
   switch (c->kind) {
     case COL_BOX:
       if (p->y >= c->y1 - STEP_HEIGHT) return false;
@@ -443,6 +590,60 @@ static bool col_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float r,
   }
 }
 
+/* A pipe's or loop's shell: a point that got through the riding surface
+ * (deeper than PARK_SHELL_SLACK; riding, the board is put back on it
+ * every tick) is put back inside and stops moving outward. Not a wall
+ * hit. A pipe's closed end is a wall: true when it's hit. */
+#define PARK_SHELL_SLACK 0.1f
+#define PARK_SHELL 1.0f
+static bool tube_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float bounce) {
+  const lvl_shape_t *e = c->shape;
+  tube_local_t l = tube_local(e, *p);
+  if (l.d < 1e-3f) return false;
+  const vec3_t out = v3_scale(l.q, 1.0f / l.d);
+  float vo;
+  if (c->kind == COL_LOOP) {
+    const float mid = loop_mid(e, loop_angle(e, l.q));
+    if (l.t < mid - 0.5f * e->width || l.t > mid + 0.5f * e->width ||
+        l.d < e->r0 + PARK_SHELL_SLACK || l.d > e->r0 + PARK_SHELL)
+      return false;
+    *p = v3_sub(*p, v3_scale(out, l.d - e->r0));
+    if ((vo = v3_dot(*v, out)) > 0.0f) *v = v3_sub(*v, v3_scale(out, vo));
+    return false;
+  }
+  const vec3_t ax = v3(e->dx, e->dy, e->dz);
+  float slope, r = pipe_radius(e, l.t < 0.0f ? 0.0f : l.t > e->len ? e->len : l.t,
+                               &slope);
+  if (l.d > r + PARK_SHELL) return false;
+  /* the closed ends: from inside, pushed back BOARD_RADIUS in */
+  const float rad = BOARD_RADIUS;
+  if (l.d < r && (((e->flags & SHAPE_CAP0) && l.t < rad && l.t > -PARK_SHELL) ||
+                  ((e->flags & SHAPE_CAP1) && l.t > e->len - rad &&
+                   l.t < e->len + PARK_SHELL))) {
+    const bool start = l.t < e->len * 0.5f;
+    const float to = start ? rad : e->len - rad;
+    *p = v3_add(*p, v3_scale(ax, to - l.t));
+    float va = v3_dot(*v, ax);
+    if (start ? va < 0.0f : va > 0.0f)
+      *v = v3_sub(*v, v3_scale(ax, va * (1.0f + bounce)));
+    return true;
+  }
+  if (l.t < 0.0f || l.t > e->len) return false;
+  const vec3_t w = v3(e->wx, e->wy, e->wz);
+  if (e->floor > 0.0f && v3_dot(out, w) * r > e->floor) {
+    /* under the floor */
+    float below = v3_dot(l.q, w) - e->floor;
+    if (below < PARK_SHELL_SLACK || below > PARK_SHELL) return false;
+    *p = v3_sub(*p, v3_scale(w, below));
+    if ((vo = v3_dot(*v, w)) > 0.0f) *v = v3_sub(*v, v3_scale(w, vo));
+    return false;
+  }
+  if (l.d < r + PARK_SHELL_SLACK) return false;
+  *p = v3_sub(*p, v3_scale(out, l.d - r));
+  if ((vo = v3_dot(*v, out)) > 0.0f) *v = v3_sub(*v, v3_scale(out, vo));
+  return false;
+}
+
 bool park_walls(vec3_t *p, vec3_t *v, float r, float bounce) {
   const level_t *lv = s_lv;
   bool hit = false;
@@ -461,8 +662,12 @@ bool park_walls(vec3_t *p, vec3_t *v, float r, float bounce) {
   }
   const uint16_t *idx;
   int k = cols_near(*p, &idx);
-  for (int i = 0; i < k; i++)
-    hit |= col_wall(&lv->cols[idx[i]], p, v, r, bounce);
+  for (int i = 0; i < k; i++) {
+    const lvl_col_t *c = &lv->cols[idx[i]];
+    hit |= c->kind == COL_PIPE || c->kind == COL_LOOP
+               ? tube_wall(c, p, v, bounce)
+               : col_wall(c, p, v, r, bounce);
+  }
   return hit;
 }
 
@@ -479,6 +684,13 @@ bool park_pump_wall(int id) {
   int ci = (id - 1) / PARTS, part = (id - 1) % PARTS;
   if (ci >= s_lv->n_cols || part == PART_DECK) return false;
   const lvl_col_t *c = &s_lv->cols[ci];
+  if (c->kind == COL_QP && c->shape) { /* lofted: either end will do */
+    const float len = c->dir == DIR_S || c->dir == DIR_N ? c->x1 - c->x0
+                                                         : c->z1 - c->z0;
+    return c->h >= PARK_WALL_MIN_H * c->r ||
+           c->h + c->shape->dh * len >=
+               PARK_WALL_MIN_H * (c->r + c->shape->dr * len);
+  }
   return (c->kind == COL_QP || c->kind == COL_CORNER) &&
          c->h >= PARK_WALL_MIN_H * c->r;
 }
@@ -690,16 +902,112 @@ static bool col_solid(const lvl_col_t *c, vec3_t p, float m) {
       if (c->h > c->r && q.dy > 0.0f) return q.lz < -c->r + m;
       return q.d > c->r - m;
     }
+    case COL_PIPE: {
+      /* its shell (round the wall, under the floor, the closed ends) */
+      const lvl_shape_t *e = c->shape;
+      tube_local_t l = tube_local(e, p);
+      if (l.t < -m || l.t > e->len + m) return false;
+      float slope, r = pipe_radius(e, l.t < 0.0f ? 0.0f : l.t > e->len ? e->len : l.t,
+                                   &slope);
+      if (l.d > r + PARK_SHELL) return false;
+      if (((e->flags & SHAPE_CAP0) && l.t < m) ||
+          ((e->flags & SHAPE_CAP1) && l.t > e->len - m))
+        return true;
+      if (l.t < 0.0f || l.t > e->len) return false;
+      if (e->floor > 0.0f &&
+          v3_dot(l.q, v3(e->wx, e->wy, e->wz)) > e->floor - m)
+        return true;
+      return l.d > r - m;
+    }
+    case COL_LOOP: {
+      const lvl_shape_t *e = c->shape;
+      tube_local_t l = tube_local(e, p);
+      if (l.d < e->r0 - m || l.d > e->r0 + 0.3f + m) return false;
+      const float mid = loop_mid(e, loop_angle(e, l.q));
+      return l.t > mid - 0.5f * e->width - m && l.t < mid + 0.5f * e->width + m;
+    }
     default:
       return false;
   }
 }
 
 bool park_solid(vec3_t p, float m) {
-  if (p.y < m && !park_in_hole(p)) return true;
+  /* the ground: solid below it, but for holes and tunnels */
+  if (p.y < m && !park_in_hole(p) && !in_tube_space(p, m)) return true;
   const uint16_t *idx;
   int k = cols_near(p, &idx);
   for (int i = 0; i < k; i++)
     if (col_solid(&s_lv->cols[idx[i]], p, m)) return true;
   return false;
+}
+
+/* ------------------------------------------ surfaces ridden any way up */
+
+static const lvl_col_t *surface_col(int id, int *part) {
+  if (id < 1) return NULL;
+  int ci = (id - 1) / PARTS;
+  if (ci >= s_lv->n_cols) return NULL;
+  *part = (id - 1) % PARTS;
+  return &s_lv->cols[ci];
+}
+
+bool park_surface_free(int id) {
+  int part;
+  const lvl_col_t *c = surface_col(id, &part);
+  if (!c) return false;
+  if (c->kind == COL_PIPE || c->kind == COL_LOOP) return true;
+  return c->kind == COL_QP && c->shape && part != PART_DECK;
+}
+
+bool park_same_collider(int a, int b) {
+  return a >= 1 && b >= 1 && (a - 1) / PARTS == (b - 1) / PARTS;
+}
+
+float park_surface_bend(int id, vec3_t p, vec3_t dir) {
+  int part;
+  const lvl_col_t *c = surface_col(id, &part);
+  if (!c) return 0.0f;
+  switch (c->kind) {
+    case COL_PIPE: {
+      if (part != PART_TOP) return 0.0f;
+      const lvl_shape_t *e = c->shape;
+      tube_local_t l = tube_local(e, p);
+      float slope, r = pipe_radius(e, l.t < 0.0f ? 0.0f : l.t > e->len ? e->len : l.t,
+                                   &slope);
+      float a = v3_dot(dir, v3(e->dx, e->dy, e->dz));
+      return r > 0.1f ? (1.0f - a * a) / r : 0.0f;
+    }
+    case COL_LOOP: {
+      const lvl_shape_t *e = c->shape;
+      float a = v3_dot(dir, v3(e->dx, e->dy, e->dz));
+      return (1.0f - a * a) / e->r0;
+    }
+    case COL_QP: {
+      if (part != PART_TOP) return 0.0f;
+      lvl_col_t tmp;
+      c = qp_at(c, p, &tmp);
+      float a = c->dir == DIR_S || c->dir == DIR_N ? dir.x : dir.z;
+      return (1.0f - a * a) / c->r;
+    }
+    default:
+      return 0.0f;
+  }
+}
+
+bool park_loop_lane(int id, vec3_t p, vec3_t *axis, vec3_t *around,
+                    float *pitch, float *off) {
+  int part;
+  const lvl_col_t *c = surface_col(id, &part);
+  if (!c || c->kind != COL_LOOP) return false;
+  const lvl_shape_t *e = c->shape;
+  tube_local_t l = tube_local(e, p);
+  if (l.d < 1e-3f) return false;
+  const float a = loop_angle(e, l.q);
+  const vec3_t f = loop_fwd(e);
+  *axis = v3(e->dx, e->dy, e->dz);
+  /* forward round the loop at angle a: f at the bottom, up at the front */
+  *around = v3_add(v3_scale(f, m_cosf(a)), v3(0.0f, m_sinf(a), 0.0f));
+  *pitch = e->offset / (2.0f * M_PI_F * e->r0);
+  *off = l.t - loop_mid(e, a);
+  return true;
 }

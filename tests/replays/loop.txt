@@ -1,0 +1,9 @@
+# The loop (levels/lab.lvl, south strip): from the roll-in's deck, push
+# off, drop in down the 12 m quarter pipe, and go round the radius-3 loop
+# upside down at its top, out along its exit lane. The camera rolls round
+# with the board and comes back level. Golden: tests/golden/loop/.
+start lab:loop
+seed 1
+2 OK down
+40 OK up
+200 end

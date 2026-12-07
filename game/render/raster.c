@@ -86,6 +86,7 @@ static uint8_t s_dither_phase; /* r_camera_t.dither_phase */
 #define DITHER_NONE R_DITHER_ALL
 static uint8_t s_dither = DITHER_NONE;
 static const r_skyline_t *s_sky; /* r_set_skyline */
+static bool s_rolled; /* r_camera_t.up isn't the world's up */
 static float s_light_vis = 1.0f; /* r_set_light_vis */
 static mat4_t s_view;
 static mat4_t s_vp; /* projection * view */
@@ -1665,7 +1666,9 @@ void r_begin(const r_camera_t *cam) {
 
   const float aspect = (float)FB_W / (float)FB_H;
   float fovy = DEG2RAD(cam->fovy_deg);
-  s_view = m4_look_at(cam->eye, cam->target, v3(0.0f, 1.0f, 0.0f));
+  s_rolled = cam->up.x != 0.0f || cam->up.z != 0.0f || cam->up.y < 0.0f;
+  s_view = m4_look_at(cam->eye, cam->target,
+                      s_rolled ? cam->up : v3(0.0f, 1.0f, 0.0f));
   mat4_t proj = m4_perspective(fovy, aspect, cam->near, cam->fog_end);
   s_vp = m4_mul(&proj, &s_view);
   s_tan_y = m_sinf(fovy * 0.5f) / m_cosf(fovy * 0.5f);
@@ -1736,7 +1739,7 @@ void r_set_light_vis(float vis) { s_light_vis = vis; }
 
 /* This frame's sky: the camera's forward and up (world y parts), the sun
  * on screen. */
-static float s_fwd_y, s_up_y;
+static float s_fwd_y, s_up_y, s_right_y;
 static bool s_sky_flat, s_sun_on;
 static float s_sun_x, s_sun_y;
 
@@ -1777,6 +1780,7 @@ static void sky_begin(void) {
   /* s_view's rows are the camera's right, up and back in world space. */
   s_up_y = s_view.m[1][1];
   s_fwd_y = -s_view.m[2][1];
+  s_right_y = s_view.m[0][1];
   s_sky_flat = s_cam.sky_top == s_cam.sky;
   s_sun_on = false;
   s_glint_on = false;
@@ -1791,7 +1795,7 @@ static void sky_begin(void) {
    * (both flattened onto the camera's horizontal plane), toward the
    * sun's colour by sun_haze_k c^6 (narrow: the sun's quarter). */
   const float sl = m_sqrtf(vx * vx + vz * vz);
-  if (s_cam.sun_haze_k > 0.0f && sl > 1e-3f) {
+  if (s_cam.sun_haze_k > 0.0f && sl > 1e-3f && !s_rolled) {
     for (int i = 0; i < FOG_SEGS; i++) {
       const float rx = (2.0f * ((float)i + 0.5f) / (float)FOG_SEGS - 1.0f) * s_tan_x;
       float c = (rx * vx - vz) / (sl * m_sqrtf(1.0f + rx * rx));
@@ -1842,6 +1846,38 @@ static int sky_row_w(int y) {
   if (t > 1.0f) t = 1.0f;
   t = t * (2.0f - t); /* eased: leaves the horizon quickly */
   return (int)(t * 256.0f + 0.5f);
+}
+
+/* Rolled: the gradient's weight at screen column h (-1 .. 1) of row y. */
+static int sky_w_at(int y, float h) {
+  const float v = (1.0f - 2.0f * ((float)y + 0.5f) / (float)FB_H) * s_tan_y;
+  const float u = h * s_tan_x;
+  const float e = (s_fwd_y + v * s_up_y + u * s_right_y) /
+                  m_sqrtf(1.0f + v * v + u * u);
+  float t = e * (1.0f / SKY_TOP_SIN);
+  if (t <= 0.0f) return 0;
+  if (t > 1.0f) t = 1.0f;
+  t = t * (2.0f - t);
+  return (int)(t * 256.0f + 0.5f);
+}
+
+/* Rolled: row y's gradient, from its weight at 8 columns, linear between
+ * them. */
+static void sky_row_rolled(color_t *row, int y) {
+  enum { STEP = FB_W / 8 };
+  int w0 = sky_w_at(y, -1.0f + 1.0f / (float)FB_W);
+  for (int i = 0; i < 8; i++) {
+    const int x0 = i * STEP;
+    const int w1 = sky_w_at(y, -1.0f + 2.0f * ((float)(x0 + STEP) + 0.5f) / (float)FB_W);
+    if (s_sky_flat || w0 == w1) {
+      const color_t c = mix565(s_cam.sky, s_cam.sky_top, w0);
+      for (int x = 0; x < STEP; x++) row[x0 + x] = c;
+    } else {
+      for (int x = 0; x < STEP; x++)
+        row[x0 + x] = mix565(s_cam.sky, s_cam.sky_top, w0 + (w1 - w0) * x / STEP);
+    }
+    w0 = w1;
+  }
 }
 
 color_t r_sky_row(int y) {
@@ -1970,8 +2006,10 @@ static void sky_clear(int y0, int rows) {
       skyline_row(row, y);
       continue;
     }
-    const int w = sky_row_w(y);
-    if (s_fog_hazy && w < 256) {
+    const int w = s_rolled ? 0 : sky_row_w(y);
+    if (s_rolled) {
+      sky_row_rolled(row, y);
+    } else if (s_fog_hazy && w < 256) {
       /* Linear between the columns' middles (8.8 fixed point per
        * channel), flat past the first and last; a plain fill where
        * neighbours agree. */
@@ -2045,7 +2083,8 @@ void r_set_surface_textures(const r_surftex_t *tex, int n) {
   s_n_surftex = tex ? n : 0;
 }
 
-void r_set_skyline(const r_skyline_t *sl) { s_sky = sl; }
+void r_set_skyline(const r_skyline_t *sl) { s_sky = s_rolled ? NULL : sl; }
+bool r_rolled(void) { return s_rolled; }
 
 void r_set_dither(int keep, bool flip) {
   if (keep < 0) keep = 0;

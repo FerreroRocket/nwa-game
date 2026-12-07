@@ -1,0 +1,10 @@
+# The full pipe (levels/lab.lvl, south strip): from its roll-in's deck,
+# push off, drop in, and carve hard up the pipe's wall, over the ceiling
+# upside down and down the other side. Golden: tests/golden/pipe/.
+start lab:pipe
+seed 1
+2 OK down
+30 OK up
+104 RIGHT down
+128 RIGHT up
+200 end

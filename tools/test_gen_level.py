@@ -219,8 +219,12 @@ class Output(unittest.TestCase):
         self.assertIn("const level_t k_level_lab", text)
         self.assertIn("const level_t k_level_city", text)
         lab = levels[0]
-        # The lab reproduces the original hand-written colliders.
-        qp, ledge, rail = lab.cols
+        # The lab reproduces the original hand-written colliders, then
+        # its south strip: a loop, a lofted quarter pipe, roll-ins, a full
+        # pipe.
+        qp, ledge, rail = lab.cols[:3]
+        self.assertEqual([c['kind'] for c in lab.cols[3:]],
+                         [gl.COL_LOOP, gl.COL_QP, gl.COL_QP, gl.COL_PIPE, gl.COL_QP])
         self.assertEqual((qp['a'], qp['b'], qp['c']), (-6.0, -8.0, gl.f32(-9.2)))
         self.assertEqual(ledge['x0'], gl.f32(-4.5 - gl.f32(0.6)))
         self.assertEqual(rail['y1'], gl.f32(0.7))

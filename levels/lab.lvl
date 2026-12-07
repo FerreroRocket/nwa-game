@@ -2,7 +2,7 @@
 # and the replays in tests/replays (they start with `start lab`). It draws
 # the hand-made meshes from game/meshes.c in the original order, and its
 # colliders reproduce the original hand-written ones bit for bit.
-level name=lab bounds=-30,-30,30,30 fog=10,32 ground=none lod=0
+level name=lab bounds=-30,-30,30,90 fog=10,32 ground=none lod=0
 
 # Ground: 12 x 12 blocks of 8 m checker tiles (96 m; the park ends at 30 m).
 checker n=12 size=8
@@ -28,3 +28,23 @@ fly eye=-6,3,-2 look=4,0.7,2
 fly eye=8,2,8 look=-4,0.5,-2
 fly eye=2,4,-12 look=0,1,4
 fly eye=-10,1.5,6 look=6,1,-6
+
+# Surfaces ridden any way up (pipes, loops, lofted ramps), in a strip
+# south of the old park (z 34..60; the old tests and replays stay inside
+# |x|, |z| < 30, so the bounds' south side moved out to make room).
+# The loop: radius 3 m, its bottom at x 0, the entry lane at z 37 heading
+# east, the exit lane 3 m south.
+loop at=0,0,37 fwd=e side=s r=3 width=2.5 offset=3
+# A lofted quarter pipe facing north: a 6 m shallow bank (1.5 m high) at
+# its west end to a 3 m transition with 1 m of vert at its east end.
+loft rect=4,43,28,48 face=n r=6,3 h=1.5,4 mat=ramp
+# Its roll-in: a 12 m quarter pipe facing the loop (drop in from its
+# deck; ~14 m/s at its foot, enough to make the loop with friction).
+qp rect=-30,34.5,-15,39.5 face=e r=12 h=12 mat=ramp
+spawn name=loop at=-28.5,12,37 yaw=-90
+# A full pipe, 34 m along x, radius 2.25 m (10 sides), a flat floor at
+# ground level, open both ends; its own 10 m roll-in at the west end.
+pipe a=-14,2.19,56 b=20,2.19,56 r=2.25 floor=2.19 sides=10 outside=1
+qp rect=-30,53,-15,59 face=e r=10 h=10 mat=ramp
+spawn name=pipe at=-28.5,10,56 yaw=-90
+spawn name=loft at=16,0,38 yaw=180

@@ -39,7 +39,42 @@ typedef enum {
    * to height h above y0 at radius c + (horizontal extent). `dir` is a
    * quadrant mask (1 NE, 2 SE, 4 SW, 8 NW; 15 = all round). */
   COL_CORNER,
+  /* Pipe: the inside of a straight tube along any axis, round (or a
+   * cone: the radius changing along it), ridden all the way round
+   * (lvl_shape_t: axis, radii, an optional flat floor, capped ends).
+   * x0..z1: its footprint (with its shell), y0, y1: its height range. */
+  COL_PIPE,
+  /* Loop: the inside of a horizontal cylinder (lvl_shape_t), ridden once
+   * round in a band that shifts sideways as it goes (from the entry lane
+   * to the exit lane, `offset` over the turn), so the way in and the way
+   * out don't overlap. */
+  COL_LOOP,
 } col_kind_t;
+
+/* lvl_shape_t.flags */
+enum {
+  SHAPE_CAP0 = 1, /* pipe: closed at its start (t = 0) */
+  SHAPE_CAP1 = 2, /* ... at its end (t = len) */
+  SHAPE_FWD_NEG = 4, /* loop: forward is up x axis (else axis x up) */
+};
+
+/* The extra shape of a pipe, a loop or a lofted quarter pipe. */
+typedef struct {
+  float ox, oy, oz; /* pipe: axis start; loop: the axis's point at the
+                       entry lane */
+  float dx, dy, dz; /* unit axis (a loop's is horizontal, pointing from
+                       the entry lane to the exit lane) */
+  float wx, wy, wz; /* pipe: unit "down" square to the axis (toward the
+                       floor) */
+  float len;        /* pipe: axis length */
+  float r0, r1;     /* pipe: radius at the start and the end; loop: r0 */
+  float floor;      /* pipe: a flat floor this far below the axis (along
+                       w), the wall under it cut away; 0: none */
+  float width, offset; /* loop: band width, sideways shift over the turn */
+  float dr, dh;     /* lofted quarter pipe: radius and height change per
+                       metre along it (from its x0 or z0 end) */
+  uint8_t flags;    /* SHAPE_* */
+} lvl_shape_t;
 
 typedef struct {
   uint8_t kind;  /* col_kind_t */
@@ -53,6 +88,9 @@ typedef struct {
                            radius */
   float k;              /* qp: rise per metre along it (from its x0 or z0
                            end): a quarter pipe on a slope; else 0 */
+  const lvl_shape_t *shape; /* pipe, loop: its shape; qp: lofted (its
+                               radius and height change along it), or
+                               NULL */
 } lvl_col_t;
 
 /* Grind segment from a to b. */

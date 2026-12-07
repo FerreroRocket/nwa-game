@@ -77,6 +77,13 @@
 #define SNAP_ABOVE 0.12f
 #define SNAP_BELOW 0.35f
 #define SNAP_MAX_TURN DEG2RAD(40.0f)
+/* Loops (park.h COL_LOOP): the band shifts sideways as it goes round
+ * (entry lane to exit lane). Riding it, the board's sideways speed eases
+ * (over LOOP_LANE_LAG) toward the band's drift, plus LOOP_LANE_K per
+ * second of the distance off the band's middle back toward it: the rider
+ * leans to stay in the band. */
+#define LOOP_LANE_K 1.5f
+#define LOOP_LANE_LAG 0.12f
 #define BOARD_RADIUS 0.3f
 #define STEP_HEIGHT 0.08f
 #define WALL_BOUNCE 0.3f
@@ -453,6 +460,18 @@
 #define CAM_FLIP_SWING DEG2RAD(75.0f)
 #define CAM_FLIP_LAG 0.1f
 #define CAM_FLIP_BACK_LAG 0.3f
+/* Riding a surface any way up (pipes, loops, lofted ramps: park.h
+ * park_surface_free), the camera rolls with the board: its up turns
+ * toward the board's over CAM_UP_LAG, and it moves (over CAM_ROLL_LAG) to
+ * CAM_ROLL_DIST behind along the motion and CAM_ROLL_HEIGHT up the
+ * board's up, looking CAM_LOOK_HEIGHT up it. Off it, both ease back over
+ * CAM_UNROLL_LAG; within CAM_UNROLL_SNAP of level it's level again. */
+#define CAM_UP_LAG 0.05f
+#define CAM_ROLL_LAG 0.2f
+#define CAM_UNROLL_LAG 0.35f
+#define CAM_UNROLL_SNAP DEG2RAD(1.0f)
+#define CAM_ROLL_DIST 3.2f
+#define CAM_ROLL_HEIGHT 1.1f
 /* The sun, low in the west-south-west (golden hour, 22 degrees up): the
  * direction its light travels (need not be unit) and the ambient share of
  * the light (0..1). A surface's colour is its base colour times, per

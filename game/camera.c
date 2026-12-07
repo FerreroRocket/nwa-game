@@ -70,6 +70,54 @@ vec3_t cam_clear_view(vec3_t focus, vec3_t ideal) {
   return clear_view(focus, ideal);
 }
 
+/* clear_view for a rolled camera: the swings turn about `up` and the
+ * raises go along it. */
+static vec3_t clear_view_up(vec3_t focus, vec3_t ideal, vec3_t up) {
+  static const float k_raise[] = {0.0f, 1.5f, 3.0f};
+  float best_d = -1.0f;
+  vec3_t best = ideal;
+  vec3_t off = v3_sub(ideal, focus);
+  for (int swing = 0; swing < 8; swing++) {
+    float a = (float)((swing + 1) / 2) * DEG2RAD(45.0f);
+    if (swing % 2 == 0) a = -a;
+    vec3_t o = v3_rotate(off, up, a);
+    for (unsigned i = 0; i < sizeof k_raise / sizeof k_raise[0]; i++) {
+      vec3_t cand = v3_add(focus, v3_add(o, v3_scale(up, k_raise[i])));
+      float f = clear_fraction(focus, cand);
+      if (f < 0.0f) continue;
+      if (f >= 1.0f && i == 0) return cand;
+      float d = f * v3_length(v3_sub(cand, focus));
+      if (d > best_d + 0.05f) {
+        best_d = d;
+        best = v3_lerp(focus, cand, f);
+      }
+    }
+    if (best_d >= CAM_MIN_DIST) break;
+  }
+  return best;
+}
+
+static bool world_up(vec3_t u) {
+  return u.x == 0.0f && u.y == 1.0f && u.z == 0.0f;
+}
+
+/* Riding any way up: looking along the motion from behind and `up` of
+ * the board, in the board's frame. */
+static void rolled_targets(const chase_cam_t *c, const skater_t *sk,
+                           vec3_t *focus, vec3_t *ideal) {
+  vec3_t dir = v3_sub(sk->vel, v3_scale(c->up, v3_dot(sk->vel, c->up)));
+  float dl = v3_length(dir);
+  if (dl < 0.5f) {
+    vec3_t f = sk->fakie ? v3_scale(sk->fwd, -1.0f) : sk->fwd;
+    dir = v3_sub(f, v3_scale(c->up, v3_dot(f, c->up)));
+    dl = v3_length(dir);
+  }
+  dir = dl > 1e-4f ? v3_scale(dir, 1.0f / dl) : v3(0.0f, 0.0f, -1.0f);
+  *focus = v3_add(sk->pos, v3_scale(c->up, CAM_LOOK_HEIGHT));
+  *ideal = v3_add(v3_sub(*focus, v3_scale(dir, CAM_ROLL_DIST)),
+                  v3_scale(c->up, CAM_ROLL_HEIGHT));
+}
+
 static vec3_t focus_target(const chase_cam_t *c, const skater_t *sk) {
   return v3_add(sk->pos,
                 v3(0.0f, CAM_LOOK_HEIGHT + c->air * CAM_AIR_LOOK_UP, 0.0f));
@@ -97,6 +145,8 @@ void cam_reset(chase_cam_t *c, const skater_t *sk) {
   c->manual_side = 1.0f;
   c->flip = 0.0f;
   c->flip_side = 1.0f;
+  c->roll = 0.0f;
+  c->up = v3(0.0f, 1.0f, 0.0f);
   c->focus = focus_target(c, sk);
   c->ideal = ideal_target(c);
   c->eye = clear_view(c->focus, c->ideal);
@@ -162,11 +212,54 @@ void cam_update(chase_cam_t *c, const skater_t *sk) {
   c->flip += ((flip ? 1.0f : 0.0f) - c->flip) *
              lag_k(flip ? CAM_FLIP_LAG : CAM_FLIP_BACK_LAG);
   c->ride_y += (sk->pos.y - c->ride_y) * lag_k(CAM_HEIGHT_LAG);
-  c->focus = v3_lerp(c->focus, focus_target(c, sk), lag_k(CAM_FOCUS_LAG));
-  c->ideal = v3_lerp(c->ideal, ideal_target(c), lag_k(CAM_POS_LAG));
+  /* Riding any way up: roll with the board. */
+  const bool free = sk->grounded && !skater_bailing(sk) &&
+                    park_surface_free(sk->surface);
+  if (free || c->roll > 0.0f || !world_up(c->up)) {
+    const vec3_t want = free ? sk->up : v3(0.0f, 1.0f, 0.0f);
+    c->roll += ((free ? 1.0f : 0.0f) - c->roll) *
+               lag_k(free ? CAM_ROLL_LAG : CAM_UNROLL_LAG);
+    vec3_t axis = v3_cross(c->up, want);
+    const float s = v3_length(axis), co = v3_dot(c->up, want);
+    if (s > 1e-5f) {
+      const float a = m_atan2f(s, co);
+      c->up = v3_normalize(v3_rotate(c->up, v3_scale(axis, 1.0f / s),
+                                     a * lag_k(free ? CAM_UP_LAG : CAM_UNROLL_LAG)));
+    } else if (co < 0.0f) { /* exactly upside down to it: any way round */
+      vec3_t ax = v3_cross(c->up, v3(1.0f, 0.0f, 0.0f));
+      if (v3_length(ax) < 0.1f) ax = v3_cross(c->up, v3(0.0f, 0.0f, 1.0f));
+      c->up = v3_normalize(v3_rotate(c->up, v3_normalize(ax),
+                                     M_PI_F * lag_k(CAM_UP_LAG)));
+    }
+    if (!free && c->up.y > m_cosf(CAM_UNROLL_SNAP)) c->up = v3(0.0f, 1.0f, 0.0f);
+    if (!free && c->roll < 0.01f && world_up(c->up)) c->roll = 0.0f;
+  }
+  vec3_t focus_t = focus_target(c, sk), rf, ri;
+  if (c->roll > 0.0f) {
+    rolled_targets(c, sk, &rf, &ri);
+    focus_t = v3_lerp(focus_t, rf, c->roll);
+  }
+  c->focus = v3_lerp(c->focus, focus_t, lag_k(CAM_FOCUS_LAG));
+  vec3_t ideal_t = ideal_target(c); /* from the new focus */
+  if (c->roll > 0.0f) ideal_t = v3_lerp(ideal_t, ri, c->roll);
+  c->ideal = v3_lerp(c->ideal, ideal_t, lag_k(CAM_POS_LAG));
+  /* On a surface ridden any way up (a bail against a pipe's wall, say),
+   * the focus above the rider can be through the wall: brought back to
+   * the rider's side of it, or the view would be from outside. */
+  if (park_surface_free(sk->surface) && park_solid(c->focus, CAM_RAY_MARGIN)) {
+    const vec3_t base = v3_add(sk->pos, v3_scale(sk->up, 0.3f));
+    vec3_t ok = base;
+    for (int i = 1; i <= 8; i++) {
+      const vec3_t q = v3_lerp(base, c->focus, (float)i / 8.0f);
+      if (park_solid(q, CAM_RAY_MARGIN)) break;
+      ok = q;
+    }
+    c->focus = ok;
+  }
   /* Ease toward the clear position, so going around an obstacle doesn't
    * pop; but jump straight there if the eased one would be blocked. */
-  vec3_t target = clear_view(c->focus, c->ideal);
+  vec3_t target = world_up(c->up) ? clear_view(c->focus, c->ideal)
+                                  : clear_view_up(c->focus, c->ideal, c->up);
   vec3_t eased = v3_lerp(c->eye, target, lag_k(CAM_EYE_LAG));
   c->eye = clear_fraction(c->focus, eased) >= 1.0f ? eased : target;
 }

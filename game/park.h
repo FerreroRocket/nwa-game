@@ -58,6 +58,8 @@ typedef enum {
   SURFK_SLOPE,
   SURFK_TRANS, /* quarter pipe / bowl transition */
   SURFK_VERT,
+  SURFK_PIPE,  /* inside a pipe: its wall or its floor */
+  SURFK_LOOP,
 } surf_kind_t;
 surf_kind_t park_surface_kind(int id);
 /* Transition radius of a quarter pipe or bowl surface (its transition or
@@ -134,6 +136,24 @@ int park_seg_count(void);
 park_seg_t park_seg(int i);
 /* Segments listed near p (ascending index); returns the count. */
 int park_segs_near(vec3_t p, const uint16_t **idx);
+
+/* Surfaces ridden any way up (pipes, loops, lofted quarter pipes): on
+ * these the board stays on while the curve holds it (skater.c: v^2 x the
+ * bend >= the part of gravity pulling it off), whichever way up it is,
+ * and the camera rolls with it. */
+bool park_surface_free(int id);
+/* True if surface ids a and b are parts of the same collider. */
+bool park_same_collider(int a, int b);
+/* How sharply the surface curves toward the rider at p, moving along
+ * unit dir (1/m: the normal curvature; 0 flat or for anything but a
+ * pipe's wall, a loop or a quarter pipe's transition). */
+float park_surface_bend(int id, vec3_t p, vec3_t dir);
+/* On a loop: its axis (toward the exit lane), the way round at p
+ * (forward), the band's drift along the axis per metre round (pitch)
+ * and how far p is along the axis from the band's middle. False if id
+ * isn't a loop. */
+bool park_loop_lane(int id, vec3_t p, vec3_t *axis, vec3_t *around,
+                    float *pitch, float *off);
 
 /* Collider evaluations so far (for the frame-time cost model). */
 extern uint32_t park_stat_tests;
