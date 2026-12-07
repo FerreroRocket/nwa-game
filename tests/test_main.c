@@ -1714,6 +1714,41 @@ static void test_tubes(void) {
          "bails %u\n", r.max_y, r.min_up_y, m.sk.bails);
   CHECK(r.max_y > 2.5f && m.sk.bails == 0 && m.cam_bad == 0);
 
+  /* Riding along the pipe's side wall (half way up, square to the
+   * floor) without turning: nothing presses the board on (no bend along
+   * the axis, gravity along the wall), so its wheels don't grip and it
+   * slides down the wall (TUBE_GRIP_FULL). Moving up it, it climbs. */
+  for (int k = 0; k < 2; k++) {
+    sim_reset(&m, -8.0f, 56.0f, -0.5f * M_PI_F);
+    m.sk.pos = v3(-8.0f, 2.19f, 56.0f + 2.25f); /* the south wall, axis height */
+    m.sk.up = v3(0.0f, 0.0f, -1.0f);
+    m.sk.fwd = v3(1.0f, 0.0f, 0.0f);
+    m.sk.vel = v3(8.0f, k ? 6.0f : 0.0f, 0.0f);
+    m.sk.surface = SURF_NONE;
+    {
+      park_hit_t hits[PARK_MAX_HITS];
+      int n = park_surfaces(m.sk.pos, hits, PARK_MAX_HITS);
+      for (int i = 0; i < n; i++)
+        if (park_surface_kind(hits[i].id) == SURFK_PIPE &&
+            fabsf(hits[i].dist) < 0.05f && hits[i].normal.z < -0.9f)
+          m.sk.surface = hits[i].id;
+    }
+    CHECK(m.sk.surface != SURF_NONE);
+    float y_lo = m.sk.pos.y, y_hi = m.sk.pos.y;
+    for (int t = 0; t < TICK_HZ / 2; t++) {
+      sim_run(&m, 1.0f / TICK_HZ, inp(false, false, false, false));
+      if (m.sk.pos.y < y_lo) y_lo = m.sk.pos.y;
+      if (m.sk.pos.y > y_hi) y_hi = m.sk.pos.y;
+    }
+    printf("pipe wall, along it at 8 m/s%s: half a second on, from 2.19 m "
+           "down to %.2f, up to %.2f\n", k ? " and up it at 6" : "", y_lo,
+           y_hi);
+    /* slid down (with the old fixed grip it held its height); carried
+     * up by its speed */
+    if (!k) CHECK(y_lo < 1.7f);
+    else CHECK(y_hi > 2.9f);
+  }
+
   /* Quirks: rolling in at 12.5 m/s, pushing all the way to the loop's
    * foot: a rider with 1.5x the push speed holds the speed against the
    * friction (pushing is up to 1.5 x PUSH_MAX_SPEED) and makes it; the
@@ -1799,6 +1834,32 @@ static void test_lab_loops(void) {
            k_runs[k].top, max_x, bails, made ? "made" : "not made");
     CHECK(made == k_runs[k].made);
     if (!k_runs[k].made) CHECK(bails == 1 && top > k_runs[k].top * 0.6f);
+  }
+  /* The full pipe from its roll-in (as tests/replays/pipe.txt): carving
+   * round it costs speed (friction, the load's rolling resistance: no
+   * auto-pump hold); the entry speed and a second, two and three in, each
+   * as the speed it would be at the floor. */
+  {
+    game_init(0);
+    CHECK(game_start_level("lab:pipe"));
+    const skater_t *sk = game_skater();
+    float v_in = 0.0f, v_at[3] = {0};
+    int t_in = -1;
+    for (int t = 0; t < 8 * TICK_HZ; t++) {
+      buttons_t b = t < TICK_HZ / 2 ? BTN_OK : 0;
+      if (t_in >= 0 && t - t_in < 3 * TICK_HZ / 4) b |= BTN_RIGHT;
+      game_update(b);
+      /* the speed it would have at the floor (energy, not height) */
+      const float sp = skater_speed(sk),
+                  vf = sqrtf(sp * sp + 2.0f * GRAVITY * sk->pos.y);
+      if (t_in < 0 && sk->pos.x > -14.0f) t_in = t, v_in = vf;
+      for (int k = 0; k < 3; k++)
+        if (t_in >= 0 && t - t_in == (k + 1) * TICK_HZ) v_at[k] = vf;
+    }
+    printf("full pipe: in at %.1f m/s, then (as if at the floor) %.1f %.1f "
+           "%.1f m/s at 1 2 3 s, "
+           "bails %u\n", v_in, v_at[0], v_at[1], v_at[2], sk->bails);
+    CHECK(v_in > 12.0f && v_at[2] < v_in - 2.0f);
   }
   /* The mini ramp: pushed across from the middle, up one side and the
    * other, at least 1 m up each, no bail. */

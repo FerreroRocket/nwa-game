@@ -1766,3 +1766,16 @@ To do:
 - Flash 1,238,728 B binary (+49.7 KB: the lab is 1776 triangles now);
   RAM unchanged. Not timed: the lab's frame time on the calculator (the
   bench covers the city only).
+- Tube feel (asked for: walls too sticky, too little speed lost). On
+  pipes and loops the wheels' grip follows the load (how hard the surface
+  presses the board, in g: v^2 x bend + gravity into it): full at
+  TUBE_GRIP_FULL (1 g) and above, none at 0, so a slow line high on the
+  wall slides down it (rolling along the pipe's side wall at 8 m/s: 0.8 m
+  down in 0.5 s; it used to hold its height). Rolling resistance is
+  ROLL_DECEL x TUBE_ROLL_PER_G (0.5) per g. The auto-pump's held energy
+  (6 s after a drop-in, meant for quarter pipe passes) now ends on a pipe
+  or loop: it had cancelled every loss there. Lab full pipe from its
+  roll-in: 14.1 m/s in, as if at the floor 11.1 / 10.7 / 10.2 m/s at 1 /
+  2 / 3 s (the hard carve in costs most); one roll over the top, then it
+  runs out and falls. Loops still made from the same roll-ins.
+  Lofted ramps and the rest unchanged (city replays identical).

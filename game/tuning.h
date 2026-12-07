@@ -66,6 +66,14 @@
  * board stops. */
 #define ROLL_DECEL 0.25f
 #define AIR_DRAG 0.004f
+/* On a pipe or a loop the wheels' grip and rolling resistance follow the
+ * load (how hard the surface presses the board, in g: v^2 x the bend +
+ * gravity's push into it): grip is GRIP at TUBE_GRIP_FULL g and above,
+ * less below it, none at 0 (a slow carve high on the wall slides down
+ * it); rolling resistance is ROLL_DECEL x TUBE_ROLL_PER_G per g. The
+ * auto-pump's held energy ends on them. */
+#define TUBE_GRIP_FULL 1.0f
+#define TUBE_ROLL_PER_G 0.5f
 #define STOP_SPEED 0.08f
 
 /* Staying on the surface. Each grounded tick the board snaps to the topmost

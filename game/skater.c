@@ -82,6 +82,21 @@ static bool surface_holds(const park_hit_t *h, vec3_t v) {
   return v3_dot(vt, vt) * bend + GRAVITY * h->normal.y >= 0.0f;
 }
 
+/* How hard the surface presses the board (in g) on a pipe or a loop: what
+ * holds it on, v^2 x the bend plus gravity's push into it. The wheels'
+ * grip and rolling resistance go with it (tuning.h, TUBE_*). 1 anywhere
+ * else (the usual grip and friction). */
+static float tube_load(int id, vec3_t p, vec3_t n, vec3_t v) {
+  surf_kind_t k = park_surface_kind(id);
+  if (k != SURFK_PIPE && k != SURFK_LOOP) return 1.0f;
+  vec3_t vt = v3_sub(v, v3_scale(n, v3_dot(v, n)));
+  float sp = v3_length(vt);
+  float bend = sp > 1e-3f ? park_surface_bend(id, p, v3_scale(vt, 1.0f / sp))
+                          : 0.0f;
+  float g = (sp * sp * bend + GRAVITY * n.y) / GRAVITY;
+  return g > 0.0f ? g : 0.0f;
+}
+
 /* Airborne: a surface the board went through this tick, moving into it.
  * Deeper than one tick of travel means it came in from the side (a wall's
  * job, not a landing). */
@@ -844,6 +859,12 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
    * wheels skid: SLIDE_GRIP, scaled by how far across the board is, slows
    * the whole velocity along its own direction, so the slide holds its
    * line instead of curling round after the board. */
+  /* On a pipe or a loop, how hard the surface presses on the wheels:
+   * the grip (up to its usual, from TUBE_GRIP_FULL g) and the rolling
+   * resistance (TUBE_ROLL_PER_G per g) go with it: at the top of a
+   * slow carve there's little holding the line, at the bottom of a loop
+   * the wheels drag. */
+  const float load = tube_load(sk->surface, sk->pos, n, v);
   float along = v3_dot(v, sk->fwd);
   vec3_t slip = v3_sub(v, v3_scale(sk->fwd, along));
   float slip_speed = v3_length(slip);
@@ -856,11 +877,13 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     slip = v3_scale(slip, k);
   } else {
     float grip = GRIP * dt;
+    if (load != 1.0f) grip *= clampf(load / TUBE_GRIP_FULL, 0.0f, 1.0f);
     slip = slip_speed > grip
                ? v3_scale(slip, (slip_speed - grip) / slip_speed)
                : v3(0.0f, 0.0f, 0.0f);
   }
   float roll = ROLL_DECEL * dt;
+  if (load != 1.0f) roll = ROLL_DECEL * TUBE_ROLL_PER_G * load * dt;
   float abs_along = along < 0.0f ? -along : along;
   abs_along = abs_along > roll ? abs_along - roll : 0.0f;
   along = along < 0.0f ? -abs_along : abs_along;
@@ -935,8 +958,11 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
       }
     }
     /* Auto-pump: through a pass the energy is held (no friction
-     * losses); braking ends that. */
-    if (in.brake) sk->pump_ref_t = -1.0f;
+     * losses); braking ends that, and so does a pipe or a loop (their
+     * friction is real). */
+    if (in.brake || park_surface_kind(h.id) == SURFK_PIPE ||
+        park_surface_kind(h.id) == SURFK_LOOP)
+      sk->pump_ref_t = -1.0f;
     if (sk->pump_ref_t >= 0.0f) {
       float ke = sk->pump_ref_e - GRAVITY * h.point.y;
       if (ke > 0.0f && 0.5f * sp * sp < ke && sp > 0.1f)
