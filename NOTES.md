@@ -1384,6 +1384,18 @@ To do:
 
 ## Known issues / open questions
 
+- Drain and basin (2026-12-07): the corners beside the bell-mouth are a
+  1-5 m wall (the bell's lip above the floor), so an off-axis line out of
+  the full pipe stops dead there; a sloped apron would blend it. A strong
+  drain run carries on up the roll-in onto the rim. Textured surfaces
+  can't go below R_TEX_SHADE0, so tunnels by night are no darker than
+  the streets. The in-play queue peak (1050) is 6 under the headroom
+  check: anything new in view of the funnel's top needs room found. The
+  calculator's fly-through is ~73 s longer and its basin leg is untimed
+  on the device so far. PVS test: crack seams (T-junctions where baked
+  shadows split faces) show in 30 of 3000 views since the east block
+  changed (allowed 1 in 50).
+
 - Lens flare: riding on flat ground the chase camera pitches ~10 deg
   down with a 30 deg half FOV, and the sun is 22 deg up, so it sits just
   above the frame; the flare shows on airs, ramps and slopes, not while
@@ -1703,203 +1715,66 @@ To do:
 - Released as v1.5.1 (2026-12-07): the tower-top skyline fix, tag on
   winding-roads, asset Skate.nwa.
 
-## Loops, tunnels and the spillway (2026-12-07)
-- Phase A (surface-following physics, lab only so far). New colliders
-  (levels/README): `pipe` (COL_PIPE: cylinder or cone
-  on any axis, caps, flat floor cut), `loop` (COL_LOOP: vertical circle,
-  band drifting `offset` sideways from way in to way out), `loft` (COL_QP
-  with a shape: radius and height change along it). Each points at a
-  lvl_shape_t (new last field of lvl_col_t; NULL for the rest).
-- On these (park_surface_free) the board stays on while v^2 x the bend
-  (park_surface_bend) >= the gravity pulling it off, any way up; the 40
-  degree snap limit doesn't apply within the same collider. The same rule
-  stops a landing on a ceiling that can't hold the board (it used to
-  re-land every other tick). A loop steers the board along its band
-  (LOOP_LANE_*) and straightens it out onto the exit lane.
-- Camera: up eases to the board's (CAM_UP_LAG 0.05: at 0.12 it trailed
-  ~40 degrees round a 2.25 m pipe at 13 m/s), CAM_ROLL_* behind along the
-  motion; back to exactly level off them. Rolled, the renderer tilts the
-  view (r_camera_t.up), the sky is the plain gradient (no skyline, haze).
-  On these surfaces the focus is kept on the rider's side of the wall
-  (a bail against a pipe wall used to put the eye outside).
-- Lab south strip (bounds now z -30..90; old tests and replays stay in
-  |x|,|z| < 30): r=3 loop at x 0 z 37 with a 12 m roll-in (spawn
-  `lab:loop`), 34 m r=2.25 full pipe at z 56 with a 10 m roll-in
-  (`lab:pipe`), loft 1.5 -> 4 m high (`lab:loft`). Measured: the loop is
-  made from ~12.5 m/s at its foot (13 m/s 4 m out; lossless 12.1), not
-  from 10.5 (falls off near the top, bails); pushing alone tops out at 8.5
-  m/s (12.75 with a 1.5x push quirk, which then makes it from a 12.5 m/s
-  run-in where the neutral rider doesn't). The pipe's ceiling from ~11
-  m/s across. Unit test test_tubes; replays loop, pipe.
-- ALI STRIKE spot picking was fooled by the new lab layout's random
-  draws: now the rider's way ahead must be flat and clear, and the spot
-  seen also with the rider pushing on and with the camera settled behind.
-- col_wall: walls of solids are ignored more than 1.5 m below their base
-  only underground (for tunnels under buildings).
-- RAM 130,856 B (+36; 216 B free). Flash 1,188,952 B binary. Bench
-  (city unchanged): day worst 31.8 ms, average 24.5 (UP XF RA DE FX PU
-  0.18 7.06 9.22 1.55 0.78 5.70); camcorder worst 32.3, average 25.3;
-  queue peak 917 fly-through, 1050 in play.
-- The lab on the calculator: title menu LAB (between CHALLENGES and
-  FLY-THROUGH TEST) opens the lab's travel list (TEST PARK, LOOP, FULL
-  PIPE, LOFTED RAMP: `area` lines in lab.lvl); BACK returns to the title.
-  In play, TRAVEL in the pause menu switches between them; CHALLENGES is
-  left out of the pause menu in a level with none. The title menu moved
-  up 7 px so its sixth line clears the save line. RAM unchanged; flash
-  +124 B.
-- Pipe camera stays level (2026-12-07, asked for): in a pipe (riding,
-  airborne or bailing within CAM_PIPE_REACH of its axis) the camera
-  doesn't roll; it sits on the axis CAM_PIPE_DIST behind the rider along
-  the pipe, looking at a point CAM_PIPE_LOOK of the way from the rider to
-  the axis, so the far end stays steady and the rider goes round the
-  screen. Loops and lofted ramps still roll. park_pipe_axis.
-- More lab (asked for): small loop r=2 (7 m roll-in, made at ~12 m/s),
-  the r=3 loop again from a 7 m roll-in (~11.9 m/s: rides to the very top,
-  falls, bails: the falling test), big loop r=4.5 (16 m roll-in, ~17.8
-  m/s), a 3 m catch quarter pipe at the end of each exit lane, a mini
-  ramp (two 2.5 m quarter pipes, 4 m flat) west of the loft. Travel list:
-  TEST PARK, LOOP, SMALL LOOP, LOOP, TOO SLOW, BIG LOOP, FULL PIPE,
-  LOFTED RAMP, MINI RAMP. test_lab_loops rides each from its deck through
-  the game; replay loop_slow. Lab bounds unchanged (z to 90).
-- ALI STRIKE: the rider's way ahead is now checked every 0.25 m (it
-  stepped over the lab's 0.2 m rail) and once per pick, not per spot.
-- Flash 1,238,728 B binary (+49.7 KB: the lab is 1776 triangles now);
-  RAM unchanged. Not timed: the lab's frame time on the calculator (the
-  bench covers the city only).
-- Tube feel (asked for: walls too sticky, too little speed lost). On
-  pipes and loops the wheels' grip follows the load (how hard the surface
-  presses the board, in g: v^2 x bend + gravity into it): full at
-  TUBE_GRIP_FULL (1 g) and above, none at 0, so a slow line high on the
-  wall slides down it (rolling along the pipe's side wall at 8 m/s: 0.8 m
-  down in 0.5 s; it used to hold its height). Rolling resistance is
-  ROLL_DECEL x TUBE_ROLL_PER_G (0.5) per g. The auto-pump's held energy
-  (6 s after a drop-in, meant for quarter pipe passes) now ends on a pipe
-  or loop: it had cancelled every loss there. Lab full pipe from its
-  roll-in: 14.1 m/s in, as if at the floor 11.1 / 10.7 / 10.2 m/s at 1 /
-  2 / 3 s (the hard carve in costs most); one roll over the top, then it
-  runs out and falls. Loops still made from the same roll-ins.
-  Lofted ramps and the rest unchanged (city replays identical).
-- Loops no longer centre the rider (asked for). The lane assist (eased
-  sideways speed toward the band's drift plus a pull back to its middle,
-  LOOP_LANE_*, and straightening onto the exit lane) is gone. Instead the
-  band is treated as a helix: the rider's sideways speed against its
-  twist is kept (no force along the axis). Straight in: follows the band,
-  straight out (0.7 m off the middle in, 0.7 m off out). Angled in at 1.2
-  m/s sideways: drifts off the band's edge and falls. The board turns with
-  the twist only, so steering on the loop works.
-- Phase B: the storm drain (city, south of the skatepark; spawn
-  `city:drain`, area STORM DRAIN). A walled trench (pit walls=1, sloping
-  to -5) at x 150..178 -> T1, a 54 m r=2.25 10-sided tunnel falling to
-  -9.75 with a roof grate -> the loop pit (-12, open to the sky: r=2.5
-  striped loop, lift back up) -> T2, 38 m r=2.5 to the outfall pit (-13,
-  quarter pipe, lift). Bounds now x to 320; the park's south fence is
-  split round the trench; three buildings round the pits. One push
-  (0.5..2 s) does the whole run, loop included (test_storm_drain).
-  T1 is ridden up its walls (carving, no floor: pipes take any line).
-- Tunnels (levels/README "Tunnels"): an underground pipe; each open end a
-  mouth on a pit's side (headwall, window in the skirt, gap in the
-  walls); cut into ~12 m chunk pieces; baked light from the mouths and
-  grates (UNDER_*), stains, tide line, a water strip and grate slots,
-  day and night. In a tunnel: no ground (park_surface/park_solid), only
-  the tunnels' shells solid; short dark fog; the rider lit by the
-  tunnel's light (under_light, at least UNDER_RIDER_MIN 0.65), nearly
-  flat (r_scale_light(ka, ks)) so it reads as a lit figure, not a
-  silhouette.
-- Visibility: pvs_under rows for cells a tunnel runs through (the tunnel,
-  and through each mouth the pit's view in its cone); in the normal rows,
-  a tunnel chunk only as deep as a straight line through the mouth gets
-  (and past the far mouth, what's beyond). test_pvs_conservative now
-  counts single crack pixels apart (seams in the ground show a tunnel
-  under them when it's drawn: 15 of 3000 views, 1 px).
-- Frame time: the trench drew its pit's floor and sides under its ramp
-  (now dropped: bury_pits) and an old bush floated over it (removed; the
-  converter now refuses anything standing at ground level over a pit).
-  That view (round bowl looking south-east) was 33.2 ms with the
-  camcorder, over the limit; now the worst frames are where they were.
-- Known: textured surfaces can't go below R_TEX_SHADE0 (0.2), so deep
-  tunnels by night are no darker than the night streets (bluer).
-- RAM 130,862 B (+6 since Phase A; 210 B free). Flash 1,370,652 B
-  binary (+132 KB: the drain's meshes and their night set, the east
-  buildings, the PVS of the wider grid). Bench (the fly path doesn't go
-  underground): day worst 31.8 ms, average 24.5 (UP XF RA DE FX PU 0.18
-  7.07 9.23 1.53 0.78 5.70); camcorder worst 32.3, average 25.3; queue
-  peak 955 fly-through, 1050 in play. Tunnel views draw ~150-700
-  triangles (screenshots).
-- Goldens: drain, drain_night (new); the city's shots moved by a shade
-  step here and there (per-surface tint/grime hashes shift with the new
-  items).
-- Drain redone (asked for: a smoother way in, the loop pit swapped for a
-  wider stretch of tunnel). The trench is now a funnel: its floor falls
-  5 m over 28 m and two lofted banks on that slope (loft rise=, new)
-  grow out of the ground with it, r 7 -> 2.25, so at the headwall the
-  channel is the pipe's lower half and you ride straight in; the line
-  moved to z 45.75 (an earth bank was in the way), the park fence opens
-  at x 140..179. The loop pit, the loop, its lift and spawn are gone:
-  one straight tunnel at 7 %, 2.25 m -> a 6 m cone -> a 24 m chamber of
-  r 3.5 (two grates) -> a cone back -> on to the outfall. Every push
-  (0.5 .. 2 s) runs through to the outfall, no bails.
-- Converter: pipes join end to end (lined up; else an error), the
-  visibility follows a ray through the joined pipes; loft step= (fewer
-  sections: the funnel's at 4 m); bury_pits also drops pit faces behind
-  quarter pipes, lofts and corners; tunnel pieces get a simpler far
-  version. Game: level.h pvs_pit, a row for an eye down in a pit (from
-  above the ground the funnel's cells used to see the whole tunnel);
-  the pipe camera holds a little past a pipe's end (CAM_PIPE_PAST: at a
-  joint the next pipe's surface is picked up just before it, and the
-  camera fell back to the chase camera for a tick, closing in).
-- A box standing on the ground counts as solid all the way down: the
-  park fence started at the headwall and its margin reached into the
-  mouth (the camera closed in on the rider there); it starts 1 m east.
+## Loops, tunnels and the spillway (2026-12-07, done)
+Three phases, all committed on winding-roads (A ffff2c4 and before, B
+aa23188 + ef695a1, C 656c931). What's there now:
 
-- RAM 130,862 B (unchanged). Flash 1,388,868 B binary (+18 KB; now 22
-  64 KiB sectors of the 24 budgeted). Bench: day worst 31.8 ms, average
-  24.5 (UP XF RA DE FX PU 0.18 7.08 9.21 1.53 0.78 5.70); camcorder
-  worst 32.6 (the round bowl looking at the funnel; was 32.3), average
-  25.3; queue peak 987 fly-through, 1050 in play.
-- Phase C: the spillway basin (city, x 270..318 z 8..60, 14.7 m deep,
-  where the east block's south half was; area SPILLWAY, spawns
-  `spillwaytop` (the roll-in's top, the lift's) and `spillway` (floor)).
-  The drain ends in a 14 m bell-mouth (cone r 2.25 -> 5.5) in its west
-  wall, banks (qp r 5) beside it; channel walls lofted r 8.5 / 2.8 m ->
-  r 4.5 / 4.3 m with a shelf; a 26 m full pipe (r 2.25, flat floor,
-  outside drawn) on the floor in line with the drain; a 14.7 m roll-in
-  (r 13) the whole east end; on the apron a stepped block (bank up, 4
-  steps down, rail), a ledge, a manual pad, a drain grate with a rail.
-  Drop-in: ~17 m/s at the foot; a 1/3 s carve in the pipe goes over the
-  top. A strong drain run carries on up the roll-in onto the rim.
-- Challenges (14 now, all proved by tests): DRAIN RUN (new type `reach`:
-  into the basin in 16 s from the funnel: a ~1 s push), OVER THE TOP
-  (new type `carve`: upside down, within ~30 degrees of the top, on a pipe
-  or loop in a zone; replaces "complete the loop", the loop being gone),
-  SPILLWAY SESSION (5,000 in 120 s; the line bot makes it at ~98 s).
-- Fixes found on the way: a pit's wall with a mouth was a box with a gap
-  as wide as the mouth, so off-axis riders went through its corners
-  (below a big pipe's curve) into the ground and fell for ever; the wall
-  is now one box carrying the pipe's shape, open only inside the pipe.
-  A sloping tunnel's end is square to its axis, so at the bottom it
-  stops short of the pit's upright side (r x slope: 0.38 m at the bell):
-  riders fell through there too; every mouth gets a sill (a floor across
-  the wall's thickness, level with the mouth's bottom). The drain test
-  now checks the rider never goes below the basin's floor. ALI STRIKE
-  could pick a spot outside the level's bounds (seen in the lab); the
-  spot must be inside them now. Stairs' colliders start at bottom= (on a
-  pit floor). A pipe standing in a pit is not a tunnel. Replay `start`
-  names up to 31 characters.
-- Frame time: the fly-through now ends with a leg east into the basin
-  (appended: frames 0..4922 unchanged; 7154 frames now). Basin frames
-  (430): average 23.3 ms, worst 27.9 (31.1 with the camcorder), queue at
-  most 708. Whole flight: day worst 31.8 ms (frame 359, as before),
-  average 24.3; camcorder worst 32.3, average 25.2; queue peak 960. In
-  play: queue peak 1050 (the drain funnel's top looking east sees the
-  basin down the straight tunnel; the funnel's lofts went to 5 sections
-  to stay under 1056). RAM 130,862 B (unchanged). Flash 1,434,352 B
-  binary (+45 KB; 22 of the 24 budgeted 64 KiB sectors).
-- PVS test: thin crack lines (one pixel thick, up to 12 long: T-junctions
-  where baked shadows split a facade) count as seams; seam views went
-  from 13 to 30 in 3000 when the east block changed (more culled behind
-  the park's cracks); allowed up to 1 in 50 views now.
-- Known: the corners beside the bell-mouth are a 1-5 m wall (the bell's
-  lip above the floor), so an off-axis line out of the full pipe stops
-  dead there; a sloped apron there would blend it. On the calculator the
-  fly-through is ~73 s longer.
-
+- **Colliders** (levels/README): `pipe` (COL_PIPE: cylinder or cone on
+  any axis, caps, flat floor cut), `loop` (COL_LOOP: vertical circle whose
+  band drifts `offset` sideways), `loft` (COL_QP with a shape: radius,
+  height and with `rise=` its base change along it; `step=` sets its
+  sections). Each points at a lvl_shape_t (last field of lvl_col_t).
+- **Physics:** on these (park_surface_free) the board stays on while v^2
+  x the bend >= the gravity pulling it off, any way up (no 40 degree snap
+  limit within one collider; no landing on a ceiling that can't hold).
+  Grip follows the load (TUBE_GRIP_FULL), rolling resistance
+  TUBE_ROLL_PER_G per g, the auto-pump's held energy ends on a pipe or
+  loop. Loops are helices: the rider's sideways speed against the twist
+  is kept, no centring. Lab full pipe: ceiling from ~11 m/s across; loops
+  made from ~12.5 m/s (r 3).
+- **Camera:** rolls with the board on loops and lofts (CAM_UP_LAG,
+  CAM_ROLL_*), level again off them; in a pipe it stays level on the axis
+  CAM_PIPE_DIST behind (park_pipe_axis; holds CAM_PIPE_PAST past a pipe's
+  end, for joints). Focus kept on the rider's side of a wall.
+- **Lab:** south strip (z to 90): loops r 2 / 3 / 4.5 and a too-slow r 3,
+  each from a roll-in with a catch quarter pipe; 34 m full pipe; lofted
+  ramp; mini ramp. Title menu LAB opens its travel list.
+- **Storm drain (city, area STORM DRAIN, spawn `drain`):** from the park's
+  south side a funnel (floor falls 5 m over 28 m, lofted banks growing out
+  of the ground, r 7 -> 2.25) into one straight 10-sided tunnel at 7 %:
+  r 2.25 -> 6 m cone -> 24 m chamber r 3.5 (two roof grates) -> cone back
+  -> a 14 m bell-mouth (r 2.25 -> 5.5) into the basin. Dim inside: baked
+  light from mouths and grates, stains, water strip; the rider lit by
+  under_light (min UNDER_RIDER_MIN). Any push 0.5..2 s runs through.
+- **Spillway basin (area SPILLWAY, spawns `spillwaytop`, `spillway`):**
+  x 270..318 z 8..60, 14.7 m deep. Bell-mouth in the west wall with banks
+  beside it; channel walls lofted from shallow (r 8.5, 2.8 m) to
+  near-vert (r 4.5, 4.3 m) with a shelf; a 26 m full pipe on the floor;
+  a 14.7 m roll-in across the east end (~17 m/s at its foot; its top is
+  the lift's spawn); apron: stepped block with rail, ledge, manual pad,
+  drain with a rail.
+- **Challenges (14, all proved by tests):** DRAIN RUN (type `reach`: into
+  the basin in 16 s, ~1 s push), OVER THE TOP (type `carve`: upside down
+  near a pipe's top in a zone; stands in for "complete the loop"),
+  SPILLWAY SESSION (5,000 in 120 s).
+- **Tunnels in the converter:** an underground pipe (not one standing in
+  a pit) is cut into ~12 m chunk pieces with a simpler far version; each
+  open end is a mouth on a pit side (headwall; the pit's wall box carries
+  the pipe's shape, open only inside it; a sill under the mouth where a
+  sloping pipe's end falls short of the upright wall) or a joint to a
+  lined-up pipe. In a tunnel only the shells are solid. bury_pits drops
+  pit faces behind ramps; nothing may stand at ground level over a pit.
+- **Visibility:** pvs_under rows for eyes in a tunnel, pvs_pit rows for
+  eyes down in a pit with a mouth; above ground a tunnel is seen as deep
+  as a straight line through its mouth gets, and past its far end.
+- **Figures (2026-12-07):** RAM 130,862 B (210 B under budget). Flash
+  1,434,352 B binary (22 of the 24 budgeted 64 KiB sectors). Fly-through
+  (now 7154 frames, a basin leg appended after frame 4922): day worst
+  31.8 ms (frame 359), average 24.3 (UP XF RA DE FX PU 0.18 7.08 8.99
+  1.53 0.78 5.70); camcorder worst 32.3, average 25.2; queue peak 960.
+  Basin frames: average 23.3, worst 27.9 (31.1 camcorder), queue <= 708.
+  In play: queue peak 1050 of the 1056 headroom (the funnel's top sees
+  the basin down the tunnel).
+- Tests: test_tubes, test_lab_loops, test_storm_drain (never below the
+  basin floor), test_spillway; replays loop, pipe, loop_slow, drain,
+  drain_night, spillway.
