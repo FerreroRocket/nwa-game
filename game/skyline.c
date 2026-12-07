@@ -60,12 +60,15 @@ void skyline_frame(const level_t *lv, const r_camera_t *cam, bool night) {
   s_work = 0;
   if (!lv->n_skylines) return;
   const vec3_t eye = cam->eye;
-  /* Weights: 1 / (d^2 + W0^2)^2, normalised, less SKY_W_MIN. */
+  /* Weights: 1 / (d^2 + W0^2)^2, normalised, less SKY_W_MIN; d counts
+   * height SKY_W_DY times (from high up the view changes faster: a
+   * tower top's panorama, not the ground's below it). */
   int n = lv->n_skylines < SKY_MAX ? lv->n_skylines : SKY_MAX;
   float w[SKY_MAX], sum = 0.0f;
   for (int k = 0; k < n; k++) {
-    const float dx = lv->skylines[k].x - eye.x, dz = lv->skylines[k].z - eye.z;
-    const float q = dx * dx + dz * dz + SKY_W0 * SKY_W0;
+    const float dx = lv->skylines[k].x - eye.x, dz = lv->skylines[k].z - eye.z,
+                dy = (lv->skylines[k].y - eye.y) * SKY_W_DY;
+    const float q = dx * dx + dy * dy + dz * dz + SKY_W0 * SKY_W0;
     w[k] = 1.0f / (q * q);
     sum += w[k];
   }
@@ -94,6 +97,7 @@ void skyline_frame(const level_t *lv, const r_camera_t *cam, bool night) {
   const float t_ground = -eye.y / SKY_GROUND_D;
   const float k_near = 1.0f - SKY_FOG_GAP, k_far = 1.0f - SKY_FAR_GAP;
   const color_t back = night ? lv->back_night : lv->back_day;
+  const color_t gnd = night ? lv->ground_night : lv->ground_day;
 
   for (int x = 0; x < FB_W; x++) {
     const float a = (2.0f * ((float)x + 0.5f) / (float)FB_W - 1.0f) * tan_x;
@@ -106,7 +110,7 @@ void skyline_frame(const level_t *lv, const r_camera_t *cam, bool night) {
     const float fr = ang - (float)i0;
     if (i0 >= SKY_COLS) i0 -= SKY_COLS;
     const int i1 = i0 + 1 < SKY_COLS ? i0 + 1 : 0;
-    float t1 = 0.0f, t2 = 0.0f, cr = 0.0f, cg = 0.0f, cb = 0.0f;
+    float t1 = 0.0f, t2 = 0.0f, tb = 0.0f, cr = 0.0f, cg = 0.0f, cb = 0.0f;
     bool far = false;
     for (int k = 0; k < n; k++) {
       if (w[k] <= 0.0f) continue;
@@ -115,15 +119,17 @@ void skyline_frame(const level_t *lv, const r_camera_t *cam, bool night) {
       /* how much nearer the eye is than the spot, this way */
       const float along = (eye.x - sk->x) * ux + (eye.z - sk->z) * uz;
       const int is[2] = {i0, i1};
-      float tn[2], tf[2];
+      float tn[2], tf[2], tg[2];
       for (int j = 0; j < 2; j++) {
         const int i = is[j];
         if (sk->h[i] == SKY_NONE) {
           tn[j] = t_ground;
+          tg[j] = t_ground;
         } else {
           float d = (float)sk->d[i] * SKY_D - along;
           if (d < SKY_MIN_D) d = SKY_MIN_D;
           tn[j] = ((float)sk->h[i] * 0.1f - eye.y) / d;
+          tg[j] = -eye.y / d; /* its foot: from high up, ground below */
         }
         if (sk->h2[i] == SKY_NONE) {
           tf[j] = -1.0f;
@@ -135,6 +141,7 @@ void skyline_frame(const level_t *lv, const r_camera_t *cam, bool night) {
         }
       }
       t1 += w[k] * (tn[0] + (tn[1] - tn[0]) * fr);
+      tb += w[k] * (tg[0] + (tg[1] - tg[0]) * fr);
       t2 += w[k] * (tf[0] + (tf[1] - tf[0]) * fr);
       const color_t *col = night ? sk->night : sk->day;
       float r0, g0, b0, r1, g1, b1;
@@ -146,13 +153,17 @@ void skyline_frame(const level_t *lv, const r_camera_t *cam, bool night) {
     }
     const int top = row_of(ux, uz, t1, f, u, tan_y);
     const int ground = row_of(ux, uz, t_ground, f, u, tan_y);
-    s_sl.top[x] = (uint8_t)(top < ground ? top : ground);
+    const int t = top < ground ? top : ground;
+    const int b = row_of(ux, uz, tb, f, u, tan_y);
+    s_sl.top[x] = (uint8_t)t;
+    s_sl.base[x] = (uint8_t)(b > t ? b : t);
     s_sl.top2[x] = (uint8_t)(far ? row_of(ux, uz, t2, f, u, tan_y) : FB_H);
     const color_t near = (color_t)(((int)(cr + 0.5f) << 11) |
                                    ((int)(cg + 0.5f) << 5) | (int)(cb + 0.5f));
     const color_t fog = r_fog_at(x);
     s_sl.col[x] = mix(near, fog, k_near);
     s_sl.col2[x] = mix(back, fog, k_far);
+    s_sl.col3[x] = mix(gnd, fog, k_near);
   }
   r_set_skyline(&s_sl);
 }

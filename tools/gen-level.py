@@ -3857,6 +3857,7 @@ def emit_level(lv, out, mesh_names):
     lv.stats.update(lod_tris='/'.join(str(v) for v in lod_tris), groups=len(groups))
     # Skylines: the distant scene round each one.
     sky_rows = []
+    ground = ((0, 0, 0), (0, 0, 0))
     if lv.skylines:
         w = max(ground_acc[0], 1e-9)
         ground = (tuple(int(round(v / w)) for v in ground_acc[1]),
@@ -4090,7 +4091,8 @@ def emit_level(lv, out, mesh_names):
     out.append(f"    {p}_shafts, {len(lv.shafts)},")
     out.append(f"    {p}_shadows, {len(shadow_decals)},")
     out.append(f"    {p}_lamps, {len(lv.lamps)},")
-    out.append(f"    {p}_skylines, {len(sky_rows)}, {rgb565(back_day)}, {rgb565(back_night)}}};")
+    out.append(f"    {p}_skylines, {len(sky_rows)}, {rgb565(back_day)}, {rgb565(back_night)},")
+    out.append(f"    {rgb565(ground[0])}, {rgb565(ground[1])}}};")
 
 
 def lum(c):

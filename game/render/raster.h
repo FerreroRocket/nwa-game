@@ -207,12 +207,13 @@ typedef struct {
 
 /* What shows behind everything, below the sky's horizon and the far
  * skyline: per screen column, the first row of the near layer (top;
- * FB_H: none) in col, and of the far layer (top2) in col2 (the near one
- * wins where both are). Drawn as part of the sky (no depth), so anything
- * drawn covers it. The caller keeps it (static) for the frame. */
+ * FB_H: none) in col, of the far layer (top2) in col2, and of the ground
+ * below the near layer's foot (base >= top) in col3; the lowest layer
+ * wins where they overlap. Drawn as part of the sky (no depth), so
+ * anything drawn covers it. The caller keeps it (static) for the frame. */
 typedef struct {
-  uint8_t top[FB_W], top2[FB_W];
-  color_t col[FB_W], col2[FB_W];
+  uint8_t top[FB_W], top2[FB_W], base[FB_W];
+  color_t col[FB_W], col2[FB_W], col3[FB_W];
 } r_skyline_t;
 
 typedef struct {

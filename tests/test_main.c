@@ -921,8 +921,9 @@ static void test_lod_dither(void) {
 }
 
 /* The skyline (raster.h r_set_skyline): per column, the near layer's
- * colour from its top row down, the far layer's between its own top and
- * that, the sky above; triangles are drawn over it; any band height. */
+ * colour from its top row down to its base, the ground's below that, the
+ * far layer's between its own top and the near one's, the sky above;
+ * triangles are drawn over it; any band height. */
 static void test_skyline_layers(void) {
   static color_t fb[FB_H][FB_W], ref[FB_H][FB_W];
   static r_skyline_t sl;
@@ -931,6 +932,8 @@ static void test_skyline_layers(void) {
     sl.top2[x] = (uint8_t)(x < 80 ? 20 + x % 7 : FB_H);
     sl.col[x] = 0x4208;
     sl.col2[x] = 0x8410;
+    sl.base[x] = (uint8_t)(sl.top[x] + 5 + x % 11);
+    sl.col3[x] = 0x07E0;
   }
   r_camera_t cam = test_camera();
   cam.sky = 0x001F;
@@ -950,6 +953,7 @@ static void test_skyline_layers(void) {
   }
   for (int x = 0; x < FB_W; x++) {
     CHECK(fb[sl.top[x]][x] == 0x4208 && fb[sl.top[x] - 1][x] != 0x4208);
+    CHECK(fb[sl.base[x] - 1][x] == 0x4208 && fb[sl.base[x]][x] == 0x07E0);
     if (x < 80) {
       CHECK(fb[sl.top2[x]][x] == 0x8410);
       CHECK(fb[sl.top2[x] - 1][x] != 0x8410 && fb[sl.top2[x] - 1][x] != 0x4208);
@@ -958,6 +962,7 @@ static void test_skyline_layers(void) {
     }
   }
   CHECK(fb[105][80] == 0xFFE0); /* the triangle over it */
+  CHECK(fb[FB_H - 1][0] == 0x07E0 && fb[FB_H - 1][FB_W - 1] == 0x07E0);
 }
 
 /* Gouraud (per-corner colours, mesh_t.vcol). A wall facing the camera,

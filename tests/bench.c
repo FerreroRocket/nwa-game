@@ -6,7 +6,7 @@
  *                    [--no-adapt] [--oracle FRAME]... [--no-pvs] [--lod K]
  *                    [--no-tex] [--tex-far K] [--slab R] [--mip BIAS DITHER]
  *   build/test/bench [LEVEL] --shimmer [--dump DIR] [--mip BIAS DITHER]
- *   build/test/bench [LEVEL] --shot EX,EY,EZ LX,LY,LZ OUT.ppm [--camcorder] [--night]
+ *   build/test/bench [LEVEL] --shot EX,EY,EZ LX,LY,LZ OUT.ppm [--camcorder] [--night] [--reach K]
  *
  * --no-pvs draws every chunk the frustum lets through; --lod K scales
  * every LOD distance; --no-tex draws every surface flat, --tex-far K
@@ -297,8 +297,8 @@ typedef struct {
 } work_t;
 
 /* The skyline (game/skyline.c), cycle model: per screen column (when the
- * level has panoramas) the ray, its pseudo-angle, three rows projected (a
- * divide each), two colour mixes: ~300 instructions; per column per
+ * level has panoramas) the ray, its pseudo-angle, four rows projected (a
+ * divide each), three colour mixes: ~340 instructions; per column per
  * panorama blended: two columns' heights over their distances (two
  * divides each) and colours unpacked, ~130. Single-precision -Os counts,
  * 1 cycle each; doubled on the calculator below (its tables are in
@@ -306,7 +306,7 @@ typedef struct {
  * instructions). Its rows (raster.c skyline_row): ~4 a pixel checked. */
 static double s_sky_ms; /* the last stages()' skyline share, ms */
 static double sky_cycles(const work_t *w) {
-  return (w->sky_work > 0 ? 300.0 * FB_W : 0.0) + 130.0 * w->sky_work +
+  return (w->sky_work > 0 ? 340.0 * FB_W : 0.0) + 130.0 * w->sky_work +
          4.0 * w->sky_line_px;
 }
 #define SKY_DEVICE_K 2.0
@@ -634,6 +634,10 @@ static void write_ppm(const char *path, color_t fb[FB_H][FB_W]) {
     }
   fclose(o);
 }
+static float s_shot_reach = 1.0f; /* --reach */
+static double s_shot_scale;        /* the device scale, for its estimate */
+static work_t work_of(uint32_t tests);
+static double device_ms(const model_t *m, const work_t *w, double scale);
 static int shot(const char *level, const char *eye, const char *look,
                 const char *out) {
   float e[3], l[3];
@@ -648,11 +652,32 @@ static int shot(const char *level, const char *eye, const char *look,
   game_debug_textures(s_shim_tex);
   game_debug_frame_time(0);
   game_debug_view(e, l);
+  /* --reach auto (0): as the game would settle, each frame's estimate fed
+   * back as its time */
+  if (s_shot_reach <= 0.0f) {
+    s_fx_on = s_camcorder;
+    for (int i = 0; i < 300; i++) {
+      game_render();
+      const work_t w = work_of(0);
+      game_debug_frame_time((int64_t)(device_ms(&k_cycles, &w, s_shot_scale) * 1000.0));
+    }
+    game_debug_frame_time(ADAPT_FAST_US + 1000); /* holds */
+  }
+  /* --reach K: slow frames until the adaptive draw distance is down to K */
+  else if (s_shot_reach < 1.0f) {
+    game_debug_frame_time(ADAPT_SLOW_US + 5000);
+    for (int i = 0; i < 400 && game_debug_reach() > s_shot_reach; i++)
+      game_render();
+    game_debug_frame_time(ADAPT_FAST_US + 1000); /* holds */
+  }
   game_render(); /* twice: lens flares go by the last frame's sun */
   game_render();
   write_ppm(out, s_fb);
-  printf("shot: %u triangles queued of R_MAX_TRIS %d\n",
-         (unsigned)r_stats()->tris_queued, R_MAX_TRIS);
+  const work_t w = work_of(0);
+  printf("shot: %u triangles queued of R_MAX_TRIS %d, estimated N0120 "
+         "frame %.1f ms (render and push, no updates), reach %.0f%%\n",
+         (unsigned)r_stats()->tris_queued, R_MAX_TRIS,
+         device_ms(&k_cycles, &w, s_shot_scale), game_debug_reach() * 100.0f);
   return 0;
 }
 
@@ -735,6 +760,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump = argv[++i];
     else if (!strcmp(argv[i], "--no-adapt")) adapt = false;
     else if (!strcmp(argv[i], "--no-pvs")) pvs = false;
+    else if (!strcmp(argv[i], "--reach") && i + 1 < argc)
+      s_shot_reach = !strcmp(argv[i + 1], "auto") ? 0.0f : (float)atof(argv[i + 1]), i++;
     else if (!strcmp(argv[i], "--no-tex")) tex = false;
     else if (!strcmp(argv[i], "--tex-far") && i + 1 < argc)
       game_debug_tex_far((float)atof(argv[++i]));
@@ -745,7 +772,6 @@ int main(int argc, char **argv) {
     else level = argv[i];
   }
   s_shim_tex = tex;
-  if (shot_args) return shot(level, shot_args[0], shot_args[1], shot_args[2]);
   if (shim) {
     s_shim_tex = tex;
     return shimmer(level, dump);
@@ -765,6 +791,10 @@ int main(int argc, char **argv) {
   then.g_fog = 45;
   double lab_cycles = cycles(&then, &lab);
   double scale = LAB_REN_MS * 1e6 / lab_cycles; /* ns per cycle */
+  if (shot_args) {
+    s_shot_scale = scale;
+    return shot(level, shot_args[0], shot_args[1], shot_args[2]);
+  }
 
   game_init(0);
   game_set_quirks(false); /* neutral riders, as replays */

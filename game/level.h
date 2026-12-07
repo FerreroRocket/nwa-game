@@ -307,11 +307,13 @@ typedef struct {
   uint16_t n_shadows;
   const lvl_lamp_t *lamps;
   uint8_t n_lamps;
-  /* Skylines (none: the fog goes all the way to the sky, as before) and
-   * the far layer's colour by day and by night. */
+  /* Skylines (none: the fog goes all the way to the sky, as before), the
+   * far layer's colour by day and by night, and the ground's beyond the
+   * draw distance (under the near layer's buildings: seen from high up). */
   const lvl_skyline_t *skylines;
   uint8_t n_skylines;
   color_t back_day, back_night;
+  color_t ground_day, ground_night;
 } level_t;
 
 extern const level_t k_level_lab;  /* the test park (tests, replays) */

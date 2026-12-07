@@ -1936,16 +1936,17 @@ bool r_sun_screen(float *sx, float *sy) {
 /* The skyline (r_set_skyline) over row y of the band: below each
  * column's top rows, its layers' colours. */
 static int s_sky_min, s_sky_max; /* the skyline's rows: from its highest
-                                    top, and where every column is near */
+                                    top, and where every column is ground */
 static void skyline_row(color_t *row, int y) {
   const r_skyline_t *sl = s_sky;
   if (y >= s_sky_max) {
-    memcpy(row, sl->col, sizeof sl->col);
+    memcpy(row, sl->col3, sizeof sl->col3);
     return;
   }
   s_stats.sky_line_px += FB_W;
   for (int x = 0; x < FB_W; x++) {
-    if (y >= sl->top[x]) row[x] = sl->col[x];
+    if (y >= sl->base[x]) row[x] = sl->col3[x];
+    else if (y >= sl->top[x]) row[x] = sl->col[x];
     else if (y >= sl->top2[x]) row[x] = sl->col2[x];
   }
 }
@@ -1956,10 +1957,10 @@ static void sky_clear(int y0, int rows) {
     s_sky_min = FB_H;
     s_sky_max = 0;
     for (int x = 0; x < FB_W; x++) {
-      const int t = s_sky->top[x], t2 = s_sky->top2[x];
+      const int t = s_sky->top[x], t2 = s_sky->top2[x], b = s_sky->base[x];
       const int lo = t < t2 ? t : t2;
       if (lo < s_sky_min) s_sky_min = lo;
-      if (t > s_sky_max) s_sky_max = t;
+      if (b > s_sky_max) s_sky_max = b;
     }
   }
   for (int r = 0; r < rows; r++) {

@@ -267,8 +267,8 @@ template) and Epsilon master `ea4d93b`
   puts `.data`, `.bss` and `.heap` in that window and reserves no stack;
   nothing links `malloc`/`_sbrk`, so static data is all the RAM the app
   uses. The check measures `_heap_start - _data_section_start_ram` (padding
-  and unnamed sections included). Static use is 130.3 KB (130,340 B,
-  2026-12-04: the triangle queue 45 KB, the texture cache 25 KB; 732 B
+  and unnamed sections included). Static use is 130.8 KB (130,820 B,
+  2026-12-07: the triangle queue 45 KB, the texture cache 25 KB; 252 B
   under the budget, so find RAM before adding any). The 128 KiB budget
   is deliberately below the measured window (~21 KiB margin) for other
   firmware versions. **To get the real window,** run the app

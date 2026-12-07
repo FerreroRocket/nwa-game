@@ -10,6 +10,7 @@ skyline at=155,0
 skyline at=-80,20
 skyline at=-190,0
 skyline at=-262,-24
+skyline at=-276,-30 y=21.6 near=60
 backdrop dist=300,800 h=15,60
 
 # ------------------------------------------------------------ city plaza

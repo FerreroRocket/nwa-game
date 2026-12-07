@@ -1687,3 +1687,16 @@ To do:
 - Released as v1.5 (2026-12-04): GitHub release, tag on the winding-roads
   branch (main not merged), asset Skate.nwa from `make device`. Includes
   night mode and the prop shadows (both since v1.1).
+- Fixed after v1.5 (2026-12-07, reported from the calculator): from the
+  mega ramp tower top a big streaky plane hid the city, changing as you
+  turned. The panoramas are baked from 2 m up and each column held one
+  silhouette whose colour filled down to the screen's bottom: from 21.6 m
+  that covered the ground under the whole city. Now each column stops at
+  its foot (r_skyline_t base) and hazed ground (level_t ground_day/night)
+  fills below; a 7th panorama at the tower top (y=21.6), and panoramas
+  blend by 3D distance, height counted double (SKY_W_DY); SKY_W_MIN 0.05
+  (was 0.02: fewer blended, the cost back under the limit). RAM +480 B
+  (130,820 B; 252 B free). Bench: day 31.8, camcorder 32.3, night 29.3,
+  night + camcorder 31.5 ms; pops 0. Bench --shot now prints the queue and
+  an estimate; --reach K|auto settles the adaptive distance first (the
+  tower view settles at 60-74%: it's ~27-29 ms at full reach).

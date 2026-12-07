@@ -636,11 +636,13 @@
  * whose near layer is as hazy as that; its far layer (hills beyond the
  * bounds) SKY_FAR_GAP short (less hazy than it should be, or it'd be
  * gone). Panoramas blend by 1 / (d^2 + SKY_W0^2)^2
- * of the eye's distance d from each, less SKY_W_MIN of the total. */
+ * of the eye's distance d from each (height counted SKY_W_DY times),
+ * less SKY_W_MIN of the total. */
 #define SKY_FOG_GAP 0.22f
 #define SKY_FAR_GAP 0.3f
 #define SKY_W0 30.0f
-#define SKY_W_MIN 0.02f
+#define SKY_W_MIN 0.05f
+#define SKY_W_DY 2.0f
 
 /* ------------------------------------------------ Adaptive draw distance */
 /* When a frame (updates + render + push, measured) runs over ADAPT_SLOW_US,
