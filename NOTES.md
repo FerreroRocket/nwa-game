@@ -1740,3 +1740,10 @@ To do:
   (city unchanged): day worst 31.8 ms, average 24.5 (UP XF RA DE FX PU
   0.18 7.06 9.22 1.55 0.78 5.70); camcorder worst 32.3, average 25.3;
   queue peak 917 fly-through, 1050 in play.
+- The lab on the calculator: title menu LAB (between CHALLENGES and
+  FLY-THROUGH TEST) opens the lab's travel list (TEST PARK, LOOP, FULL
+  PIPE, LOFTED RAMP: `area` lines in lab.lvl); BACK returns to the title.
+  In play, TRAVEL in the pause menu switches between them; CHALLENGES is
+  left out of the pause menu in a level with none. The title menu moved
+  up 7 px so its sixth line clears the save line. RAM unchanged; flash
+  +124 B.

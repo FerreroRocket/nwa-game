@@ -383,6 +383,7 @@ static int menu_items(const char *items[], int acts[], int max) {
       items[n++] = "SKATE";
       items[n++] = "CHARACTERS";
       items[n++] = "CHALLENGES";
+      items[n++] = "LAB";
       items[n++] = "FLY-THROUGH TEST";
       items[n++] = "EXIT";
       break;
@@ -393,8 +394,9 @@ static int menu_items(const char *items[], int acts[], int max) {
       acts[n] = ACT_RESTART;
       items[n++] = s.chal.active >= 0 ? "RESTART CHALLENGE" : "RESTART";
       if (s.lv->n_lifts) acts[n] = ACT_TOP, items[n++] = "TELEPORT TO TOP";
-      acts[n] = ACT_CHALLENGES, items[n++] = "CHALLENGES";
-      acts[n] = ACT_TRAVEL, items[n++] = "TRAVEL";
+      if (s.lv->n_challenges)
+        acts[n] = ACT_CHALLENGES, items[n++] = "CHALLENGES";
+      if (s.lv->n_areas) acts[n] = ACT_TRAVEL, items[n++] = "TRAVEL";
       if (s.chal.active >= 0) acts[n] = ACT_END, items[n++] = "END CHALLENGE";
       acts[n] = ACT_NIGHT;
       items[n++] = s.night ? "NIGHT: ON" : "NIGHT: OFF";
@@ -495,6 +497,11 @@ static bool menu_select(void) {
         s.list_parent = MENU_TITLE;
         open_menu(MENU_CHALLENGES);
       } else if (i == 3) {
+        /* The test park (levels/lab.lvl): pick where to start. */
+        start_session(&k_level_lab, 0);
+        s.list_parent = MENU_TITLE;
+        open_menu(MENU_TRAVEL);
+      } else if (i == 4) {
         start_fly(&k_level_city);
       } else {
         return false;
@@ -530,6 +537,7 @@ static bool menu_select(void) {
           open_menu(MENU_CHALLENGES);
           break;
         case ACT_TRAVEL:
+          s.list_parent = MENU_PAUSE;
           open_menu(MENU_TRAVEL);
           break;
         case ACT_END:
@@ -571,6 +579,7 @@ static bool menu_select(void) {
       open_card(CARD_INTRO, i, ST_MENU);
       break;
     case MENU_TRAVEL:
+      s.list_parent = MENU_PAUSE;
       chal_stop(&s.chal);
       move_to_spawn(s.lv->areas[i].spawn);
       s.spawn = s.lv->areas[i].spawn;
@@ -604,6 +613,11 @@ static void menu_back(void) {
       break;
     }
     case MENU_TRAVEL:
+      if (s.list_parent == MENU_TITLE) { /* the title's LAB */
+        quit_to_title();
+        s.cursor = 3;
+        break;
+      }
       open_menu(MENU_PAUSE);
       s.cursor = pause_item(ACT_TRAVEL);
       break;
@@ -2212,7 +2226,7 @@ static void draw_menu(const surface_t *sf) {
   int first = s.cursor - rows + 1 > 0 ? s.cursor - rows + 1 : 0;
   int h = (title[0] ? 10 : 0) + rows * 8 + 6 + (list ? 16 : 0);
   int x = (FB_W - w) / 2;
-  int y = s.menu == MENU_TITLE ? 62 : (FB_H - h) / 2;
+  int y = s.menu == MENU_TITLE ? 55 : (FB_H - h) / 2; /* clear of the save line */
   panel(sf, x, y, w, h);
   int ty = y + 4;
   if (title[0]) {

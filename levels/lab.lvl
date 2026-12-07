@@ -48,3 +48,8 @@ pipe a=-14,2.19,56 b=20,2.19,56 r=2.25 floor=2.19 sides=10 outside=1
 qp rect=-30,53,-15,59 face=e r=10 h=10 mat=ramp
 spawn name=pipe at=-28.5,10,56 yaw=-90
 spawn name=loft at=16,0,38 yaw=180
+# Travel menu (the title's LAB opens it; TRAVEL in the pause menu).
+area id=park name="TEST PARK" spawn=start
+area id=loop name="LOOP" spawn=loop
+area id=pipe name="FULL PIPE" spawn=pipe
+area id=loft name="LOFTED RAMP" spawn=loft

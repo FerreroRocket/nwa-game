@@ -94787,7 +94787,10 @@ static const lvl_skyline_t k_lab_skylines[] = {
     {0}
 };
 static const lvl_area_t k_lab_areas[] = {
-    {0}
+    {"TEST PARK", 0},
+    {"LOOP", 1},
+    {"FULL PIPE", 2},
+    {"LOFTED RAMP", 3},
 };
 static const lvl_gap_t k_lab_gaps[] = {
     {0}
@@ -94837,7 +94840,7 @@ const level_t k_level_lab = {
     8.0f, 8, 15, k_lab_col_start, k_lab_seg_start, k_lab_items,
     k_lab_chunks, 6, k_lab_groups, 6, k_lab_insts,
     NULL, NULL, 0, 0, 0.0f, 0, 0.0f,
-    k_lab_spawns, 4, k_lab_areas, 0,
+    k_lab_spawns, 4, k_lab_areas, 4,
     k_lab_gaps, 0, k_lab_challenges, 0,
     k_lab_zones, 0, k_lab_lifts, 0,
     k_lab_holes, 0,
