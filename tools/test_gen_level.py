@@ -818,6 +818,40 @@ class Tunnels(unittest.TestCase):
         self.assertTrue(any(all(q[0] == 6 for q in pts) for pts in polys))
         self.assertTrue(any(all(q[2] == -3 for q in pts) for pts in polys))
 
+    def test_joined_pipes_are_one_tunnel(self):
+        head = "level name=t bounds=-20,-20,60,20\nspawn name=s at=-10,0,0\n"
+        pit = "pit rect=0,-4,6,3 floor=-7\n"
+        lv = level(pit + "pipe a=6,-4,0 b=20,-4,0 r=2 sides=8\n"
+                   "pipe a=20,-4,0 b=26,-4,0 r=2 r1=3 sides=8\n"
+                   "pipe a=26,-4,0 b=40,-4,0 r=3 sides=8 caps=b\n", head)
+        self.assertEqual(len(lv.mouths), 1)  # the joints are no mouths
+        self.assertEqual(len(lv.joints), 4)
+        sol = gl.Solids(lv)
+        for x in (19.9, 20.1, 25.9, 26.1):  # open across the joints
+            self.assertFalse(sol.solid(x, -4, 0))
+        # out of line, or a different radius at the joint: an error
+        for body in ("pipe a=6,-4,0 b=20,-4,0 r=2 sides=8\n"
+                     "pipe a=20,-4,0 b=30,-4,4 r=2 sides=8 caps=b\n",
+                     "pipe a=6,-4,0 b=20,-4,0 r=2 sides=8\n"
+                     "pipe a=20,-4,0 b=30,-4,0 r=2.5 sides=8 caps=b\n"):
+            with self.assertRaises(gl.LevelError):
+                level(pit + body, head)
+
+    def test_loft_on_a_slope(self):
+        # banks growing out of the ground as a channel sinks: the top
+        # stays at the ground all along
+        lv = level("pit rect=0,-4,10,0 floor=-3\n"
+                   "loft rect=0,-4,10,0 face=s r=4,2 h=0.02,3 base=-0.02 rise=-2.98 "
+                   "walls=none sides=0\n")
+        c = [c for c in lv.cols if c['kind'] == gl.COL_QP][0]
+        self.assertAlmostEqual(c['k'], -0.298, places=5)
+        for a, b, *_ in lv.segs:  # the coping
+            self.assertAlmostEqual(a[1], 0.0, places=4)
+            self.assertAlmostEqual(b[1], 0.0, places=4)
+        # a bank too wide for its footprint, anywhere along it: an error
+        with self.assertRaises(gl.LevelError):
+            level("loft rect=0,-2,10,0 face=s r=8,2 h=0.02,3\n")
+
     def test_tunnel_is_dim_and_lit_by_its_mouth(self):
         lv = level(TUNNEL, "level name=t bounds=-20,-20,40,20\nspawn name=s at=-10,0,0\n")
         n = (0.0, 1.0, 0.0)

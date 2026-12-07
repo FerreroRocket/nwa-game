@@ -1817,9 +1817,9 @@ static void test_tubes(void) {
  * made (over the top, out along the exit lane, no bail); the slow one
  * isn't (comes off near its top and bails). The mini ramp carries a
  * slow rider back and forth. */
-/* The city's storm drain (levels/city.lvl): from the trench, one push
- * down the first tunnel, round the loop in its pit and through the second
- * tunnel to the outfall, whatever the push, no bails; inside a tunnel there's no ground and the tunnel has its own
+/* The city's storm drain (levels/city.lvl): from the park, one push
+ * down the funnel into the tunnel, through its wide chamber and on to the
+ * outfall, whatever the push, no bails; inside a tunnel there's no ground and the tunnel has its own
  * visibility row, which hides most of the city (what's left is straight
  * out of the mouths: up the trench, through the pits), and the park's
  * rows hide the tunnels. */
@@ -1829,27 +1829,27 @@ static void test_storm_drain(void) {
     game_init(0);
     CHECK(game_start_level("city:drain"));
     const skater_t *sk = game_skater();
-    bool under = false;
-    float top = -100.0f, max_x = 0.0f;
+    bool under = false, chamber = false;
+    float max_x = 0.0f;
     for (int t = 0; t < 40 * TICK_HZ && !sk->bails; t++) {
       game_update(t < k_push[k] ? BTN_OK : 0);
       under |= park_underground(sk->pos);
-      if (fabsf(sk->pos.x - 240.0f) < 3.0f && sk->pos.y > top) top = sk->pos.y;
+      chamber |= park_underground(sk->pos) && sk->pos.x > 222.0f && sk->pos.x < 242.0f;
       if (sk->pos.x > max_x) max_x = sk->pos.x;
     }
-    printf("%sstorm drain, %.1f s push: loop up to %.2f m (top -7), out to "
-           "x %.1f, bails %u", k ? ", " : "", k_push[k] / (float)TICK_HZ, top,
-           max_x, sk->bails);
-    CHECK(under && top > -7.3f && max_x > 296.0f && sk->bails == 0);
+    printf("%sstorm drain, %.1f s push: %s the chamber, out to x %.1f, "
+           "bails %u", k ? ", " : "", k_push[k] / (float)TICK_HZ,
+           chamber ? "through" : "not through", max_x, sk->bails);
+    CHECK(under && chamber && max_x > 296.0f && sk->bails == 0);
   }
   printf("\n");
   const level_t *lv = &k_level_city;
   park_set_level(lv);
-  /* in the first tunnel (its axis at x 205: y -6.25): open, no ground */
-  const vec3_t in = v3(205.0f, -6.25f, 45.5f);
+  /* in the first tunnel (its axis at x 205: y -4.64): open, no ground */
+  const vec3_t in = v3(205.0f, -4.64f, 45.75f);
   CHECK(park_underground(in) && !park_solid(in, 0.3f));
-  CHECK(park_solid(v3(205.0f, -0.5f, 45.5f), 0.0f));
-  CHECK(!park_underground(v3(205.0f, 0.5f, 45.5f)));
+  CHECK(park_solid(v3(205.0f, -0.5f, 45.75f), 0.0f));
+  CHECK(!park_underground(v3(205.0f, 0.5f, 45.75f)));
   CHECK(lv->pvs_under != NULL);
   if (!lv->pvs_under) return;
   const int cells = lv->pvs_w * lv->pvs_h;
@@ -3347,13 +3347,13 @@ static void test_pvs_conservative(void) {
       for (int x = 0; x < FB_W; x++) {
         if (with[y][x] == without[y][x]) continue;
         diff++;
-        /* a hairline crack: one pixel unlike all four neighbours, which
-         * are the same in both images */
-        const color_t c = with[y][x];
-        bool crack = y > 0 && y < FB_H - 1 && x > 0 && x < FB_W - 1;
+        /* a hairline crack: one changed pixel, its neighbours the same
+         * in both images */
+        bool crack = true;
         for (int d = 0; crack && d < 4; d++) {
           const int ny = y + (d == 0) - (d == 1), nx = x + (d == 2) - (d == 3);
-          crack = with[ny][nx] != c && with[ny][nx] == without[ny][nx];
+          if (ny >= 0 && ny < FB_H && nx >= 0 && nx < FB_W)
+            crack = with[ny][nx] == without[ny][nx];
         }
         cracks += crack;
       }
@@ -4750,8 +4750,8 @@ static void test_play_queue_headroom(void) {
  * pause menu's TELEPORT TO TOP goes to the first one's at once. */
 static void test_lift_and_teleport(void) {
   const level_t *lv = &k_level_city;
-  /* the mega ramp, the launch, the arch pipe; the storm drain's pits */
-  CHECK(lv->n_lifts == 5);
+  /* the mega ramp, the launch, the arch pipe; the storm drain's outfall */
+  CHECK(lv->n_lifts == 4);
   for (int li = 0; li < lv->n_lifts; li++) {
     const lvl_lift_t *l = &lv->lifts[li];
     const lvl_spawn_t *top = &lv->spawns[l->spawn];

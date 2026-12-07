@@ -214,10 +214,12 @@ void cam_update(chase_cam_t *c, const skater_t *sk) {
              lag_k(flip ? CAM_FLIP_LAG : CAM_FLIP_BACK_LAG);
   c->ride_y += (sk->pos.y - c->ride_y) * lag_k(CAM_HEIGHT_LAG);
   /* In a pipe (riding it, falling in it, bailing in it): the camera
-   * stays level, on the pipe's axis behind the rider (pipe_targets). */
+   * stays level, on the pipe's axis behind the rider (pipe_targets). A
+   * little past its end counts (where pipes join, the next one's surface
+   * is picked up just before it starts). */
   vec3_t pa, pd;
   const bool in_pipe = park_pipe_axis(sk->surface, sk->pos, &pa, &pd) &&
-                       absf(v3_dot(v3_sub(sk->pos, pa), pd)) < 0.01f &&
+                       absf(v3_dot(v3_sub(sk->pos, pa), pd)) < CAM_PIPE_PAST &&
                        v3_length(v3_sub(sk->pos, pa)) < CAM_PIPE_REACH;
   /* Riding anything else any way up (a loop, a lofted ramp): roll with
    * the board. */

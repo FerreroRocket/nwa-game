@@ -1828,3 +1828,31 @@ To do:
 - Goldens: drain, drain_night (new); the city's shots moved by a shade
   step here and there (per-surface tint/grime hashes shift with the new
   items).
+- Drain redone (asked for: a smoother way in, the loop pit swapped for a
+  wider stretch of tunnel). The trench is now a funnel: its floor falls
+  5 m over 28 m and two lofted banks on that slope (loft rise=, new)
+  grow out of the ground with it, r 7 -> 2.25, so at the headwall the
+  channel is the pipe's lower half and you ride straight in; the line
+  moved to z 45.75 (an earth bank was in the way), the park fence opens
+  at x 140..179. The loop pit, the loop, its lift and spawn are gone:
+  one straight tunnel at 7 %, 2.25 m -> a 6 m cone -> a 24 m chamber of
+  r 3.5 (two grates) -> a cone back -> on to the outfall. Every push
+  (0.5 .. 2 s) runs through to the outfall, no bails.
+- Converter: pipes join end to end (lined up; else an error), the
+  visibility follows a ray through the joined pipes; loft step= (fewer
+  sections: the funnel's at 4 m); bury_pits also drops pit faces behind
+  quarter pipes, lofts and corners; tunnel pieces get a simpler far
+  version. Game: level.h pvs_pit, a row for an eye down in a pit (from
+  above the ground the funnel's cells used to see the whole tunnel);
+  the pipe camera holds a little past a pipe's end (CAM_PIPE_PAST: at a
+  joint the next pipe's surface is picked up just before it, and the
+  camera fell back to the chase camera for a tick, closing in).
+- A box standing on the ground counts as solid all the way down: the
+  park fence started at the headwall and its margin reached into the
+  mouth (the camera closed in on the rider there); it starts 1 m east.
+
+- RAM 130,862 B (unchanged). Flash 1,388,868 B binary (+18 KB; now 22
+  64 KiB sectors of the 24 budgeted). Bench: day worst 31.8 ms, average
+  24.5 (UP XF RA DE FX PU 0.18 7.08 9.21 1.53 0.78 5.70); camcorder
+  worst 32.6 (the round bowl looking at the funnel; was 32.3), average
+  25.3; queue peak 987 fly-through, 1050 in play.

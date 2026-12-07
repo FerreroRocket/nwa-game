@@ -16,7 +16,7 @@ errors.
 | `box` | rect, `top base=0 mat grind= walls= draw=1` | solid with a flat top. `grind=nesw`/`all`: grindable top edges. `walls=`: sides that block (default all). Where a slope's top edge lies on a side at the box's top height, that stretch is no wall (you ride up onto it); the generator does this. |
 | `slope` | rect, `y=low,high up=dir mat grind= walls=` | planar wedge rising toward `up`: banks, kickers, hubbas (`grind=` edges follow the slope). |
 | `qp` | rect, `face=dir r= h=r base=0 mat deckmat walls= sides=1 sag=0.03 rise=0` | quarter pipe whose riding surface faces `face`; foot on that edge of the rect, deck behind. `h<r`: part of the arc (a kicker); `h>r`: adds vert. Its coping is a lip segment. `rise=`: on a slope, its base rising that much from the x0/z0 end to the other (pair it with a `slope` for the flat between two walls). `sag=`: a coarser mesh (max gap to the true arc). |
-| `loft` | rect, `face=dir r=r0,r1 h=h0,h1 base=0 mat deckmat sides` | lofted quarter pipe: like `qp`, but its radius and height go from r0/h0 at the x0/z0 end to r1/h1 at the other (shallow bank to near-vert). Ridden any way up (the board stays on while the curve holds it). |
+| `loft` | rect, `face=dir r=r0,r1 h=h0,h1 base=0 rise=0 step=2 mat deckmat sides` | lofted quarter pipe: like `qp`, but its radius and height go from r0/h0 at the x0/z0 end to r1/h1 at the other (shallow bank to near-vert); `rise=`: its base rising that much along it (negative: down into a pit, e.g. banks that grow out of the ground as a channel sinks); `step=`: metres between its cross-sections (more: fewer triangles, for gentle changes). Ridden any way up (the board stays on while the curve holds it). |
 | `pipe` | `a=x,y,z b=x,y,z r= r1=r floor= sides=10 caps= outside=0 grates= mat capmat` | the inside of a pipe (cylinder, or a cone to `r1`) along a..b (any axis); `floor=`: a flat floor that far below the axis; `caps=a`/`b`/`ab`: closed ends; `outside=1`: draw its outside too. Ridden any way up; its 1 m shell is solid. A pipe wholly under the ground is a **tunnel** (below). `grates=`: tunnels only, distances along it (m) of a grate in the roof letting light in. |
 | `loop` | `at=x,y,z fwd=dir side=dir r= width=2.5 offset= stripe=yellow` | a vertical loop: `at` the floor under its bottom on the way in, entered heading `fwd`; `stripe=`: its edges' material; the band drifts `offset` toward `side` on the way round, so the way out runs beside the way in. Ridden any way up. |
 | `corner` | `at=cx,cz r0= r= h= quad=ne/se/sw/nw/all base deck=1 mat sag=0.03` | bowl corner: the transition swept round a vertical axis, flat inside radius `r0`, with a deck out to the square. |
@@ -105,13 +105,20 @@ complementary pixels (no blending), moving with the camcorder's grain.
 **Tunnels.** A `pipe` wholly below the ground (its top under y = 0) is a
 storm drain: inside it there's no ground (the game and the converter
 treat a point in a tunnel as open even under y = 0, and only the tunnels'
-shells as solid there, not what stands on the ground above). Each open
-end must be a **mouth**: on a side of a `pit`, its axis square to that
-side, running away from the pit, wholly under the ground and not below
-the pit's floor (errors otherwise). The pit's side gets a window there
+shells as solid there, not what stands on the ground above). Tunnels
+**join** end to end: two pipes' open ends at the same point, lined up
+(one axis, the same radius there and the same `sides`; else an error),
+are one tunnel; a cone between two radii makes it widen or narrow. Every
+other open end must be a **mouth**: on a side of a `pit`, its axis square
+to that side, running away from the pit, wholly under the ground and not
+below the pit's floor (errors otherwise). A ramp or banks into the pit
+(a `slope`, `qp` or `loft` with `rise=` down to the floor, its foot on
+the mouth's bottom) make the way in; the pit's faces they hide aren't
+drawn, and nothing may stand at ground level over a pit (an error). The pit's side gets a window there
 and a headwall round the opening. Tunnels are cut into pieces of about
-12 m (`UNDER_PIECE`), each its own render chunk; a grate must not
-straddle two (an error: move it). Their colour is baked from the
+12 m (`UNDER_PIECE`), each its own render chunk (and a simpler version,
+one row along it, far off); a grate must not straddle two (an error:
+move it). Their colour is baked from the
 openings, not the sun: a little light everywhere (`UNDER_AMB`) plus each
 mouth's and grate's falling off with distance (`UNDER_MOUTH`,
 `UNDER_GRATE`), by day and by night; walls get water stains and a tide
@@ -125,4 +132,7 @@ Visibility: tunnel chunks get their own rows (`pvs_under`, per cell that
 a tunnel runs through), solved by the converter: from inside a tunnel
 you see that tunnel and, out of its mouths, what the pit sees in the
 cone through the mouth; from above the ground a tunnel is seen only
-through its mouth, as deep as a straight line through the mouth gets.
+through its mouth, as deep as a straight line through the mouth gets
+(through joined pipes too). Cells over a pit with a mouth get a row of
+their own for an eye down in the pit (`pvs_pit`), which can see further
+down the tunnel than one above the ground.

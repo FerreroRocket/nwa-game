@@ -483,6 +483,8 @@
 #define CAM_PIPE_RAISE 0.3f
 #define CAM_PIPE_LOOK 0.55f
 #define CAM_PIPE_REACH 4.0f
+/* ... and a rider up to this far past the pipe's end (m) */
+#define CAM_PIPE_PAST 0.5f
 
 /* Tunnels (underground pipes, tools/gen-level.py under_light): the eye
  * in one sees a short dark fog (the sky only through the mouths); the

@@ -1081,6 +1081,10 @@ static const uint8_t *pvs_row(const level_t *lv, vec3_t eye) {
     return lv->pvs +
            (2 * lv->pvs_w * lv->pvs_h + lv->pvs_under[cell]) * lv->pvs_stride;
   }
+  if (eye.y < 0.0f && lv->pvs_pit && lv->pvs_pit[cell] != 255 &&
+      park_in_hole(eye)) /* down in a pit: what's seen down its tunnels */
+    return lv->pvs +
+           (2 * lv->pvs_w * lv->pvs_h + lv->pvs_pit[cell]) * lv->pvs_stride;
   const float ceil = (float)lv->pvs_ceil[cell];
   if (eye.y <= ceil) return lv->pvs + cell * lv->pvs_stride;
   if (eye.y <= ceil + lv->pvs_hi) /* the high tier */

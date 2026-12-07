@@ -320,13 +320,18 @@ typedef struct {
    * the grid, every chunk may be seen. NULL: none. Underground (the eye
    * below the ground, not in a hole: in a tunnel), cell's row is
    * pvs[(2 * pvs_w * pvs_h + pvs_under[cell]) * pvs_stride ..]; 255 (or
-   * pvs_under NULL): every chunk. */
+   * pvs_under NULL): every chunk. Down in a pit (the eye below the
+   * ground, in a hole) where pvs_pit[cell] isn't 255, the row is
+   * pvs[(2 * pvs_w * pvs_h + pvs_pit[cell]) * pvs_stride ..] (what's seen
+   * down a tunnel from there; the cell's own row is for eyes above the
+   * ground); else the cell's row. */
   const uint8_t *pvs, *pvs_ceil;
   uint16_t pvs_w, pvs_h;
   float pvs_cell;
   uint16_t pvs_stride;
   float pvs_hi;
   const uint8_t *pvs_under;
+  const uint8_t *pvs_pit;
   const lvl_spawn_t *spawns;
   uint8_t n_spawns;
   const lvl_area_t *areas;
