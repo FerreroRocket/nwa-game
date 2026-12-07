@@ -1700,3 +1700,5 @@ To do:
   night + camcorder 31.5 ms; pops 0. Bench --shot now prints the queue and
   an estimate; --reach K|auto settles the adaptive distance first (the
   tower view settles at 60-74%: it's ~27-29 ms at full reach).
+- Released as v1.5.1 (2026-12-07): the tower-top skyline fix, tag on
+  winding-roads, asset Skate.nwa.
