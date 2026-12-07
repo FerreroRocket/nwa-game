@@ -1793,5 +1793,11 @@ aa23188 + ef695a1, C 656c931). What's there now:
   D1-D5 with gaps onto landing tables, gated spillway), made by the
   scripts beside them (route.py holds the geometry; ballistics.py the
   drop-in speeds from tuning.h's roll and drag).
+- Plan v3 (owner's corrections): every gap is before the channel (tower
+  on the apron, rim kicker, gap over the grass hill, raised landing down
+  into the channel); D5 is a double drop (flat deck over grass onto a
+  35 deg ramp, step-down lip, 7.6 m drop onto a 50 deg landing); a yard
+  road beside the drain yard links the plaza to the rim road (the east
+  block narrows to x 17).
 - Owner (2026-12-07): about 2.5 MiB of flash is usable on their
   calculator, so the flash budget can rise for the valley.
