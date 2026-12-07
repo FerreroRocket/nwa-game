@@ -1,0 +1,9 @@
+# The lab's r=3 loop from a roll-in too low to make it (levels/lab.lvl,
+# spawn loopslow): push off the 7 m deck, drop in, ride up the loop at
+# ~12 m/s (it takes ~12.5), come off near the top, fall and bail.
+# Golden: tests/golden/loop_slow/.
+start lab:loopslow
+seed 1
+2 OK down
+17 OK up
+170 end

@@ -48,8 +48,35 @@ pipe a=-14,2.19,56 b=20,2.19,56 r=2.25 floor=2.19 sides=10 outside=1
 qp rect=-30,53,-15,59 face=e r=10 h=10 mat=ramp
 spawn name=pipe at=-28.5,10,56 yaw=-90
 spawn name=loft at=16,0,38 yaw=180
+# More loops, z 61..90, each heading east from a roll-in's deck (spawn
+# on it) and ending in a small quarter pipe that sends you back:
+# a small loop (r 2) its roll-in makes; the r 3 loop again from a roll-in
+# too low to make it (you come off near the top: the falling test); a
+# big loop (r 4.5) from a 16 m roll-in.
+qp rect=-30,61.5,-20,66.5 face=e r=7 h=7 mat=ramp
+loop at=-6,0,64 fwd=e side=s r=2 width=2 offset=2.5
+qp rect=26,64.5,30,68.5 face=w r=3 h=3 mat=ramp
+spawn name=loopsmall at=-28.5,7,64 yaw=-90
+qp rect=-30,71.5,-20,76.5 face=e r=7 h=7 mat=ramp
+loop at=-6,0,74 fwd=e side=s r=3 width=2.5 offset=3
+qp rect=26,75,30,79 face=w r=3 h=3 mat=ramp
+spawn name=loopslow at=-28.5,7,74 yaw=-90
+qp rect=-30,81.5,-11,86.5 face=e r=16 h=16 mat=ramp
+loop at=2,0,84 fwd=e side=s r=4.5 width=2.5 offset=3.5
+qp rect=26,85.5,30,89.5 face=w r=3 h=3 mat=ramp
+spawn name=loopbig at=-28.5,16,84 yaw=-90
+# A mini ramp for slow riding: two 2.5 m quarter pipes 4 m apart (flat
+# between), along x, west of the loft.
+qp rect=-30,41,-17,44 face=s r=2.5 h=2.5 mat=ramp
+qp rect=-30,48,-17,51 face=n r=2.5 h=2.5 mat=ramp
+spawn name=mini at=-23.5,0,46 yaw=-90
+
 # Travel menu (the title's LAB opens it; TRAVEL in the pause menu).
 area id=park name="TEST PARK" spawn=start
 area id=loop name="LOOP" spawn=loop
+area id=loopsmall name="SMALL LOOP" spawn=loopsmall
+area id=loopslow name="LOOP, TOO SLOW" spawn=loopslow
+area id=loopbig name="BIG LOOP" spawn=loopbig
 area id=pipe name="FULL PIPE" spawn=pipe
 area id=loft name="LOFTED RAMP" spawn=loft
+area id=mini name="MINI RAMP" spawn=mini

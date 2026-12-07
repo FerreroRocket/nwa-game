@@ -10,6 +10,7 @@ static float clampf(float v, float lo, float hi) {
 }
 
 /* Camera heading (yaw) that looks along horizontal direction (x, z). */
+static float absf(float v) { return v < 0.0f ? -v : v; }
 static float yaw_of(float x, float z) { return m_atan2f(-x, -z); }
 
 /* How far along from -> to (0..1) the camera can go: the line of sight
@@ -212,8 +213,15 @@ void cam_update(chase_cam_t *c, const skater_t *sk) {
   c->flip += ((flip ? 1.0f : 0.0f) - c->flip) *
              lag_k(flip ? CAM_FLIP_LAG : CAM_FLIP_BACK_LAG);
   c->ride_y += (sk->pos.y - c->ride_y) * lag_k(CAM_HEIGHT_LAG);
-  /* Riding any way up: roll with the board. */
-  const bool free = sk->grounded && !skater_bailing(sk) &&
+  /* In a pipe (riding it, falling in it, bailing in it): the camera
+   * stays level, on the pipe's axis behind the rider (pipe_targets). */
+  vec3_t pa, pd;
+  const bool in_pipe = park_pipe_axis(sk->surface, sk->pos, &pa, &pd) &&
+                       absf(v3_dot(v3_sub(sk->pos, pa), pd)) < 0.01f &&
+                       v3_length(v3_sub(sk->pos, pa)) < CAM_PIPE_REACH;
+  /* Riding anything else any way up (a loop, a lofted ramp): roll with
+   * the board. */
+  const bool free = sk->grounded && !skater_bailing(sk) && !in_pipe &&
                     park_surface_free(sk->surface);
   if (free || c->roll > 0.0f || !world_up(c->up)) {
     const vec3_t want = free ? sk->up : v3(0.0f, 1.0f, 0.0f);
@@ -234,14 +242,25 @@ void cam_update(chase_cam_t *c, const skater_t *sk) {
     if (!free && c->up.y > m_cosf(CAM_UNROLL_SNAP)) c->up = v3(0.0f, 1.0f, 0.0f);
     if (!free && c->roll < 0.01f && world_up(c->up)) c->roll = 0.0f;
   }
-  vec3_t focus_t = focus_target(c, sk), rf, ri;
+  vec3_t focus_t = focus_target(c, sk), rf, ri = {0.0f, 0.0f, 0.0f};
   if (c->roll > 0.0f) {
     rolled_targets(c, sk, &rf, &ri);
     focus_t = v3_lerp(focus_t, rf, c->roll);
   }
+  if (in_pipe) {
+    /* the way along the pipe the rider goes; slow along it, the side the
+     * camera is on now */
+    float va = v3_dot(sk->vel, pd);
+    if (absf(va) < 1.0f) va = v3_dot(v3_sub(c->focus, c->eye), pd);
+    const vec3_t back = va >= 0.0f ? v3_scale(pd, -1.0f) : pd;
+    focus_t = v3_lerp(sk->pos, pa, CAM_PIPE_LOOK);
+    ri = v3_add(v3_add(pa, v3_scale(back, CAM_PIPE_DIST)),
+                v3(0.0f, CAM_PIPE_RAISE, 0.0f));
+  }
   c->focus = v3_lerp(c->focus, focus_t, lag_k(CAM_FOCUS_LAG));
   vec3_t ideal_t = ideal_target(c); /* from the new focus */
-  if (c->roll > 0.0f) ideal_t = v3_lerp(ideal_t, ri, c->roll);
+  if (in_pipe) ideal_t = ri;
+  else if (c->roll > 0.0f) ideal_t = v3_lerp(ideal_t, ri, c->roll);
   c->ideal = v3_lerp(c->ideal, ideal_t, lag_k(CAM_POS_LAG));
   /* On a surface ridden any way up (a bail against a pipe's wall, say),
    * the focus above the rider can be through the wall: brought back to

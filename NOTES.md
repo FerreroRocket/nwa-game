@@ -1747,3 +1747,22 @@ To do:
   left out of the pause menu in a level with none. The title menu moved
   up 7 px so its sixth line clears the save line. RAM unchanged; flash
   +124 B.
+- Pipe camera stays level (2026-12-07, asked for): in a pipe (riding,
+  airborne or bailing within CAM_PIPE_REACH of its axis) the camera
+  doesn't roll; it sits on the axis CAM_PIPE_DIST behind the rider along
+  the pipe, looking at a point CAM_PIPE_LOOK of the way from the rider to
+  the axis, so the far end stays steady and the rider goes round the
+  screen. Loops and lofted ramps still roll. park_pipe_axis.
+- More lab (asked for): small loop r=2 (7 m roll-in, made at ~12 m/s),
+  the r=3 loop again from a 7 m roll-in (~11.9 m/s: rides to the very top,
+  falls, bails: the falling test), big loop r=4.5 (16 m roll-in, ~17.8
+  m/s), a 3 m catch quarter pipe at the end of each exit lane, a mini
+  ramp (two 2.5 m quarter pipes, 4 m flat) west of the loft. Travel list:
+  TEST PARK, LOOP, SMALL LOOP, LOOP, TOO SLOW, BIG LOOP, FULL PIPE,
+  LOFTED RAMP, MINI RAMP. test_lab_loops rides each from its deck through
+  the game; replay loop_slow. Lab bounds unchanged (z to 90).
+- ALI STRIKE: the rider's way ahead is now checked every 0.25 m (it
+  stepped over the lab's 0.2 m rail) and once per pick, not per spot.
+- Flash 1,238,728 B binary (+49.7 KB: the lab is 1776 triangles now);
+  RAM unchanged. Not timed: the lab's frame time on the calculator (the
+  bench covers the city only).

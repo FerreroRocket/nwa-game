@@ -959,6 +959,19 @@ bool park_surface_free(int id) {
   return c->kind == COL_QP && c->shape && part != PART_DECK;
 }
 
+bool park_pipe_axis(int id, vec3_t p, vec3_t *on_axis, vec3_t *dir) {
+  int part;
+  const lvl_col_t *c = surface_col(id, &part);
+  if (!c || c->kind != COL_PIPE) return false;
+  const lvl_shape_t *e = c->shape;
+  float t = tube_local(e, p).t;
+  if (t < 0.0f) t = 0.0f;
+  if (t > e->len) t = e->len;
+  *dir = v3(e->dx, e->dy, e->dz);
+  *on_axis = v3_add(v3(e->ox, e->oy, e->oz), v3_scale(*dir, t));
+  return true;
+}
+
 bool park_same_collider(int a, int b) {
   return a >= 1 && b >= 1 && (a - 1) / PARTS == (b - 1) / PARTS;
 }

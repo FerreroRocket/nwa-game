@@ -201,6 +201,25 @@ static bool seen(vec3_t c, vec3_t eye, vec3_t look) {
          clear_line(eye, hi);
 }
 
+/* The rider's way on flat and clear (rolling straight on, as foreseen:
+ * not up a ramp, into a rail and off somewhere else), every 0.25 m (a
+ * rail is 0.2 m across), out to twice the fall's travel (pushing
+ * faster). The same for every spot: pick checks it once. */
+static bool way_clear(const skater_t *sk) {
+  const vec3_t to = ahead(sk, 2.0f * STRIKE_FALL_TIME);
+  const float len = m_sqrtf(to.x * to.x + to.z * to.z);
+  int n = (int)(len / 0.25f) + 1;
+  if (n > 64) n = 64;
+  for (int i = 0; i <= n; i++) {
+    const vec3_t q = v3_add(sk->pos, v3_scale(to, (float)i / (float)n));
+    float yq;
+    if (!flat_at(q.x, q.z, sk->pos.y, &yq) || absf(yq - sk->pos.y) > 0.02f ||
+        park_solid(v3(q.x, yq + 0.4f, q.z), 0.3f))
+      return false;
+  }
+  return true;
+}
+
 bool strike_spot_ok(vec3_t c, const strike_in_t *in, float *y) {
   const skater_t *sk = in->sk;
   /* Out of the way of the rider rolling on, through the fall and as
@@ -212,16 +231,6 @@ bool strike_spot_ok(vec3_t c, const strike_in_t *in, float *y) {
   if (seg_dist(c, sk->pos, far) < STRIKE_BEHIND_CLEAR) return false;
   if (!spot_flat(c, sk->pos.y, y)) return false;
   c.y = *y;
-  /* The rider's way there and on flat too (rolling straight on, as
-   * foreseen: not up a ramp and off somewhere else). */
-  for (int i = 0; i <= 8; i++) { /* and on, for pushing faster */
-    const float t = STRIKE_FALL_TIME * (i ? 0.25f * (float)i : 0.05f);
-    const vec3_t q = v3_add(sk->pos, ahead(sk, t));
-    float yq;
-    if (!flat_at(q.x, q.z, sk->pos.y, &yq) || absf(yq - sk->pos.y) > 0.02f ||
-        park_solid(v3(q.x, yq + 0.4f, q.z), 0.3f))
-      return false;
-  }
   /* In view now (the shadow) and at impact, the camera having moved
    * with the rider: rolling on as now, or pushing on (speeding up by a
    * push's mean, PUSH_ACCEL x PUSH_TIME a PUSH_CYCLE, to the most a push
@@ -261,6 +270,7 @@ static bool pick(const strike_in_t *in) {
   f.y = 0.0f;
   f = v3_length(f) > 1e-3f ? v3_normalize(f) : sk->fwd;
   const vec3_t at = v3_add(sk->pos, ahead(sk, STRIKE_FALL_TIME));
+  if (!way_clear(sk)) return false;
   for (int k = 0; k < STRIKE_TRIES; k++) {
     const float a = (rnd01() * 2.0f - 1.0f) * STRIKE_SPREAD;
     const float d = STRIKE_DIST_MIN + (STRIKE_DIST_MAX - STRIKE_DIST_MIN) * rnd01();

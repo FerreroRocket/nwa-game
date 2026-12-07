@@ -1695,8 +1695,9 @@ static void test_tubes(void) {
   r = tube_run(&m, 1.5f, inp(false, false, false, false));
   printf("pipe: across at 11.5 m/s: up to %.2f m (ceiling 4.44), board up.y "
          "down to %.2f, bails %u\n", r.max_y, r.min_up_y, m.sk.bails);
+  /* ... the camera level all the way (it stays on the pipe's axis) */
   CHECK(m.sk.bails == 0 && r.max_y > 4.3f && r.min_up_y < -0.95f &&
-        !r.detached && m.cam_bad == 0 && r.cam_min_up < -0.5f);
+        !r.detached && m.cam_bad == 0 && r.cam_min_up == 1.0f);
   /* Slower, it comes off the wall short of the ceiling. */
   sim_reset(&m, -8.0f, 56.0f, -0.5f * M_PI_F);
   m.sk.vel = v3(5.0f, 0.0f, 8.5f);
@@ -1755,6 +1756,68 @@ static void test_tubes(void) {
                  m.sk.bails == 0 && m.sk.pos.z < 43.0f);
     else CHECK(aired && r.max_y > 1.5f);
   }
+}
+
+/* The lab's loops from their roll-ins, played through the game: push
+ * off the deck for half a second, then coast. The small and big loops are
+ * made (over the top, out along the exit lane, no bail); the slow one
+ * isn't (comes off near its top and bails). The mini ramp carries a
+ * slow rider back and forth. */
+static void test_lab_loops(void) {
+  static const struct {
+    const char *spawn;
+    float x, top; /* the loop's middle (x) and top (y) */
+    float out_x; /* past this, along the exit lane: made */
+    bool made;
+  } k_runs[] = {{"lab:loopsmall", -6.0f, 4.0f, 0.0f, true},
+                {"lab:loopslow", -6.0f, 6.0f, 0.0f, false},
+                {"lab:loopbig", 2.0f, 9.0f, 10.0f, true},
+                {"lab:loop", 0.0f, 6.0f, 6.0f, true}};
+  for (int k = 0; k < 4; k++) {
+    game_init(0);
+    CHECK(game_start_level(k_runs[k].spawn));
+    const skater_t *sk = game_skater();
+    const float z0 = sk->pos.z;
+    float top = 0.0f, foot_v = 0.0f, max_x = -100.0f;
+    uint32_t bails = 0;
+    for (int t = 0; t < 10 * TICK_HZ; t++) {
+      game_update(t < TICK_HZ / 2 ? BTN_OK : 0);
+      if (sk->pos.x > -12.0f && sk->pos.x < -8.0f && sk->pos.y < 0.01f)
+        foot_v = skater_speed(sk);
+      if (fabsf(sk->pos.x - k_runs[k].x) < 0.6f * k_runs[k].top &&
+          sk->pos.y > top)
+        top = sk->pos.y;
+      if (sk->pos.z > z0 + 1.5f && sk->pos.y < 0.5f && sk->pos.x > max_x)
+        max_x = sk->pos.x;
+      bails = sk->bails;
+      if (bails) break;
+    }
+    const bool made = bails == 0 && top > k_runs[k].top - 0.2f &&
+                      max_x > k_runs[k].out_x;
+    printf("%s: %.1f m/s on the flat, up to %.2f m (top %.1f), out to x "
+           "%.1f, bails %u: %s\n", k_runs[k].spawn, foot_v, top,
+           k_runs[k].top, max_x, bails, made ? "made" : "not made");
+    CHECK(made == k_runs[k].made);
+    if (!k_runs[k].made) CHECK(bails == 1 && top > k_runs[k].top * 0.6f);
+  }
+  /* The mini ramp: pushed across from the middle, up one side and the
+   * other, at least 1 m up each, no bail. */
+  game_init(0);
+  CHECK(game_start_level("lab:mini"));
+  const skater_t *sk = game_skater();
+  float lo = 0.0f, hi = 0.0f;
+  for (int t = 0; t < 6 * TICK_HZ; t++) {
+    game_update(0);
+    if (t == 0) { /* face +z, rolling at 6 m/s */
+      game_debug_place(sk->pos.x, 0.0f, sk->pos.z, M_PI_F);
+      ((skater_t *)sk)->vel = v3(0.0f, 0.0f, 6.0f);
+    }
+    if (sk->pos.z < 46.0f && sk->pos.y > lo) lo = sk->pos.y;
+    if (sk->pos.z > 46.0f && sk->pos.y > hi) hi = sk->pos.y;
+  }
+  printf("mini ramp: up to %.2f m (north) %.2f m (south), bails %u\n", lo,
+         hi, sk->bails);
+  CHECK(lo > 1.0f && hi > 1.0f && sk->bails == 0);
 }
 
 /* Pushing builds speed up to the cap, friction slows a coasting board, and
@@ -6921,6 +6984,7 @@ int main(int argc, char **argv) {
   s_only = argc > 1 ? argv[1] : NULL;
   RUN(test_upscale);
   RUN(test_tubes);
+  RUN(test_lab_loops);
   RUN(test_characters);
   RUN(test_character_data);
   RUN(test_quirks_option);

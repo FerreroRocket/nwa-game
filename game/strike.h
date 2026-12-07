@@ -87,7 +87,8 @@ const strike_t *strike_state(void);
 /* Next due wait (s) from the random state, for tests of the rate. */
 float strike_draw_wait(void);
 /* Whether c (on the ground near the rider) would do as a landing spot
- * now, and its height (tests; the game picks with it). */
+ * now, and its height (the game picks with it, having first checked
+ * the rider's way ahead is flat and clear). */
 bool strike_spot_ok(vec3_t c, const strike_in_t *in, float *y);
 /* Where the skydiver's head is now, for tests (false: none). */
 bool strike_figure_at(vec3_t *p);

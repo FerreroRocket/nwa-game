@@ -155,6 +155,11 @@ float park_surface_bend(int id, vec3_t p, vec3_t dir);
 bool park_loop_lane(int id, vec3_t p, vec3_t *axis, vec3_t *around,
                     float *pitch, float *off);
 
+/* In a pipe (surface id its wall or floor): the point on its axis level
+ * with p (held within its length) and the axis's unit direction (a to b).
+ * False if id isn't a pipe's. */
+bool park_pipe_axis(int id, vec3_t p, vec3_t *on_axis, vec3_t *dir);
+
 /* Collider evaluations so far (for the frame-time cost model). */
 extern uint32_t park_stat_tests;
 

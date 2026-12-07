@@ -472,6 +472,16 @@
 #define CAM_UNROLL_SNAP DEG2RAD(1.0f)
 #define CAM_ROLL_DIST 3.2f
 #define CAM_ROLL_HEIGHT 1.1f
+/* In a pipe the camera doesn't roll: level, on the pipe's axis
+ * CAM_PIPE_DIST behind the rider along it and CAM_PIPE_RAISE above it,
+ * looking at the point CAM_PIPE_LOOK of the way from the rider to the
+ * axis (the pipe ahead stays steady in view), while the
+ * rider is within CAM_PIPE_REACH of the axis (riding, in the air or
+ * bailing in it). */
+#define CAM_PIPE_DIST 4.0f
+#define CAM_PIPE_RAISE 0.3f
+#define CAM_PIPE_LOOK 0.55f
+#define CAM_PIPE_REACH 4.0f
 /* The sun, low in the west-south-west (golden hour, 22 degrees up): the
  * direction its light travels (need not be unit) and the ambient share of
  * the light (0..1). A surface's colour is its base colour times, per
