@@ -1778,3 +1778,15 @@ aa23188 + ef695a1, C 656c931). What's there now:
 - Tests: test_tubes, test_lab_loops, test_storm_drain (never below the
   basin floor), test_spillway; replays loop, pipe, loop_slow, drain,
   drain_night, spillway.
+
+## Spillway valley redo (2026-12-07, planning)
+- Fixed: the "black lines into the sky" over the spillway basin were rail
+  posts (steprail, drainrail): 10 cm boxes from y = 0 down to rails 13-14 m
+  down in the pit. Posts now stand on what's under them (gen-level.py
+  post_foot); converter test test_rail_posts_stand_on_what_is_under_them.
+  The basin's own geometry (lofts, pipe) had no degenerate triangles.
+- Plan awaiting approval: replace the basin and the park-side drain with a
+  plaza funnel -> bent tunnel (loop chamber, full pipe) -> 300 m downhill
+  valley south of the plaza, ridden along curved "framed" colliders.
+  Plan sheets (gitignored): captures/valley-plan/plan_map.png,
+  plan_profile.png, made by the scripts beside them.
