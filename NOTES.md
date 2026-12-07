@@ -1789,4 +1789,9 @@ aa23188 + ef695a1, C 656c931). What's there now:
   plaza funnel -> bent tunnel (loop chamber, full pipe) -> 300 m downhill
   valley south of the plaza, ridden along curved "framed" colliders.
   Plan sheets (gitignored): captures/valley-plan/plan_map.png,
-  plan_profile.png, made by the scripts beside them.
+  plan_profile.png, plan_details.png (v2: drain yard, drop-in paths
+  D1-D5 with gaps onto landing tables, gated spillway), made by the
+  scripts beside them (route.py holds the geometry; ballistics.py the
+  drop-in speeds from tuning.h's roll and drag).
+- Owner (2026-12-07): about 2.5 MiB of flash is usable on their
+  calculator, so the flash budget can rise for the valley.
