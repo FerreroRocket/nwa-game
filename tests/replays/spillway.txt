@@ -1,0 +1,10 @@
+# The spillway basin (levels/city.lvl): drop in from the roll-in's top
+# (the lift's spawn), carve the full pipe over the top (RIGHT for 1/3 s),
+# back down the far wall and out across the basin onto the south bank.
+# Golden: tests/golden/spillway/.
+start city:spillwaytop
+0 OK down
+5 OK up
+106 RIGHT down
+116 RIGHT up
+600 end

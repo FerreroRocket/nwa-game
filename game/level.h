@@ -190,6 +190,9 @@ typedef enum {
   CH_GRIND, /* grind segment `seg` from end to end */
   CH_COMBO, /* land one combo worth `target` points */
   CH_GAP,   /* clear gap `gap` */
+  CH_REACH, /* get to gap `gap`'s landing area (riding or not) */
+  CH_CARVE, /* ride a pipe or loop upside down in gap `gap`'s landing
+               area */
 } ch_kind_t;
 
 /* Special trick values for CH_TRICK. */

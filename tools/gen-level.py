@@ -96,7 +96,8 @@ UNDER_GRATE = (0.6, 0.12, 3.5)  # a grate's in the roof
 UNDER_MAX = 1.1              # the most light a tunnel surface takes
 VECS = {'n': (0.0, 0.0, -1.0), 'e': (1.0, 0.0, 0.0), 's': (0.0, 0.0, 1.0),
         'w': (-1.0, 0.0, 0.0)}
-CH_KINDS = {'score': 0, 'trick': 1, 'grind': 2, 'combo': 3, 'gap': 4}
+CH_KINDS = {'score': 0, 'trick': 1, 'grind': 2, 'combo': 3, 'gap': 4, 'reach': 5,
+            'carve': 6}
 
 # Materials: (top, side) colours, RGB888. All original, plain colours.
 MATS = {
@@ -937,17 +938,21 @@ class Level:
             for k, (bx0, bx1, bz0, bz1) in sides.items():
                 along_x = k in 'ns'
                 lo, hi = (bx0, bx1) if along_x else (bz0, bz1)
-                spans = [(lo, hi)]
-                for g0, g1 in pit['gaps'][k]:
-                    spans = [piece for a, b in spans
-                             for piece in ((a, min(b, g0)), (max(a, g1), b)) if piece[1] - piece[0] > 0.05]
-                for a, b in spans:
+                # A wall with a mouth in it is solid but for the pipe's
+                # opening (the box carries the pipe's shape: its hole);
+                # with more than one, cut half way between them.
+                ms = sorted(pit['gaps'][k], key=lambda g: g[0])
+                cuts = [lo] + [(ms[i][1] + ms[i + 1][0]) / 2 for i in range(len(ms) - 1)] + [hi]
+                spans = [(cuts[i], cuts[i + 1], ms[i][2] if ms else None)
+                         for i in range(len(cuts) - 1)]
+                for a, b, shape in spans:
+                    extra = dict(shape=shape) if shape else {}
                     if along_x:
                         self.add_col(kind=COL_BOX, dir=0, walls=15, x0=a, z0=bz0, x1=b, z1=bz1,
-                                     y0=fl - 1.0, y1=0.0, occ=False)
+                                     y0=fl - 1.0, y1=0.0, occ=False, **extra)
                     else:
                         self.add_col(kind=COL_BOX, dir=0, walls=15, x0=bx0, z0=a, x1=bx1, z1=b,
-                                     y0=fl - 1.0, y1=0.0, occ=False)
+                                     y0=fl - 1.0, y1=0.0, occ=False, **extra)
 
     def cut_mouth(self, pp, pit, side, E, D, r, t):
         e = pp['shape']
@@ -995,7 +1000,17 @@ class Level:
         n_face = tuple(-x for x in D)
         for tri in ring_fill(rect, [to2(q) for q in inner], to2(E)):
             m.tri(*(to3(*q) for q in tri), n_face, mat)
-        pit['gaps'][side].append((E[A] - r, E[A] + r))
+        pit['gaps'][side].append((E[A] - r, E[A] + r, e))
+        # The sill: the pipe's end is square to its axis, the pit's side
+        # upright, so on a sloping tunnel the bottom stops short of the side
+        # (r x the slope); a floor across the wall's thickness, level with
+        # the mouth's bottom, closes the gap (no walls: ridden over).
+        sx = (E[X], E[X] + (1.0 if D[X] > 0 else -1.0))
+        lo, hi = min(sx), max(sx)
+        box = dict(x0=lo, x1=hi, z0=E[A] - r, z1=E[A] + r) if X == 0 else \
+            dict(x0=E[A] - r, x1=E[A] + r, z0=lo, z1=hi)
+        self.add_col(kind=COL_BOX, dir=0, walls=0, y0=fl - 1.0, y1=f32(E[1] - r), occ=False,
+                     **box)
         self.mouths.append((E, D, r, pit, pp, t))
         g = tuple(E[i] - D[i] * 1.0 for i in range(3))
         self.glows.append(g + UNDER_MOUTH)
@@ -1308,7 +1323,10 @@ class Level:
         self.add_col(kind=COL_PIPE, dir=0, walls=0, x0=lo[0], z0=lo[2], x1=hi[0],
                      z1=hi[2], y0=lo[1], y1=hi[1] - PIPE_SHELL, shape=shape)
         kv = 2.0 / (1.0 + math.cos(math.pi / sides))
-        under = max(a[1], b[1]) + max(r0, r1) * kv <= 0.01
+        # wholly under the ground, and not standing in a pit (a basin's)
+        under = (max(a[1], b[1]) + max(r0, r1) * kv <= 0.01 and
+                 not any(all(h[0] < p[0] < h[2] and h[1] < p[2] < h[3] for p in (a, b))
+                         for h in self.holes))
         if under and outside:
             raise LevelError(f"line {it.line}: an underground pipe has no outside to draw")
         for g in grates:
@@ -1481,7 +1499,7 @@ class Level:
                 a0 = x0 + k * L if down == 'e' else x1 - (k + 1) * L
                 bx0, bx1, bz0, bz1 = a0, a0 + L, z0, z1
             self.add_col(kind=COL_BOX, dir=0, walls=15, x0=bx0, z0=bz0,
-                         x1=bx1, z1=bz1, y0=0.0, y1=hk)
+                         x1=bx1, z1=bz1, y0=min(0.0, bottom), y1=hk)
             # Drawn: the tread, its riser (down to the next tread, or the
             # bottom), and both side profiles down to the ground. Faces
             # hidden by the neighbouring steps aren't drawn.
@@ -1890,8 +1908,8 @@ class Level:
             kind = c['type']
             if kind in ('trick',) and c['trick'] is None:
                 raise LevelError(f"line {line}: a trick challenge needs trick=")
-            if kind in ('gap',) and gap < 0:
-                raise LevelError(f"line {line}: a gap challenge needs gap=")
+            if kind in ('gap', 'reach', 'carve') and gap < 0:
+                raise LevelError(f"line {line}: a {kind} challenge needs gap=")
             if kind == 'grind' and seg < 0:
                 raise LevelError(f"line {line}: a grind challenge needs rail=")
             if kind in ('score', 'combo') and c['target'] <= 0:
@@ -2589,11 +2607,21 @@ def in_tube(cols, p, m=0.0):
     return False
 
 
+def box_hole(e, p, slack=0.0):
+    """In the opening a pipe's mouth makes through a pit's wall: within
+    the pipe's radius (at its nearest point along it) of its axis."""
+    t, q, dd = tube_local(e, p)
+    t = min(max(t, 0.0), e['len'])
+    return dd < e['r0'] + (e['r1'] - e['r0']) * t / e['len'] + slack
+
+
 def col_solid(c, x, y, z):
     kind = c['kind']
     if not (c['x0'] < x < c['x1'] and c['z0'] < z < c['z1']):
         return False
     if kind == COL_BOX:
+        if c.get('shape') and box_hole(c['shape'], (x, y, z)):
+            return False  # a pit's wall: the tunnel's mouth through it
         return y < c['y1'] and (c['y0'] <= 0 or y > c['y0'])
     if kind == COL_SLOPE:
         t = {0: (c['z1'] - z) / (c['z1'] - c['z0']), 2: (z - c['z0']) / (c['z1'] - c['z0']),
@@ -3116,7 +3144,7 @@ def night_mesh(mesh, light):
 # sun onto it: a convex polygon, exact for a convex caster.
 SHADOW_MIN_AREA = 0.01  # m^2: shadows overlapping a polygon less are ignored
 SHADOW_CELL = 4.0       # m: caster grid
-SHADOW_LOW = -12.0      # m: lowest receiver (shadows are swept down to it)
+SHADOW_LOW = -16.0      # m: lowest receiver (shadows are swept down to it)
 SHADOW_KINDS = ('box', 'building', 'slope', 'stairs', 'qp', 'loft', 'corner', 'pit',
                 'lamp', 'rail', 'bench', 'tree', 'bush', 'sign')
 SHADOW_DARK_TILE = 36.0  # m^2: ground tiles this big wholly in shadow are baked
@@ -4097,7 +4125,7 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
                         pit_eyes += [q for q in
                                      ((ax0 + (ax1 - ax0) * a / 4, y, az0 + (az1 - az0) * b / 4)
                                       for a in range(5) for b in range(5)
-                                      for y in (fl + 0.3, fl + 1.5, fl * 0.6, fl * 0.3, -0.3))
+                                      for y in (fl + 0.3, fl + 1.5, fl * 0.6, fl * 0.3, -0.3, -0.02))
                                      if not solids.solid(*q)]
             seen = seen_by(eyes, cx0, cz0)
             # (beyond a tunnel's far end: what's seen from there, any chunk)

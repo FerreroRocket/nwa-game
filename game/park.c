@@ -216,6 +216,17 @@ static bool pipe_inside(const lvl_col_t *c, vec3_t p, float m) {
   return true;
 }
 
+/* A pit's wall with a tunnel's mouth through it (a box carrying the
+ * pipe's shape): open within the pipe's radius (at its nearest point along
+ * it) plus slack of its axis. */
+static bool box_hole(const lvl_col_t *c, vec3_t p, float slack) {
+  const lvl_shape_t *e = c->shape;
+  tube_local_t l = tube_local(e, p);
+  const float t = l.t < 0.0f ? 0.0f : l.t > e->len ? e->len : l.t;
+  float slope;
+  return l.d < pipe_radius(e, t, &slope) + slack;
+}
+
 /* A loop's open space: inside its circle (it stands in a room). */
 static bool loop_inside(const lvl_col_t *c, vec3_t p, float m) {
   const lvl_shape_t *e = c->shape;
@@ -532,6 +543,8 @@ static bool col_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float r,
       if (p->y >= c->y1 - STEP_HEIGHT) return false;
       if (c->y0 > 0.0f && p->y < c->y0 - 1.5f) return false;
       if (!in_rect(*p, gx0, gx1, gz0, gz1)) return false;
+      /* through a tunnel's mouth (riding on its surface: a little out) */
+      if (c->shape && box_hole(c, *p, 0.1f + r)) return false;
       push_out(p, v, gx0, gx1, gz0, gz1, c->walls, bounce);
       return true;
     case COL_SLOPE: {
@@ -870,6 +883,7 @@ static bool col_solid(const lvl_col_t *c, vec3_t p, float m) {
   c = qp_at(c, p, &tmp);
   switch (c->kind) {
     case COL_BOX:
+      if (c->shape && box_hole(c, p, -m)) return false; /* a mouth */
       return p.x > c->x0 - m && p.x < c->x1 + m && p.z > c->z0 - m &&
              p.z < c->z1 + m && p.y < c->y1 + m &&
              (c->y0 <= 0.0f || p.y > c->y0 - m);

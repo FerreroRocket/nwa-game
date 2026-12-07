@@ -41,7 +41,7 @@ typedef struct {
 typedef struct {
   uint32_t seed;
   bool has_seed;
-  char start[16]; /* level to start in ("" = the title screen) */
+  char start[32]; /* level to start in ("" = the title screen) */
   replay_event_t *events;
   size_t n_events;
   uint32_t total_frames;

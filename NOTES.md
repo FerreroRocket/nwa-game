@@ -1856,3 +1856,50 @@ To do:
   24.5 (UP XF RA DE FX PU 0.18 7.08 9.21 1.53 0.78 5.70); camcorder
   worst 32.6 (the round bowl looking at the funnel; was 32.3), average
   25.3; queue peak 987 fly-through, 1050 in play.
+- Phase C: the spillway basin (city, x 270..318 z 8..60, 14.7 m deep,
+  where the east block's south half was; area SPILLWAY, spawns
+  `spillwaytop` (the roll-in's top, the lift's) and `spillway` (floor)).
+  The drain ends in a 14 m bell-mouth (cone r 2.25 -> 5.5) in its west
+  wall, banks (qp r 5) beside it; channel walls lofted r 8.5 / 2.8 m ->
+  r 4.5 / 4.3 m with a shelf; a 26 m full pipe (r 2.25, flat floor,
+  outside drawn) on the floor in line with the drain; a 14.7 m roll-in
+  (r 13) the whole east end; on the apron a stepped block (bank up, 4
+  steps down, rail), a ledge, a manual pad, a drain grate with a rail.
+  Drop-in: ~17 m/s at the foot; a 1/3 s carve in the pipe goes over the
+  top. A strong drain run carries on up the roll-in onto the rim.
+- Challenges (14 now, all proved by tests): DRAIN RUN (new type `reach`:
+  into the basin in 16 s from the funnel: a ~1 s push), OVER THE TOP
+  (new type `carve`: upside down, within ~30 degrees of the top, on a pipe
+  or loop in a zone; replaces "complete the loop", the loop being gone),
+  SPILLWAY SESSION (5,000 in 120 s; the line bot makes it at ~98 s).
+- Fixes found on the way: a pit's wall with a mouth was a box with a gap
+  as wide as the mouth, so off-axis riders went through its corners
+  (below a big pipe's curve) into the ground and fell for ever; the wall
+  is now one box carrying the pipe's shape, open only inside the pipe.
+  A sloping tunnel's end is square to its axis, so at the bottom it
+  stops short of the pit's upright side (r x slope: 0.38 m at the bell):
+  riders fell through there too; every mouth gets a sill (a floor across
+  the wall's thickness, level with the mouth's bottom). The drain test
+  now checks the rider never goes below the basin's floor. ALI STRIKE
+  could pick a spot outside the level's bounds (seen in the lab); the
+  spot must be inside them now. Stairs' colliders start at bottom= (on a
+  pit floor). A pipe standing in a pit is not a tunnel. Replay `start`
+  names up to 31 characters.
+- Frame time: the fly-through now ends with a leg east into the basin
+  (appended: frames 0..4922 unchanged; 7154 frames now). Basin frames
+  (430): average 23.3 ms, worst 27.9 (31.1 with the camcorder), queue at
+  most 708. Whole flight: day worst 31.8 ms (frame 359, as before),
+  average 24.3; camcorder worst 32.3, average 25.2; queue peak 960. In
+  play: queue peak 1050 (the drain funnel's top looking east sees the
+  basin down the straight tunnel; the funnel's lofts went to 5 sections
+  to stay under 1056). RAM 130,862 B (unchanged). Flash 1,434,352 B
+  binary (+45 KB; 22 of the 24 budgeted 64 KiB sectors).
+- PVS test: thin crack lines (one pixel thick, up to 12 long: T-junctions
+  where baked shadows split a facade) count as seams; seam views went
+  from 13 to 30 in 3000 when the east block changed (more culled behind
+  the park's cracks); allowed up to 1 in 50 views now.
+- Known: the corners beside the bell-mouth are a 1-5 m wall (the bell's
+  lip above the floor), so an off-axis line out of the full pipe stops
+  dead there; a sloped apron there would blend it. On the calculator the
+  fly-through is ~73 s longer.
+

@@ -129,7 +129,8 @@ platform/
 levels/          level sources (format: levels/README.md): lab.lvl (the
                  test park all physics tests and old replays use),
                  city.lvl (the game's world, its storm drain: tunnels
-                 with their own visibility rows, level.h pvs_under)
+                 with their own visibility rows, level.h pvs_under, and
+                 the spillway basin it runs into)
 tests/           host unit tests, replays/*.txt, golden/ screenshots,
                  bench.c (frame-time estimate, fitted to the calculator),
                  charsheet.c (the character sheet)

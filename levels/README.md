@@ -20,7 +20,7 @@ errors.
 | `pipe` | `a=x,y,z b=x,y,z r= r1=r floor= sides=10 caps= outside=0 grates= mat capmat` | the inside of a pipe (cylinder, or a cone to `r1`) along a..b (any axis); `floor=`: a flat floor that far below the axis; `caps=a`/`b`/`ab`: closed ends; `outside=1`: draw its outside too. Ridden any way up; its 1 m shell is solid. A pipe wholly under the ground is a **tunnel** (below). `grates=`: tunnels only, distances along it (m) of a grate in the roof letting light in. |
 | `loop` | `at=x,y,z fwd=dir side=dir r= width=2.5 offset= stripe=yellow` | a vertical loop: `at` the floor under its bottom on the way in, entered heading `fwd`; `stripe=`: its edges' material; the band drifts `offset` toward `side` on the way round, so the way out runs beside the way in. Ridden any way up. |
 | `corner` | `at=cx,cz r0= r= h= quad=ne/se/sw/nw/all base deck=1 mat sag=0.03` | bowl corner: the transition swept round a vertical axis, flat inside radius `r0`, with a deck out to the square. |
-| `stairs` | rect, `top bottom=0 steps= down=dir mat` | treads stepping down toward `down`. |
+| `stairs` | rect, `top bottom=0 steps= down=dir mat` | treads stepping down toward `down` (`bottom=`: on a pit's floor, say). |
 | `rail` | `name a=x,y,z b=x,y,z width=0.1 solid=0 posts=2 mat` | grind rail (may slope; `y` is its top). `solid=1` (level rails only) also blocks. `name` for challenges. |
 | `bench` | rect, `top=0.45 grind= mat` | solid bench, grindable edges. |
 | `building` | rect, `h floors= mat` | tall solid box with window bands. |
@@ -37,7 +37,7 @@ errors.
 | `spawn` | `name at=x,y,z yaw=deg` | 0 = facing north; first spawn = start. |
 | `area` | `id name spawn` | travel menu entry. |
 | `gap` | `name from=rect to=rect hidden=0` | take off in `from`, land in `to`. List specific gaps first. `hidden=1`: a zone for challenges, no popup. |
-| `challenge` | `name area type spawn at=x,y,z intro="a|b" time=120` + `target=` (score, combo), `trick=` (+ `gap=`), `gap=`, `rail=` | types: `score`, `trick` (`KICKFLIP`, ... or `ANY_GRAB`, `ANY_FLIP`), `grind` (end to end), `combo`, `gap`. `at` is the marker. |
+| `challenge` | `name area type spawn at=x,y,z intro="a|b" time=120` + `target=` (score, combo), `trick=` (+ `gap=`), `gap=`, `rail=` | types: `score`, `trick` (`KICKFLIP`, ... or `ANY_GRAB`, `ANY_FLIP`), `grind` (end to end), `combo`, `gap`, `reach` (get into the gap's `to` rect, any way), `carve` (ride a pipe or loop upside down, within 30° of its top, in the gap's `to` rect). `at` is the marker. |
 | `zone` | rect, `fog=start,end blend=10` | draw distance while the camera is inside. |
 | `skyline` | `at=x,z y=2 near=80` | a 360° panorama of the distant scene baked from (x, y, z): what's at least `near` m away (and the backdrop). Drawn behind everything as part of the sky, the nearest ones blended by distance; real geometry fades into it at the fog's end. Put a few round the map (where you ride; the tower tops). |
 | `backdrop` | `dist=d0,d1 h=h0,h1 seed=1 mat=grass` | hills round the world, `d0`..`d1` m from the middle, `h0`..`h1` m high: only in the skylines, the far layer. One per level. |
@@ -111,7 +111,7 @@ shells as solid there, not what stands on the ground above). Tunnels
 are one tunnel; a cone between two radii makes it widen or narrow. Every
 other open end must be a **mouth**: on a side of a `pit`, its axis square
 to that side, running away from the pit, wholly under the ground and not
-below the pit's floor (errors otherwise). A ramp or banks into the pit
+below the pit's floor (errors otherwise). A pipe standing in a pit (both ends over it) is not a tunnel, however deep. A ramp or banks into the pit
 (a `slope`, `qp` or `loft` with `rise=` down to the floor, its foot on
 the mouth's bottom) make the way in; the pit's faces they hide aren't
 drawn, and nothing may stand at ground level over a pit (an error). The pit's side gets a window there

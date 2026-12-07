@@ -116,6 +116,11 @@ static vec3_t heading(float yaw) { return v3(-m_sinf(yaw), 0.0f, -m_cosf(yaw)); 
  * flat top, nothing else covers the point higher up (a rail, a ramp, a
  * roof), and it isn't a hole or in a solid. */
 static bool flat_at(float x, float z, float y_ref, float *y) {
+  /* inside the world (its bounds are walls: the ground goes on past them) */
+  const level_t *lv = park_level();
+  if (x < lv->x0 + 0.5f || x > lv->x1 - 0.5f || z < lv->z0 + 0.5f ||
+      z > lv->z1 - 0.5f)
+    return false;
   const vec3_t p = v3(x, y_ref + 1.0f, z);
   if (park_in_hole(p)) return false;
   vec3_t q = p, v = v3(0.0f, 0.0f, 0.0f);

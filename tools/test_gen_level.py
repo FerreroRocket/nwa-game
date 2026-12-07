@@ -772,19 +772,43 @@ class Tunnels(unittest.TestCase):
         self.assertTrue(all(m.under for m in pp['meshes']))
         pit, = lv.pits
         self.assertEqual(len(pit['gaps']['e']), 1)
-        g0, g1 = pit['gaps']['e'][0]
+        g0, g1, shape = pit['gaps']['e'][0]
         self.assertLess(g0, -1.9)
         self.assertGreater(g1, 1.9)
         # the mouth's light and the grate's
         self.assertEqual(len(lv.glows), 2)
-        # the east wall is two boxes, either side of the mouth
-        east = [c for c in lv.cols if c['kind'] == gl.COL_BOX and c['x0'] == 6]
-        self.assertEqual(len(east), 2)
-        self.assertTrue(all(c['z1'] <= g0 + 1e-6 or c['z0'] >= g1 - 1e-6 for c in east))
+        # the east wall is one box with the pipe's opening through it:
+        # solid round the opening (its corners too), open in it
+        east, = [c for c in lv.cols if c['kind'] == gl.COL_BOX and c['x0'] == 6 and c['walls']]
+        # ... and a sill across the wall's thickness, level with the
+        # mouth's bottom (a sloping pipe's end falls short of the side)
+        sill, = [c for c in lv.cols if c['kind'] == gl.COL_BOX and c['x0'] == 6 and not c['walls']]
+        self.assertAlmostEqual(sill['y1'], -5.0, places=4)
+        self.assertEqual((sill['z0'], sill['z1']), (-2.0, 2.0))
+        self.assertIs(east['shape'], shape)
+        self.assertTrue(gl.col_solid(east, 6.5, -4.9, 1.8))   # a corner, below the pipe
+        self.assertTrue(gl.col_solid(east, 6.5, -3.0, 2.3))   # beside it
+        self.assertFalse(gl.col_solid(east, 6.5, -3.0, 0.0))  # in it
+        self.assertFalse(gl.col_solid(east, 6.5, -4.5, 0.5))
         # the ground's gone in the tunnel, not over it
         sol = gl.Solids(lv)
         self.assertFalse(sol.solid(18, -3, 0))
         self.assertTrue(sol.solid(18, -0.3, 0))
+
+    def test_pipe_in_a_pit(self):
+        # deep under the ground but standing in a pit (a basin): not a
+        # tunnel (no mouths wanted, drawn in the open)
+        lv = level("pit rect=0,-10,40,10 floor=-10 walls=1\n"
+                   "pipe a=5,-7.81,0 b=35,-7.81,0 r=2.25 floor=2.19 sides=10 outside=1\n"
+                   "stairs rect=10,6,14,9 top=-8.8 bottom=-10 steps=3 down=w\n",
+                   "level name=t bounds=-20,-20,60,20\nspawn name=s at=-10,0,0\n")
+        pp, = lv.pipes
+        self.assertFalse(pp['under'])
+        self.assertEqual(lv.mouths, [])
+        # the stairs' treads stand on the pit's floor
+        sol = gl.Solids(lv)
+        self.assertTrue(sol.solid(13.5, -9.5, 7.5))
+        self.assertFalse(sol.solid(10.5, -9.5, 7.5))
 
     def test_mouth_errors(self):
         head = "level name=t bounds=-20,-20,40,20\nspawn name=s at=-10,0,0\n"

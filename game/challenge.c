@@ -8,6 +8,9 @@
  * lock-on window starts GRIND_END_MARGIN in, and a pop near the end still
  * counts). */
 #define GRIND_SLACK 1.5f
+/* "To the top": the board this far upside down (-up.y; 0.85: within
+ * about 30 degrees of the ceiling). */
+#define CARVE_TOP_UP 0.85f
 
 void chal_reset(chal_t *c, const level_t *lv, const skater_t *sk,
                 const tricks_t *tr) {
@@ -139,6 +142,15 @@ chal_event_t chal_step(chal_t *c, const skater_t *sk, const tricks_t *tr) {
       if (tr->last_award > c->result) c->result = tr->last_award;
       if (tr->last_award >= ch->target) done = true;
     }
+  }
+  if (ch && (ch->kind == CH_REACH || ch->kind == CH_CARVE)) {
+    const lvl_gap_t *g = &lv->gaps[ch->gap];
+    const bool in = in_rect(sk->pos, g->tx0, g->tz0, g->tx1, g->tz1);
+    if (in && ch->kind == CH_REACH && !bailing) done = true;
+    /* upside down on the pipe's ceiling (or a loop's top), riding it */
+    if (in && ch->kind == CH_CARVE && sk->grounded && !bailing &&
+        sk->up.y < -CARVE_TOP_UP && park_surface_free(sk->surface))
+      done = true;
   }
   if (ch && ch->kind == CH_SCORE) {
     c->result = tr->total - c->score_base;
