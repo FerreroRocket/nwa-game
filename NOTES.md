@@ -1795,9 +1795,13 @@ aa23188 + ef695a1, C 656c931). What's there now:
   drop-in speeds from tuning.h's roll and drag).
 - Plan v3 (owner's corrections): every gap is before the channel (tower
   on the apron, rim kicker, gap over the grass hill, raised landing down
-  into the channel); D5 is a double drop (flat deck over grass onto a
-  35 deg ramp, step-down lip, 7.6 m drop onto a 50 deg landing); a yard
-  road beside the drain yard links the plaza to the rim road (the east
-  block narrows to x 17).
+  into the channel). D3 SKY GAP: 12 m tower, steep 40 deg kicker, 22 m
+  high air onto a 55 deg landing. D5 DOUBLE DROP: no roll-in, push off a
+  flat deck over an 8 m grass gap onto a 45 deg ramp that curves back up
+  into a 45 deg kicker, then 22 m (3.9 m above the lip) onto a 60 deg
+  landing. Roads: a yard road beside the drain yard (the east block
+  narrows to x 17) and a cut-through at x -30 (the west block splits),
+  plaza to rim road. Plan only so far; the owner wants pictures until
+  it's approved.
 - Owner (2026-12-07): about 2.5 MiB of flash is usable on their
   calculator, so the flash budget can rise for the valley.
