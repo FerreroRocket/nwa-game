@@ -1779,3 +1779,11 @@ To do:
   2 / 3 s (the hard carve in costs most); one roll over the top, then it
   runs out and falls. Loops still made from the same roll-ins.
   Lofted ramps and the rest unchanged (city replays identical).
+- Loops no longer centre the rider (asked for). The lane assist (eased
+  sideways speed toward the band's drift plus a pull back to its middle,
+  LOOP_LANE_*, and straightening onto the exit lane) is gone. Instead the
+  band is treated as a helix: the rider's sideways speed against its
+  twist is kept (no force along the axis). Straight in: follows the band,
+  straight out (0.7 m off the middle in, 0.7 m off out). Angled in at 1.2
+  m/s sideways: drifts off the band's edge and falls. The board turns with
+  the twist only, so steering on the loop works.

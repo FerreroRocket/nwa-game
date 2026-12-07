@@ -85,13 +85,6 @@
 #define SNAP_ABOVE 0.12f
 #define SNAP_BELOW 0.35f
 #define SNAP_MAX_TURN DEG2RAD(40.0f)
-/* Loops (park.h COL_LOOP): the band shifts sideways as it goes round
- * (entry lane to exit lane). Riding it, the board's sideways speed eases
- * (over LOOP_LANE_LAG) toward the band's drift, plus LOOP_LANE_K per
- * second of the distance off the band's middle back toward it: the rider
- * leans to stay in the band. */
-#define LOOP_LANE_K 1.5f
-#define LOOP_LANE_LAG 0.12f
 #define BOARD_RADIUS 0.3f
 #define STEP_HEIGHT 0.08f
 #define WALL_BOUNCE 0.3f

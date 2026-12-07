@@ -925,22 +925,31 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
     /* Follow the surface: velocity turned into its plane, speed kept. */
     float sp = v3_length(v);
     v = with_speed(tangent(v, h.normal), sp);
-    /* A loop: lean to stay in its band as it shifts sideways. */
-    vec3_t lax, lar;
-    float pitch, off;
-    if (park_loop_lane(h.id, h.point, &lax, &lar, &pitch, &off)) {
-      float want = pitch * v3_dot(v, lar) - LOOP_LANE_K * off;
-      v = v3_add(v, v3_scale(lax, (want - v3_dot(v, lax)) * lag_k(LOOP_LANE_LAG)));
+    /* A loop: its band twists sideways as it goes round (the way out
+     * beside the way in), like a helix. The rider's sideways speed
+     * against that twist is kept as it was (no force acts along the
+     * loop's axis): rolling in straight, the rider follows the band
+     * round and rolls out straight; in at an angle (or steered on it),
+     * they drift across it by as much, and off its edge if far enough.
+     * Coming in, that speed is the sideways speed on the lane; going out
+     * onto the exit lane, it's what's left of it. The board turns with
+     * the twist. */
+    vec3_t lax, lar, lax0, lar0;
+    float pitch, off, pitch0, off0;
+    const bool on_loop = park_loop_lane(h.id, h.point, &lax, &lar, &pitch, &off);
+    const bool was_loop =
+        park_loop_lane(sk->surface, sk->pos, &lax0, &lar0, &pitch0, &off0);
+    if (on_loop || was_loop) {
+      const vec3_t ax = on_loop ? lax : lax0;
+      const float u = was_loop ? v3_dot(sk->vel, lax0) -
+                                     pitch0 * v3_dot(sk->vel, lar0)
+                               : v3_dot(sk->vel, lax);
+      const float want = on_loop ? pitch * v3_dot(v, lar) + u : u;
+      const vec3_t vb = v;
+      v = v3_add(v, v3_scale(ax, want - v3_dot(v, ax)));
       v = with_speed(tangent(v, h.normal), sp);
-      /* the board turns with it (the wheels would scrub it off) */
       if (sp > FAKIE_MIN_SPEED)
-        sk->fwd = v3_scale(v, (sk->fakie ? -1.0f : 1.0f) / sp);
-    } else if (park_loop_lane(sk->surface, p, &lax, &lar, &pitch, &off)) {
-      /* Off a loop onto its exit lane: straight along the lane (what
-       * drifted sideways round the loop turned back to its line). */
-      v = with_speed(v3_sub(v, v3_scale(lax, v3_dot(v, lax))), sp);
-      if (sp > FAKIE_MIN_SPEED)
-        sk->fwd = v3_scale(v, (sk->fakie ? -1.0f : 1.0f) / sp);
+        sk->fwd = v3_rotate(sk->fwd, h.normal, angle_about(vb, v, h.normal));
     }
     sk->pos = h.point;
     sk->vel = v;

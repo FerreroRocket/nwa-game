@@ -1628,8 +1628,9 @@ static tube_run_t tube_run(sim_t *m, float seconds, skater_input_t in) {
  * strip). On them the board stays on while v^2 x the bend outdoes the
  * gravity pulling it off: a 3 m loop is made from ~12.5 m/s and fallen
  * out of near the top from 10.5; the full pipe is carved over its
- * ceiling at speed; the camera rolls round with the board and comes back
- * exactly level; and a fast rider's push speed (quirks) makes the loop
+ * ceiling at speed; the loop doesn't steer the rider back to its band's
+ * middle; the camera rolls round with the board and comes back exactly
+ * level; and a fast rider's push speed (quirks) makes the loop
  * where the neutral one's doesn't. */
 static void test_tubes(void) {
   sim_t m;
@@ -1663,6 +1664,24 @@ static void test_tubes(void) {
          m.cam.up.y, m.cam.up.z, m.cam.roll);
   CHECK(m.cam.up.x == 0.0f && m.cam.up.y == 1.0f && m.cam.up.z == 0.0f &&
         m.cam.roll == 0.0f);
+  /* No centring: rolling in straight 0.7 m off the lane's middle, the
+   * rider follows the band's twist round and comes out 0.7 m off the exit
+   * lane's middle too; rolling in angled (1.2 m/s sideways), the drift
+   * carries them across the band and off its edge: a fall. */
+  for (int k = 0; k < 2; k++) {
+    sim_reset(&m, -3.0f, k ? 37.0f : 37.7f, -0.5f * M_PI_F);
+    m.sk.vel = v3(13.5f, 0.0f, k ? 1.2f : 0.0f);
+    m.sk.fwd = v3_normalize(m.sk.vel);
+    tube_run_t q = tube_run(&m, 3.5f, inp(false, false, false, false));
+    printf("loop: in %s: up to %.2f m, out at x %.1f z %.2f, bails %u\n",
+           k ? "angled 1.2 m/s sideways" : "straight 0.7 m off the middle",
+           q.max_y, m.sk.pos.x, m.sk.pos.z, m.sk.bails);
+    if (!k)
+      CHECK(m.sk.bails == 0 && m.sk.pos.x > 8.0f &&
+            fabsf(m.sk.pos.z - 40.7f) < 0.15f);
+    else
+      CHECK(m.sk.bails == 1 && q.detached);
+  }
   /* Too slow: comes off past the side, falls, lands upside down: a bail. */
   sim_reset(&m, -3.0f, 37.0f, -0.5f * M_PI_F);
   m.sk.vel = v3(10.5f, 0.0f, 0.0f);
