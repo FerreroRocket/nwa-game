@@ -537,19 +537,24 @@ leg R=40 turn=-10 grade=0.04
 leg len=12 grade=0.04 r=5
 
 # ================================================== the spillway valley
-# The storm drain comes out in the head pool (a walled pit, open to the
-# west), and the valley runs on from it: a concrete channel 320 m
-# downhill, its floor and curved sides ridden like a long snake run,
-# grass hills (north and, at first, south) up to the streets, then
-# retaining walls as it cuts deeper. V0 the head pool flares out of the
-# pit; V1 gentle banks round a long left; V2 the spill steps (three
-# 0.8 m ledges); V3 steep walls round a right; V4 the chute (22 %); V5
-# a left; V6 the gated spillway (a 1 m sill at its end); V7; V8 the
+# The storm drain comes straight out into the valley: its bell-mouth (r
+# 5) is set in a concrete headwall, the channel's U starting the same
+# size round it and flaring out over 20 m (flat, then falling) into the
+# valley's section; a concrete channel 320 m downhill, its floor and
+# curved sides ridden like a long snake run, grass hills up to the
+# streets, then retaining walls as it cuts deeper. V0 the flare; V1
+# gentle banks round a long left; V2 the spill steps (three 0.8 m
+# ledges); V3 steep walls round a right; V4 the chute (22 %); V5 a
+# left; V6 the gated spillway (a 1 m sill at its end); V7; V8 the
 # run-out round a right; V9 flares into the bowl.
-pit rect=38,123,58,147 floor=-20.38 walls=nes
-sweep kind=channel at=38,-20.38,135 head=-1,0 floor=12 r=0 h=0 berm=0 hill=wall mat=concrete
-leg len=14 grade=0.05 floor=5 r=6 h=2.5 berm=2 hill=35
-leg len=6 grade=0.05
+# Its first 30 m are paved up the hills (concrete, not grass: airs out
+# of the flare land on it).
+# (The headwall: a 1 m pit's east wall, the tunnel's mouth in it; its
+# floor just under the channel's.)
+pit rect=57,106,58,164 floor=-20.45 walls=e
+sweep kind=channel at=58,-20.38,135 head=-1,0 floor=0.5 r=5 h=5 berm=1 hill=35 pave=30 mat=concrete
+leg len=20 grade=0 floor=5 r=6 h=2.5 berm=2
+leg len=20 grade=0.05
 leg R=80 turn=30 grade=0.075 r=7 berm=2.5
 leg len=34 grade=0.05 r=4 h=3.8 berm=2 steps=10,18,26 drop=0.8
 leg R=70 turn=-45 grade=0.08 floor=4.5 r=4.5 h=4.2 hill=wall,35
@@ -561,10 +566,12 @@ leg R=60 turn=-25 grade=0.03 floor=7 r=7 h=2 berm=3
 leg len=22 grade=0.005 floor=13 r=4.5 h=4.5 berm=4
 # The bowl: a half round at the valley's end (flat r 13, a 4.5 m
 # transition, a 4 m deck), sunk in a walled pit open to the channel.
-# Stop on the lift at its far side to go back to the drain yard.
+# Stop on the lift (the yellow pad on its far deck) to go back to the
+# drain yard.
 pit rect=-287.69,173.44,-266.19,216.44 floor=-46.18 walls=nsw
 corner at=-266.19,194.94 r0=13 r=4.5 h=4.5 quad=nw base=-46.18 deck=4 mat=concrete deckmat=parkconcrete
 corner at=-266.19,194.94 r0=13 r=4.5 h=4.5 quad=sw base=-46.18 deck=4 mat=concrete deckmat=parkconcrete
+box rect=-287.4,192,-285.4,198 base=-41.68 top=-41.64 walls=none mat=yellow
 lift rect=-287.4,192,-285.4,198 spawn=drain
 
 # ================================================== graffiti and decals

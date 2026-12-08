@@ -1437,6 +1437,7 @@ class Level:
             sw['mat'] = it.mat('concrete')
             sw['hillmat'] = MATS[it.get('hillmat', 'grass')][0]
             sw['bermmat'] = MATS[it.get('bermmat', 'parkconcrete')][0]
+            sw['pave'] = f32(it.num('pave', 0.0))
         else:
             raise LevelError(f"line {it.line}: sweep kind={kind} isn't done yet")
         self.sweeps.append(sw)
@@ -1666,7 +1667,8 @@ class Level:
             for st in step_s:
                 if abs(cutsp[k] - st) < 0.5:
                     cutsp[k] = st + 0.5
-        rings = sorted(set(rings) | set(cutsp))
+        pave = [sw['pave']] if 0.0 < sw['pave'] < L else []
+        rings = sorted(set(rings) | set(cutsp) | set(pave))
         for k in range(npc):
             t0, t1 = cutsp[k], cutsp[k + 1]
             span = [r for r in rings if t0 - 1e-6 <= r <= t1 + 1e-6]
@@ -1675,6 +1677,9 @@ class Level:
             mid_span = sorted(set([t0] + [r for r in span[1:-1] if r in step_s or
                                           any(abs(r - b) < 1e-6 for b in starts)] + [t1]))
             far_span = sorted(set([t0] + [r for r in span[1:-1] if r in step_s] + [t1]))
+            # (where the paving stops: a ring, but in the slim one: there a
+            # piece is paved if all of it is)
+            mid_span = sorted(set(mid_span) | {p for p in pave if t0 < p < t1})
             for part in ('floor', 0, 1):
                 near = chan_mesh(S, sw, span, step_s, part, coarse=0)
                 mid = chan_mesh(S, sw, mid_span, step_s, part, coarse=1)
@@ -2730,13 +2735,14 @@ def pipe_mesh(shape, sides, inner, outer, outside=False, capmat=None, seg=4.0,
     return m
 
 
-def chan_section(S, pr, sw, part, coarse):
+def chan_section(S, pr, sw, part, coarse, paved=False):
     """A channel's cross-section at a ring as [(u, y, mat of the segment
     up to it)], u along the outward side direction: part 'floor' from the
     left coping across to the right one (u signed: + left), or side 0/1
     out from its coping (berm, hill or wall, the skirt)."""
     t_, _ = sw['mat']
     y = pr['y']
+    hm = t_ if paved else sw['hillmat']  # (paved: concrete up the hill)
 
     def side(j):
         fw, r, h = pr['w'][j], pr['r'][j], pr['h'][j]
@@ -2769,12 +2775,13 @@ def chan_section(S, pr, sw, part, coarse):
     wb = fw + Sweep.chan_ext(r, h) + pr['berm'][j]
     run = pr['run'][j]
     rim = wb + run
-    if coarse == 2:  # furthest: the side, its berm and the hill as one slope
+    if coarse == 2:  # furthest: the side, its berm, the hill and the skirt
+        # as one slope (under the hill's top by the rim: the ground's cut
+        # there shows a softer lip, far off)
         return [(fw, y, t_),
-                (rim, 0.0, sw['hillmat'] if run > 0.05 else t_),
-                (rim + CHAN_SKIRT, -0.03, sw['hillmat'])]
+                (rim + CHAN_SKIRT, -0.03, hm if run > 0.05 else t_)]
     return [(fw + Sweep.chan_ext(r, h), y + h, t_), (wb, y + h, sw['bermmat']),
-            (rim, 0.0, sw['hillmat'] if run > 0.05 else t_),
+            (rim, 0.0, hm if run > 0.05 else t_),
             (rim + CHAN_SKIRT, -0.03, sw['hillmat'])]
 
 
@@ -2789,7 +2796,8 @@ def chan_mesh(S, sw, rings, step_s, part, coarse):
             (cx, cz), (tx, tz) = S.place(s)
             lx, lz = tz, -tx
             sg = -1.0 if part == 1 else 1.0
-            sec = chan_section(S, pr, sw, part, coarse)
+            paved = (rings[-1] if coarse == 2 else s) < sw['pave'] - 1e-6
+            sec = chan_section(S, pr, sw, part, coarse, paved=paved)
             secs.append((s, (tx, tz), [((cx + lx * sg * u, yy, cz + lz * sg * u), u, yy, mt)
                                        for u, yy, mt in sec], sg, None))
     for (sa, ta, A, _, _), (sb, tb, B, _, _) in zip(secs, secs[1:]):
@@ -2813,7 +2821,48 @@ def chan_mesh(S, sw, rings, step_s, part, coarse):
                 if (n[0] * (cx - mid[0]) + n[1] * (60.0 - mid[1]) + n[2] * (cz - mid[2])) < 0:
                     n = tuple(-v for v in n)
             m.poly(pts, n, mt)
+    if coarse == 2:  # (the middle ones' chords sag less: not worth the triangles)
+        chan_caps(m, S, sw, rings[0], rings[-1], part, coarse)
     return m
+
+
+def chan_caps(m, S, sw, s0, s1, part, coarse):
+    """A coarser channel piece's chords stand above the true section, so
+    next to a finer piece the gap between them shows at its ends: close
+    each end, facing out of it, down from the chord to under the true
+    section (a triangle a side, in the ring's plane; under the ground
+    from everywhere else)."""
+    t_, _ = sw['mat']
+    for s, out in ((s0, -1.0), (s1 - 1e-4, 1.0)):
+        if s < 1e-3 or s > S.length - 1e-3:
+            continue  # (the channel's own ends: nothing next to them)
+        pr = S.prof(s)
+        (cx, cz), (tx, tz) = S.place(s)
+        lx, lz = tz, -tx
+        y = pr['y']
+        tris = []  # (u signed + left, as chan_mesh's floor part) ...
+        if part == 'floor':
+            if coarse == 1:
+                for j, sg in ((0, 1.0), (1, -1.0)):
+                    fw, r, h = pr['w'][j], pr['r'][j], pr['h'][j]
+                    if r <= 0.0:
+                        continue
+                    thm = math.pi / 2 if h >= r else math.acos(max(-1.0, min(1.0, (r - h) / r)))
+                    u1, y1 = fw + r * math.sin(thm), y + r * (1 - math.cos(thm))
+                    tris.append([(sg * fw, y), (sg * u1, y), (sg * u1, y1)])
+        else:
+            if coarse == 2:
+                j = part
+                fw = pr['w'][j]
+                far = fw + Sweep.chan_ext(pr['r'][j], pr['h'][j]) + pr['berm'][j] + \
+                    pr['run'][j] + CHAN_SKIRT
+                sg = -1.0 if part == 1 else 1.0
+                tris.append([(sg * fw, y), (sg * far, y), (sg * far, -0.03)])
+        mt = sw['hillmat'] if part != 'floor' and pr['run'][part] > 0.05 and \
+            s1 >= sw['pave'] else t_
+        for tri in tris:
+            pts = [(cx + lx * u, yy, cz + lz * u) for u, yy in tri]
+            m.poly(pts, (out * tx, 0.0, out * tz), mt)
 
 
 def sweep_tube_mesh(S, sides, inner, rings, span, water=False, grates=()):
@@ -4841,6 +4890,8 @@ def chunk_pvs(lv, chunk_keys):
 # only what's in line through the tunnels, the pits and the mouths.
 PVS_UNDER_STEP = 0.5   # m: rays underground are marched in steps this long
 PVS_UNDER_PAD = 0.75   # m: mouths count this much wider (sampled eyes)
+CHAN_REACH_PAD = 4.0   # m: further along a tunnel seen through a channel
+                       # (its eyes sampled coarser than a pit's)
 
 
 def under_open(lv, tubes, p):
@@ -5113,6 +5164,7 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
             pad = PVS_UNDER_PAD
             total = chains[mi][1]
             best = None  # the furthest reached along the tunnel
+            chan_seen = False  # (any of it through a channel: sampled coarser)
             for e in eyes:
                 if math.dist(e, E) > fog:
                     best = total
@@ -5123,18 +5175,20 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
                     if e[1] >= 0.0:
                         f = e[1] / (e[1] - dp[1])
                         x, z = e[0] + (dp[0] - e[0]) * f, e[2] + (dp[2] - e[2]) * f
-                        if not (px0 - pad < x < px1 + pad and pz0 - pad < z < pz1 + pad) and \
-                                not (via and chan_air(lv, (x, -0.01, z)) and through_channel(e, mi)):
+                        if not (px0 - pad < x < px1 + pad and pz0 - pad < z < pz1 + pad):
+                            if not (via and chan_air(lv, (x, -0.01, z)) and through_channel(e, mi)):
+                                continue
+                            chan_seen = True
+                    elif not (px0 < e[0] < px1 and pz0 < e[2] < pz1):
+                        if not (via and through_channel(e, mi)):
                             continue
-                    elif not (px0 < e[0] < px1 and pz0 < e[2] < pz1) and \
-                            not (via and through_channel(e, mi)):
-                        continue
+                        chan_seen = True
                     got = reach(e, mi, dp)
                     if best is None or got > best:
                         best = got
             if best is None:
                 continue
-            best = min(total, best + 1.0)  # a metre's margin
+            best = min(total, best + (CHAN_REACH_PAD if chan_seen else 1.0))  # a margin
             for spp, off, flip in chains[mi][0]:
                 if 'sweep' in spp:
                     L, key = spp['sweep'].length, id(spp['sweep'])
@@ -5187,9 +5241,9 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
                             pr = S.prof(fr[0])
                             k = 0 if fr[1] >= 0 else 1
                             g = S.chan_height(pr, k, abs(fr[1]))
-                            for f in (0.0, 0.33, 0.67):
-                                y = g + 0.3 + (-0.3 - g - 0.3) * f
-                                if y < -0.3 and not S.solid((x, y, z)):
+                            for f in (0.0, 0.25, 0.5, 0.75, 1.0):
+                                y = g + 0.3 + (-0.02 - g - 0.3) * f
+                                if y < 0.0 and not S.solid((x, y, z)):
                                     eyes.append((x, y, z))
             seen = seen_by(eyes, cx0, cz0)
             # (beyond a tunnel's far end: what's seen from there, any chunk)

@@ -352,6 +352,9 @@ void r_draw_decal(const vec3_t corner[4], vec3_t normal,
 /* False if a world-space sphere is certainly outside the view (sides,
  * near plane, or beyond fog_end): for culling whole groups of meshes. */
 bool r_sphere_visible(vec3_t center, float radius);
+/* True if all of a world-space sphere is where the fog's end dithers out
+ * onto the skyline (r_camera_t.fog_gap; never without one). */
+bool r_sphere_past_haze(vec3_t center, float radius);
 /* band_h is clamped to 1 .. R_BAND_H_MAX; the last band may be shorter. */
 void r_render(int band_h, r_emit_fn emit, void *ctx);
 const r_stats_t *r_stats(void);

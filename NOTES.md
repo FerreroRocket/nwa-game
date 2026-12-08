@@ -1865,8 +1865,11 @@ aa23188 + ef695a1, C 656c931). What's there now:
   ledges (park.c's ledge walls now drop the whole section, hill too: a
   rider fell through the hill at the first step). Meshes in 24 m pieces,
   each three versions: full, middle (rings at leg starts, one-segment
-  transitions; from ~26 m) and slim (floor quad + one slope a side up to
-  the rim; from ~90 m), by CHAN_LOD_R; never a box. The ground is cut
+  transitions; from ~26 m) and slim (floor quad + one slope a side out
+  to the skirt's edge, each end closed by a triangle a side: a coarser
+  piece's chords stand above the true section and the slit showed next
+  to a finer one), by CHAN_LOD_R; never a box. `pave=` paves the hills
+  (concrete) over a channel's first so many m. The ground is cut
   round it in 8 m blocks (CHAN_CUT), a 13 m skirt under the tiles
   covers the gap. Pits take `walls=` side letters.
 - PVS: an eye down in (or over) a channel can see along it into the
@@ -1875,8 +1878,14 @@ aa23188 + ef695a1, C 656c931). What's there now:
   the channel. City conversion ~5.5 min (was ~2).
 - City: V0-V9 per the plan (320 m, -20.4 -> -46.2), hills 35 deg (22
   reached over the tunnel and showed it), the bowl at x -266 (two
-  corners, r0 13, in a pit open to the channel), a lift on its deck to
-  the drain yard. Bounds z to 222. The head pit's temporary qp/lift gone.
+  corners, r0 13, in a pit open to the channel), a lift (yellow pad) on
+  its deck to the drain yard. Bounds z to 222. No head pool (its box
+  walls met the channel at right angles, owner's call): the tunnel's
+  bell-mouth sits in a headwall and the channel starts as a U of its
+  size, flaring to the valley's section over 20 m; its first 30 m paved
+  (airs out of the flare land on concrete).
+- Tunnel chunks wholly underground aren't drawn where the fog's end
+  dithers out (r_sphere_past_haze): the ground there let them through.
 - test_valley: a rider steering along the path (back toward its middle)
   rides drain yard -> bowl in 53.6 s, top 13.1 m/s, no bails (frames
   drawn: the queue peak counts them); straight on, it climbs the first
@@ -1891,9 +1900,9 @@ aa23188 + ef695a1, C 656c931). What's there now:
   (its frame times are unmeasured); far wall cross-fades still dither
   (phase 4); the rim road is still deferred (no queue room); the bowl's
   lift is the interim teleport.
-- Figures: RAM 130,862 B (unchanged), flash 2,089,376 B binary (2.0 MiB
-  in sectors, +367 KiB; budget 2304 KiB); bench worst 31.8 / average
-  24.4 ms (camcorder 32.4 / 25.2), unchanged; play queue peak 1056 of
+- Figures: RAM 130,862 B (unchanged), flash 2,103,988 B binary (2.06 MiB
+  in sectors, +381 KiB; budget 2304 KiB); bench worst 31.8 / average
+  24.4 ms (camcorder 32.4 / 25.2), unchanged; play queue peak 1055 of
   1056.
 - Next: phase 3, the features (drop-ins D1-D5, valley challenges, the
   teleport), and a fly path down the valley for the bench.

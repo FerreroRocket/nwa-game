@@ -1182,6 +1182,11 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod_k,
     if (s_chunk_filter && !(s_chunk_filter[c >> 3] >> (c & 7) & 1)) continue;
     if (vis && !(vis[c >> 3] >> (c & 7) & 1)) continue; /* behind solid */
     if (!r_sphere_visible(v3(ch->cx, ch->cy, ch->cz), ch->radius)) continue;
+    /* wholly underground (a tunnel) where the fog's end dithers out:
+     * the ground in front would let it through its holes */
+    if (ch->cy + ch->radius < 0.0f &&
+        r_sphere_past_haze(v3(ch->cx, ch->cy, ch->cz), ch->radius))
+      continue;
     if (c < DRAWN_CHUNKS_MAX) s_drawn_chunks[c >> 3] |= (uint8_t)(1u << (c & 7));
     for (int gi = ch->group_first; gi < ch->group_first + ch->n_groups; gi++) {
       const lvl_group_t *g = &lv->groups[gi];

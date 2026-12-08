@@ -2104,6 +2104,15 @@ bool r_sphere_visible(vec3_t center, float radius) {
   return s_begun && !sphere_outside(center, radius);
 }
 
+bool r_sphere_past_haze(vec3_t center, float radius) {
+  if (!s_begun || s_cam.fog_gap <= 0.0f) return false;
+  const float depth = -m4_mul_point(&s_view, center).z;
+  const float from = s_cam.fog_start + (s_cam.fog_end - s_cam.fog_start) *
+                                           (float)(FOG_LEVELS - R_FOG_DITHER_LEVELS) /
+                                           (float)FOG_LEVELS;
+  return depth - radius > from;
+}
+
 void r_draw(const mesh_t *mesh, const mat4_t *model) {
   r_draw_night(mesh, model, NULL);
 }
