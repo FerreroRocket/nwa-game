@@ -1803,5 +1803,14 @@ aa23188 + ef695a1, C 656c931). What's there now:
   narrows to x 17) and a cut-through at x -30 (the west block splits),
   plaza to rim road. Plan only so far; the owner wants pictures until
   it's approved.
+- Plan v5: roll-ins are cycloids (steep at the top, level at the
+  bottom; ~1.6x the tower's height long, so towers sit further back),
+  kickers are arcs (D2/D3 lips stand 3 m out over the hill on stilts),
+  landings have rounded knuckles and run-outs; D5's dip is a cycloid
+  scoop. Towers: D2 6 m, D3 14 m, D4 18 m (back at V3 6). The channel
+  ends in a half-round bowl (route.py BOWL: floor r 13, transition r 4.5
+  to a 4.5 m lip, coping, 4 m deck with the lift); V9 flares into it.
+  The first request said "not a big bowl at the bottom"; the owner has
+  since asked for this one.
 - Owner (2026-12-07): about 2.5 MiB of flash is usable on their
   calculator, so the flash budget can rise for the valley.
