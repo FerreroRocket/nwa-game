@@ -1196,10 +1196,10 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod_k,
       if (lvl < 3) draw_group(lv, g, lvl, t16);
     }
   }
-  /* The shadow overlays of the chunks drawn, over the whole level: the
-   * nearer half of shade_far, then the rest, while the queue has room
-   * (SHADOW_QUEUE_MAX: they're the first detail shed). */
-  for (int pass = 1; shade_far > 0.0f && pass < 3; pass++)
+  /* The shadow overlays of the chunks drawn, over the whole level: in
+   * SHADE_RINGS rings out to shade_far, nearest first, while the queue
+   * has room (SHADOW_QUEUE_MAX: they're the first detail shed). */
+  for (int pass = 1; shade_far > 0.0f && pass <= SHADE_RINGS; pass++)
     for (int c = 0; c < lv->n_chunks; c++) {
       const lvl_chunk_t *ch = &lv->chunks[c];
       if (c >= DRAWN_CHUNKS_MAX || !(s_drawn_chunks[c >> 3] >> (c & 7) & 1) ||
@@ -1207,9 +1207,9 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod_k,
         continue;
       const float dx = ch->cx - eye.x, dz = ch->cz - eye.z;
       const float d2 = dx * dx + dz * dz;
-      const float near = 0.5f * shade_far + ch->radius;
-      const float far = shade_far + ch->radius;
-      if (pass == 1 ? d2 > near * near : (d2 <= near * near || d2 > far * far))
+      const float near = shade_far * (float)(pass - 1) / SHADE_RINGS + ch->radius;
+      const float far = shade_far * (float)pass / SHADE_RINGS + ch->radius;
+      if ((pass > 1 && d2 <= near * near) || d2 > far * far)
         continue;
       if (!s_no_shadow_cap &&
           r_stats()->tris_queued > SHADOW_QUEUE_MAX * R_MAX_TRIS)

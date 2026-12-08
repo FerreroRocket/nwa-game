@@ -89,6 +89,14 @@ COL_BOX, COL_SLOPE, COL_QP, COL_CORNER, COL_PIPE, COL_LOOP, COL_SWEEP = range(7)
 SWEEP_CHANNEL, SWEEP_TUBE, SWEEP_STRIP = range(3)       # lvl_sweep_t.kind
 SWEEP_WALL0, SWEEP_WALL1, SWEEP_UNDER = 1, 2, 4         # lvl_sweep_t.flags
 SWEEP_KINDS = {'channel': SWEEP_CHANNEL, 'tube': SWEEP_TUBE, 'strip': SWEEP_STRIP}
+CHAN_PIECE = 24.0   # m: a channel's meshes in pieces this long
+CHAN_ARC = 5        # segments in a channel's transition arcs (far: 2)
+CHAN_LOD_R = 9.0    # m: a channel piece's LOD levels go as an object this big
+                    # (its middle version near, its slimmest from ~90 m)
+CHAN_CUT = 8        # m: the ground is cut round a channel in blocks this size
+CHAN_SKIRT = 13.0   # m of ground drawn past a channel's rim (under the tiles;
+                    # over the gap a CHAN_CUT block's corner leaves, and the
+                    # far mesh's chords on bends)
 MAX_CHUNKS = 512    # game.c DRAWN_CHUNKS_MAX: the chunks drawn, a bit each
 SWEEP_STATION = 1.0   # m: a sweep's stations at most this far apart
 SWEEP_VC = 2.5        # m: a change of grade is eased over this much each side
@@ -616,6 +624,7 @@ class Level:
         self.pits = []        # dicts (k_pit): tunnel mouths are cut in their walls
         self.pipes = []       # dicts (k_pipe)
         self.sweeps = []      # dicts (k_sweep, its legs: k_leg), built by finish_sweeps
+        self.channels = []    # channel Sweeps (their insides: no ground)
         self.tunnels = []     # dicts: tube sweeps under the ground (as pipes)
         self.glows = []       # (x, y, z, day, night, range): light underground
         self.mouths = []      # (E, D, r, pit, pipe, t): tunnel mouths (join_mouths)
@@ -838,6 +847,12 @@ class Level:
             box(x0 - w, x0, fl, 0.0, z0, z1)
             box(x1, x1 + w, fl, 0.0, z0, z1)
 
+    def open_ground(self, x, z):
+        """No ground at (x, z): a pit, or within a channel's rim."""
+        if any(x0 < x < x1 and z0 < z < z1 for x0, z0, x1, z1 in self.holes):
+            return True
+        return any(S.hole(x, z) for S in self.channels)
+
     def check_over_pits(self):
         """Nothing solid may stand on the ground where there is none: a
         box from the ground up (a prop's trunk or pole, a box) over a pit."""
@@ -849,6 +864,8 @@ class Level:
                 if x0 < cx < x1 and z0 < cz < z1:
                     raise LevelError(f"something solid stands at {cx:g},{cz:g}, over a pit "
                                      f"({x0:g},{z0:g},{x1:g},{z1:g}): move it")
+            if any(S.hole(cx, cz) for S in self.channels):
+                raise LevelError(f"something solid stands at {cx:g},{cz:g}, over a channel: move it")
 
     def bury_pits(self):
         """Drops a pit's faces hidden in what lines it: under a drawn slope
@@ -961,6 +978,8 @@ class Level:
             sides = {'n': (x0 - 1, x1 + 1, z0 - 1, z0), 's': (x0 - 1, x1 + 1, z1, z1 + 1),
                      'w': (x0 - 1, x0, z0, z1), 'e': (x1, x1 + 1, z0, z1)}
             for k, (bx0, bx1, bz0, bz1) in sides.items():
+                if k not in pit['walls']:
+                    continue
                 along_x = k in 'ns'
                 lo, hi = (bx0, bx1) if along_x else (bz0, bz1)
                 # A wall with a mouth in it is solid but for the pipe's
@@ -1413,9 +1432,48 @@ class Level:
             sw['mat'] = it.mat('concrete')
             if sw['sides'] < 6 or sw['r'] < 0.5:
                 raise LevelError(f"line {it.line}: tube too thin or few-sided")
+        elif sw['kind'] == SWEEP_CHANNEL:
+            sw.update(self.chan_params(it, None))
+            sw['mat'] = it.mat('concrete')
+            sw['hillmat'] = MATS[it.get('hillmat', 'grass')][0]
+            sw['bermmat'] = MATS[it.get('bermmat', 'parkconcrete')][0]
         else:
             raise LevelError(f"line {it.line}: sweep kind={kind} isn't done yet")
         self.sweeps.append(sw)
+
+    CHAN_KEYS = ('floor', 'r', 'h', 'berm', 'hill')
+
+    def chan_params(self, it, prev):
+        """A channel's section (per side: left, right) from floor= (half
+        width), r=, h=, berm=, hill= (degrees, or wall): `a` both sides or
+        `a,b`; carried on from prev where not given."""
+        out = {}
+        for key in self.CHAN_KEYS:
+            if not it.has(key):
+                if prev is None:
+                    raise LevelError(f"line {it.line}: a channel needs {key}=")
+                out[key] = prev[key]
+                continue
+            vals = it.get(key).split(',')
+            if len(vals) not in (1, 2):
+                raise LevelError(f"line {it.line}: {key}= is one value or two (left, right)")
+            vs = []
+            for v in vals:
+                if key == 'hill' and v == 'wall':
+                    vs.append(90.0)
+                    continue
+                try:
+                    vs.append(f32(float(v)))
+                except ValueError:
+                    raise LevelError(f"line {it.line}: bad {key}= value {v!r}")
+            if len(vs) == 1:
+                vs = vs * 2
+            if key == 'hill' and not all(5.0 <= v <= 90.0 for v in vs):
+                raise LevelError(f"line {it.line}: hill= is 5..90 degrees, or wall")
+            if key != 'hill' and any(v < 0 for v in vs):
+                raise LevelError(f"line {it.line}: {key}= can't be negative")
+            out[key] = tuple(vs)
+        return out
 
     def k_leg(self, it):
         """A piece of the last sweep's path: len= m straight, or R= m and
@@ -1436,6 +1494,14 @@ class Level:
             lg['len'] = f32(it.num('len', required=True))
             if lg['len'] < 0.5:
                 raise LevelError(f"line {it.line}: leg too short")
+        if sw['kind'] == SWEEP_CHANNEL:
+            prev = sw['legs'][-1] if sw['legs'] else sw
+            lg.update(self.chan_params(it, prev))
+            lg['steps'] = [f32(float(v)) for v in it.get('steps', '').split(',') if v]
+            lg['drop'] = f32(it.num('drop', 0.5))
+            for st in lg['steps']:
+                if not 1.0 < st < lg['len'] - 1.0:
+                    raise LevelError(f"line {it.line}: steps= are m along the leg, inside it")
         if sw['kind'] == SWEEP_TUBE:
             prev = sw['legs'][-1] if sw['legs'] else sw
             lg['r'] = f32(it.num('r', prev['r']))
@@ -1451,7 +1517,10 @@ class Level:
         for sw in self.sweeps:
             if not sw['legs']:
                 raise LevelError(f"line {sw['line']}: a sweep needs legs")
-            self.finish_tube(sw)
+            if sw['kind'] == SWEEP_CHANNEL:
+                self.finish_channel(sw)
+            else:
+                self.finish_tube(sw)
         self.sink_into_tubes()
 
     def sink_into_tubes(self):
@@ -1486,6 +1555,138 @@ class Level:
             if pf is not None and pf is not pm:
                 pf.polys.extend((far if far is not None else m).polys)
         self.meshes = keep
+
+    def finish_channel(self, sw):
+        """A channel (an open valley): its stations every SWEEP_STATION m
+        (two at a step: the floor drops across it), a collider a piece of
+        its path, the ground opened within its rim, and its meshes: the
+        floor and transitions, and each side's berm, hill or retaining
+        wall and a skirt of ground just past the rim."""
+        legs = sw['legs']
+        S = Sweep(SWEEP_CHANNEL, sw['line'])
+        x, y, z = sw['at']
+        S.pieces = [tuple(f32(v) for v in p) for p in walk_path(x, z, *sw['head'], legs)]
+        L = S.length
+        starts = [p[6] for p in S.pieces]
+        eases = []
+        for i in range(1, len(legs)):
+            if legs[i]['grade'] != legs[i - 1]['grade']:
+                vc = min(SWEEP_VC, legs[i - 1]['len'] / 2, legs[i]['len'] / 2)
+                eases.append((starts[i], vc, legs[i - 1]['grade'], legs[i]['grade']))
+
+        def grade(s):
+            for b, vc, g0, g1 in eases:
+                if b - vc <= s <= b + vc:
+                    return g0 + (g1 - g0) * (s - (b - vc)) / (2 * vc)
+            return legs[S.piece_at(s)]['grade']
+        n = int(math.ceil(L / 0.02))
+        inv = [y]
+        for k in range(n):
+            a, b = L * k / n, L * (k + 1) / n
+            inv.append(inv[-1] - (grade(a) + grade(b)) / 2 * (b - a))
+        steps = sorted((starts[i] + st, lg['drop']) for i, lg in enumerate(legs)
+                       for st in lg['steps'])
+
+        def floor_y(s, after):
+            f = min(n, max(0.0, s / L * n))
+            k = min(n - 1, int(f))
+            yy = inv[k] + (inv[k + 1] - inv[k]) * (f - k)
+            return yy - sum(d for ss, d in steps if ss < s or (after and ss == s))
+
+        def sect(s):
+            i = S.piece_at(s)
+            prev = legs[i - 1] if i else sw
+            t = min(1.0, max(0.0, (s - starts[i]) / legs[i]['len']))
+            return {key: tuple(prev[key][j] + (legs[i][key][j] - prev[key][j]) * t
+                               for j in (0, 1)) for key in self.CHAN_KEYS}
+
+        def station(s, after):
+            yy, sc = floor_y(s, after), sect(s)
+            runs = []
+            for j in (0, 1):
+                top = yy + sc['h'][j]
+                if top > -0.05:
+                    raise LevelError(f"line {sw['line']}: the channel's coping is above "
+                                     f"the ground {s:.1f} m along it")
+                a = sc['hill'][j]
+                runs.append(0.0 if a >= 89.99 else -top / math.tan(math.radians(a)))
+            return (f32(s), f32(yy), f32(-grade(s)), tuple(f32(v) for v in sc['floor']),
+                    tuple(f32(v) for v in sc['r']), tuple(f32(v) for v in sc['h']),
+                    tuple(f32(v) for v in sc['berm']), tuple(f32(v) for v in runs))
+        cuts = sorted(set([0.0, L] + starts + [ss for ss, _ in steps] +
+                          [b + d for b, vc, _, _ in eases for d in (-vc, vc)]))
+        ss = []
+        for a, b in zip(cuts, cuts[1:]):
+            m = max(1, int(math.ceil((b - a) / SWEEP_STATION)))
+            ss += [a + (b - a) * k / m for k in range(m)]
+        ss.append(L)
+        step_s = {st for st, _ in steps}
+        for st in ss:
+            if st in step_s:
+                S.st.append(station(st, False))
+            S.st.append(station(st, True))
+        sw['S'] = S
+        self.channels.append(S)
+        # a collider a piece: its footprint out to the rims
+        for i, (px, pz, hx, hz, Lp, k, s0) in enumerate(S.pieces):
+            xs, zs, ys = [], [], []
+            for j in range(17):
+                sj = s0 + Lp * j / 16
+                (cx, cz), (tx, tz) = S.place(sj)
+                pr = S.prof(sj)
+                for side, sg in ((0, 1.0), (1, -1.0)):
+                    wd = S.chan_width(pr, side) + 1.0
+                    xs.append(cx + tz * sg * wd)
+                    zs.append(cz - tx * sg * wd)
+                ys.append(pr['y'])
+            self.add_col(kind=COL_SWEEP, dir=0, walls=0, x0=min(xs), x1=max(xs),
+                         z0=min(zs), z1=max(zs), y0=min(ys) - 2.0, y1=0.0,
+                         sweep=S, i0=i, i1=i + 1)
+        chan_cols = [c for c in self.cols if c['kind'] == COL_SWEEP and c['sweep'] is S]
+        S.bbox = (min(c['x0'] for c in chan_cols), min(c['z0'] for c in chan_cols),
+                  max(c['x1'] for c in chan_cols), max(c['z1'] for c in chan_cols))
+        if not sw['drawn']:
+            return
+        # rings: 3 m on arcs and where the section changes, 8 m elsewhere,
+        # closer over eased grades; both sides of a step
+        rings = set([0.0, L] + starts)
+        for i, lg in enumerate(legs):
+            prev = legs[i - 1] if i else sw
+            fine = lg.get('R') or any(lg[key] != prev[key] for key in self.CHAN_KEYS)
+            step = 3.0 if fine else 8.0
+            m = max(1, int(math.ceil(lg['len'] / step)))
+            rings |= {starts[i] + lg['len'] * k / m for k in range(m)}
+        for b, vc, _, _ in eases:
+            rings |= {b + vc * k / 2 for k in range(-2, 3)}
+        rings = sorted(rings | step_s)
+        # pieces of about CHAN_PIECE m: the floor and each side apart
+        npc = max(1, int(math.ceil(L / CHAN_PIECE)))
+        cutsp = [L * k / npc for k in range(npc + 1)]
+        for k in range(1, npc):  # (not at a step)
+            for st in step_s:
+                if abs(cutsp[k] - st) < 0.5:
+                    cutsp[k] = st + 0.5
+        rings = sorted(set(rings) | set(cutsp))
+        for k in range(npc):
+            t0, t1 = cutsp[k], cutsp[k + 1]
+            span = [r for r in rings if t0 - 1e-6 <= r <= t1 + 1e-6]
+            # further off: the piece's ends, where legs start and its steps;
+            # furthest: its ends and steps only
+            mid_span = sorted(set([t0] + [r for r in span[1:-1] if r in step_s or
+                                          any(abs(r - b) < 1e-6 for b in starts)] + [t1]))
+            far_span = sorted(set([t0] + [r for r in span[1:-1] if r in step_s] + [t1]))
+            for part in ('floor', 0, 1):
+                near = chan_mesh(S, sw, span, step_s, part, coarse=0)
+                mid = chan_mesh(S, sw, mid_span, step_s, part, coarse=1)
+                far = chan_mesh(S, sw, far_span, step_s, part, coarse=2)
+                if near.polys:
+                    near.no_band = True
+                    near.lod_r = CHAN_LOD_R
+                    if far.polys:
+                        near.far2 = far  # (not a box: a solid block in the valley)
+                    else:
+                        near.no_box = True
+                    self.add_mesh(near, lod=True, coarse=mid)
 
     def finish_tube(self, sw):
         legs = sw['legs']
@@ -1813,7 +2014,7 @@ class Level:
         on the highest solid under it (a pit's floor, a box). A post with
         nothing under it is an error: it would run to y = 0 (14 m poles up
         out of a deep pit, seen as black lines against the sky)."""
-        hole = any(x0 < x < x1 and z0 < z < z1 for x0, z0, x1, z1 in self.holes)
+        hole = self.open_ground(x, z)
         if top > 0 and not hole:
             return 0.0
         y = min(top, 0.0) if not hole else top
@@ -2054,7 +2255,10 @@ class Level:
         fl = f32(it.num('floor', required=True))
         if fl >= 0:
             raise LevelError(f"line {it.line}: pit floor= must be below 0")
-        walls = it.get('walls', '0') != '0'
+        w = it.get('walls', '0')
+        walls = set('nesw') if w == '1' else set() if w == '0' else set(w)
+        if not walls <= set('nesw'):
+            raise LevelError(f"line {it.line}: pit walls= is 0, 1 or sides (n e s w)")
         self.holes.append((x0, z0, x1, z1))
         self.add_col(kind=COL_BOX, dir=0, walls=0, x0=x0, z0=z0, x1=x1,
                      z1=z1, y0=fl - 1.0, y1=fl)
@@ -2067,6 +2271,8 @@ class Level:
         # vertices, and any hairline gap there shows this, not the sky.
         rim = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
         for i in range(4):
+            if w not in ('0', '1') and 'nesw'[i] not in walls:
+                continue  # open: something else (a channel) carries on there
             (ax, az), (bx, bz) = rim[i], rim[(i + 1) % 4]
             nx, nz = bz - az, ax - bx  # outward for this winding
             for sgn in (1, -1):
@@ -2524,6 +2730,92 @@ def pipe_mesh(shape, sides, inner, outer, outside=False, capmat=None, seg=4.0,
     return m
 
 
+def chan_section(S, pr, sw, part, coarse):
+    """A channel's cross-section at a ring as [(u, y, mat of the segment
+    up to it)], u along the outward side direction: part 'floor' from the
+    left coping across to the right one (u signed: + left), or side 0/1
+    out from its coping (berm, hill or wall, the skirt)."""
+    t_, _ = sw['mat']
+    y = pr['y']
+
+    def side(j):
+        fw, r, h = pr['w'][j], pr['r'][j], pr['h'][j]
+        ext = Sweep.chan_ext(r, h)
+        pts = [(fw, y, t_)]
+        na = 1 if coarse else CHAN_ARC
+        thm = math.pi / 2 if h >= r else math.acos(max(-1.0, min(1.0, (r - h) / r))) if r > 0 else 0.0
+        for i in range(1, na + 1):
+            th = thm * i / na
+            pts.append((fw + r * math.sin(th), y + r * (1 - math.cos(th)), t_))
+        pts.append((fw + ext, y + h, t_))
+        return pts
+
+    if part == 'floor' and coarse == 2:  # furthest: just the floor (the sides
+        return [(pr['w'][0], y, t_), (-pr['w'][1], y, t_)]  # start at its edges)
+    if part == 'floor':
+        left = [(u, yy, m) for u, yy, m in side(0)]
+        right = side(1)
+        # left coping .. left floor edge (u +), then the floor across to
+        # the right side (u -)
+        out = []
+        for i in range(len(left) - 1, -1, -1):
+            u, yy, _ = left[i]
+            out.append((u, yy, left[i + 1][2] if i + 1 < len(left) else t_))
+        for u, yy, m in right:
+            out.append((-u, yy, m))
+        return out
+    j = part
+    fw, r, h = pr['w'][j], pr['r'][j], pr['h'][j]
+    wb = fw + Sweep.chan_ext(r, h) + pr['berm'][j]
+    run = pr['run'][j]
+    rim = wb + run
+    if coarse == 2:  # furthest: the side, its berm and the hill as one slope
+        return [(fw, y, t_),
+                (rim, 0.0, sw['hillmat'] if run > 0.05 else t_),
+                (rim + CHAN_SKIRT, -0.03, sw['hillmat'])]
+    return [(fw + Sweep.chan_ext(r, h), y + h, t_), (wb, y + h, sw['bermmat']),
+            (rim, 0.0, sw['hillmat'] if run > 0.05 else t_),
+            (rim + CHAN_SKIRT, -0.03, sw['hillmat'])]
+
+
+def chan_mesh(S, sw, rings, step_s, part, coarse):
+    """A channel's mesh between rings (s along it; a step's s: two rings,
+    before and after the drop) for one part (chan_section)."""
+    m = Mesh()
+    secs = []
+    for s in rings:
+        for after in ((False, True) if s in step_s else (True,)):
+            pr = S.prof(s if after else s - 1e-4)
+            (cx, cz), (tx, tz) = S.place(s)
+            lx, lz = tz, -tx
+            sg = -1.0 if part == 1 else 1.0
+            sec = chan_section(S, pr, sw, part, coarse)
+            secs.append((s, (tx, tz), [((cx + lx * sg * u, yy, cz + lz * sg * u), u, yy, mt)
+                                       for u, yy, mt in sec], sg, None))
+    for (sa, ta, A, _, _), (sb, tb, B, _, _) in zip(secs, secs[1:]):
+        for i in range(len(A) - 1):
+            pts = []
+            for q in (A[i][0], A[i + 1][0], B[i + 1][0], B[i][0]):
+                if not pts or max(abs(q[k] - pts[-1][k]) for k in range(3)) > 1e-4:
+                    pts.append(q)
+            if len(pts) > 2 and max(abs(pts[0][k] - pts[-1][k]) for k in range(3)) <= 1e-4:
+                pts.pop()
+            if len(pts) < 3:
+                continue
+            mt = A[i + 1][3]
+            if abs(sb - sa) < 1e-6:
+                n = (ta[0], 0.0, ta[1])  # a step's face: faces downstream
+            else:
+                n = poly_normal(pts)
+                # toward the open air, high over the path
+                (cx, cz), _ = S.place((sa + sb) / 2)
+                mid = [sum(q[k] for q in pts) / len(pts) for k in range(3)]
+                if (n[0] * (cx - mid[0]) + n[1] * (60.0 - mid[1]) + n[2] * (cz - mid[2])) < 0:
+                    n = tuple(-v for v in n)
+            m.poly(pts, n, mt)
+    return m
+
+
 def sweep_tube_mesh(S, sides, inner, rings, span, water=False, grates=()):
     """A tube sweep's inside between rings (s along it): `sides` flat
     faces as pipe_mesh; below a floor, the section's points are pulled
@@ -2798,6 +3090,24 @@ def floor_rects(lv):
     # No floor under solids, except a 1 m margin inside their edges: a
     # solid's base meets the floor without shared vertices, and a hairline
     # gap there must show floor, not the sky. Pits are holes: all open.
+    # Channels: no ground tile reaching inside the rim, cut in whole
+    # CHAN_CUT blocks (few, big tiles; the channel's skirt, a little
+    # below, covers what's left open past the rim)
+    cut = set()
+    for c in lv.cols:
+        if c['kind'] != COL_SWEEP or c['sweep'].kind != SWEEP_CHANNEL:
+            continue
+        for j in range(max(0, int(math.floor(c['z0'] - gz0))), min(H, int(math.ceil(c['z1'] - gz0)))):
+            for i in range(max(0, int(math.floor(c['x0'] - gx0))), min(W, int(math.ceil(c['x1'] - gx0)))):
+                if (i // CHAN_CUT, j // CHAN_CUT) not in cut and c['sweep'].hole(
+                        gx0 + i + 0.5, gz0 + j + 0.5, c['i0'], c['i1'], m=0.75):
+                    cut.add((i // CHAN_CUT, j // CHAN_CUT))
+    for bi, bj in cut:
+        for j in range(bj * CHAN_CUT, min(H, (bj + 1) * CHAN_CUT)):
+            for i in range(bi * CHAN_CUT, min(W, (bi + 1) * CHAN_CUT)):
+                # (only where the skirt covers: not past the channel's ends)
+                if any(S.hole(gx0 + i + 0.5, gz0 + j + 0.5, m=CHAN_SKIRT - 1.0) for S in lv.channels):
+                    grid[j][i] = None
     holes = set(lv.holes)
     for sx0, sz0, sx1, sz1 in lv.solid_floor:
         m = 0 if (sx0, sz0, sx1, sz1) in holes else 1
@@ -2913,6 +3223,7 @@ class Solids:
 
     def __init__(self, lv):
         self.cols, self.holes = lv.cols, lv.holes
+        self.open_ground = lv.open_ground
         self.grid = {}
         for k, c in enumerate(lv.cols):
             for j in range(int(math.floor(c['z0'] / self.CELL)), int(math.floor(c['z1'] / self.CELL)) + 1):
@@ -2922,7 +3233,7 @@ class Solids:
     def solid(self, x, y, z):
         near = self.grid.get((int(math.floor(x / self.CELL)), int(math.floor(z / self.CELL))), ())
         tunnel = False
-        if y < 0 and not any(h[0] < x < h[2] and h[1] < z < h[3] for h in self.holes):
+        if y < 0 and not self.open_ground(x, z):
             if not in_tube(near, (x, y, z)):
                 return True
             tunnel = y < -0.25  # in a tunnel: only the tunnels' shells (park.c)
@@ -3208,15 +3519,15 @@ class Sweep:
             return True
         return p[1] < self.chan_height(pr, k, uw)
 
-    def hole(self, x, z, i0=0, i1=None):
-        """Within a channel's rim (no ground there)."""
+    def hole(self, x, z, i0=0, i1=None, m=0.0):
+        """Within a channel's rim (no ground there), or m beyond it."""
         if self.kind != SWEEP_CHANNEL:
             return False
         fr = self.frame(x, z, i0, i1)
         if fr is None:
             return False
         pr = self.prof(fr[0])
-        return abs(fr[1]) < self.chan_width(pr, 0 if fr[1] >= 0 else 1)
+        return abs(fr[1]) < self.chan_width(pr, 0 if fr[1] >= 0 else 1) + m
 
 
 def walk_path(x, z, hx, hz, legs):
@@ -4266,9 +4577,7 @@ def ground_shadow_decals(lv, shadows, solids):
                     # the ground there? (texel middle)
                     u, v = u0 + (i + 0.5) * du, v0 + (j + 0.5) * dv
                     x, z = u * ux + v * vx, u * uz + v * vz
-                    if solids.solid(x, 0.03, z) or any(
-                            hx0 <= x <= hx1 and hz0 <= z <= hz1
-                            for hx0, hz0, hx1, hz1 in lv.holes):
+                    if solids.solid(x, 0.03, z) or lv.open_ground(x, z):
                         cov = 0.0
                 tex.append(max(0, min(15, int(cov * 15 + 0.5))))
         if not any(tex):
@@ -4450,6 +4759,7 @@ def pvs_occluders(lv, m):
     return occ
 
 
+
 def ray_blocked(ex, ey, ez, tx, ty, tz, occ):
     """Index of an occluder the segment passes under the top of (inside
     its footprint), or -1. Occluders reach down into the ground, so a lower
@@ -4542,7 +4852,43 @@ def under_open(lv, tubes, p):
         x0, z0, x1, z1 = pit['rect']
         if x0 < p[0] < x1 and z0 < p[2] < z1 and p[1] > pit['floor']:
             return True
-    return in_tube(tubes, p)
+    return chan_air(lv, p) or in_tube(tubes, p)
+
+
+CHAN_AIR_CELL = 0.5  # m: chan_air's cells
+
+
+def chan_air(lv, p):
+    """p is in a channel's open air: inside its rim, above its surface
+    (in CHAN_AIR_CELL cells, open over the lowest surface at any of the
+    cell's corners within the rim: a little more open, never less)."""
+    if not lv.channels:
+        return False
+    cache = lv.__dict__.setdefault('_chan_air', {})
+    key = (int(math.floor(p[0] / CHAN_AIR_CELL)), int(math.floor(p[2] / CHAN_AIR_CELL)))
+    low = cache.get(key, False)
+    if low is False:
+        low = None
+        for S in lv.channels:
+            bx0, bz0, bx1, bz1 = S.bbox
+            for a in (0, 1):
+                for b in (0, 1):
+                    x, z = (key[0] + a) * CHAN_AIR_CELL, (key[1] + b) * CHAN_AIR_CELL
+                    if not (bx0 <= x <= bx1 and bz0 <= z <= bz1):
+                        continue
+                    fr = S.frame(x, z)
+                    if fr is None:
+                        continue
+                    pr = S.prof(fr[0])
+                    k = 0 if fr[1] >= 0 else 1
+                    if abs(fr[1]) >= S.chan_width(pr, k):
+                        continue
+                    g = S.chan_height(pr, k, abs(fr[1]))
+                    if pr['h'][k] > pr['r'][k] and abs(fr[1]) > pr['w'][k] + pr['r'][k]:
+                        g = max(g, pr['y'] + pr['h'][k])
+                    low = g if low is None else min(low, g)
+        cache[key] = low
+    return low is not None and p[1] > low
 
 
 def under_ray(lv, tubes, a, b, fog):
@@ -4724,13 +5070,41 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
 
     solids = Solids(lv)
 
+    # mouths whose pit opens onto a channel: seen from down in the channel
+    # too (or from above it, through its opening), along open air
+    chan_mouth = [any(S.hole(x, z, m=1.5) for S in lv.channels
+                      for x, z in ((mo[3]['rect'][0], mo[3]['rect'][1]), (mo[3]['rect'][2], mo[3]['rect'][3]),
+                                   (mo[3]['rect'][0], mo[3]['rect'][3]), (mo[3]['rect'][2], mo[3]['rect'][1]),
+                                   ((mo[3]['rect'][0] + mo[3]['rect'][2]) / 2, mo[3]['rect'][1]),
+                                   ((mo[3]['rect'][0] + mo[3]['rect'][2]) / 2, mo[3]['rect'][3]),
+                                   (mo[3]['rect'][0], (mo[3]['rect'][1] + mo[3]['rect'][3]) / 2),
+                                   (mo[3]['rect'][2], (mo[3]['rect'][1] + mo[3]['rect'][3]) / 2)))
+                  for mo in mouths]
+    chan_ok = {}
+
+    def through_channel(e, mi):
+        """A ray from e reaches mouth mi through open air (a channel's)."""
+        key = (e, mi)
+        if key not in chan_ok:
+            mo = mouths[mi]
+
+            def ray(d):
+                a = e
+                if e[1] > 0.0:  # (above the ground it's all open: from where it goes under)
+                    f = e[1] / (e[1] - d[1])
+                    a = tuple(e[i] + (d[i] - e[i]) * f for i in range(3))
+                return under_ray(lv, tubes, a, d, fog)
+            chan_ok[key] = math.dist(e, mo[0]) <= fog and any(ray(d) for d in mo[4])
+        return chan_ok[key]
+
     def seen_by(eyes, cx0, cz0):
-        """The tunnel chunks eyes (above the ground or down in a pit) see
-        through the mouths."""
+        """The tunnel chunks eyes (above the ground, down in a pit or in a
+        channel) see through the mouths."""
         seen = set()
         if not eyes:
             return seen
         for mi, (E, D, r, pit, _, pp, tm) in enumerate(mouths):
+            via = chan_mouth[mi]
             corners = [(cx0, cz0), (cx0 + size, cz0), (cx0, cz0 + size), (cx0 + size, cz0 + size)]
             if all((x - E[0]) * D[0] + (z - E[2]) * D[2] >= 0.0 for x, z in corners) and \
                     not any(e[1] < 0 for e in eyes):
@@ -4749,9 +5123,11 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
                     if e[1] >= 0.0:
                         f = e[1] / (e[1] - dp[1])
                         x, z = e[0] + (dp[0] - e[0]) * f, e[2] + (dp[2] - e[2]) * f
-                        if not (px0 - pad < x < px1 + pad and pz0 - pad < z < pz1 + pad):
+                        if not (px0 - pad < x < px1 + pad and pz0 - pad < z < pz1 + pad) and \
+                                not (via and chan_air(lv, (x, -0.01, z)) and through_channel(e, mi)):
                             continue
-                    elif not (px0 < e[0] < px1 and pz0 < e[2] < pz1):
+                    elif not (px0 < e[0] < px1 and pz0 < e[2] < pz1) and \
+                            not (via and through_channel(e, mi)):
                         continue
                     got = reach(e, mi, dp)
                     if best is None or got > best:
@@ -4799,6 +5175,22 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
                                       for a in range(5) for b in range(5)
                                       for y in (fl + 0.3, fl + 1.5, fl * 0.6, fl * 0.3, -0.3, -0.02))
                                      if not solids.solid(*q)]
+            if lv.channels and not hi:
+                # eyes down in a channel (its air, over its surface)
+                for a in range(5):
+                    for b in range(5):
+                        x, z = cx0 + size * a / 4, cz0 + size * b / 4
+                        for S in lv.channels:
+                            fr = S.frame(x, z) if S.hole(x, z) else None
+                            if fr is None:
+                                continue
+                            pr = S.prof(fr[0])
+                            k = 0 if fr[1] >= 0 else 1
+                            g = S.chan_height(pr, k, abs(fr[1]))
+                            for f in (0.0, 0.33, 0.67):
+                                y = g + 0.3 + (-0.3 - g - 0.3) * f
+                                if y < -0.3 and not S.solid((x, y, z)):
+                                    eyes.append((x, y, z))
             seen = seen_by(eyes, cx0, cz0)
             # (beyond a tunnel's far end: what's seen from there, any chunk)
             extra = {ci for ci in seen if ci not in under}
@@ -5468,6 +5860,8 @@ def emit_level(lv, out, mesh_names):
             shadow_split(m, shadows)
             if far is not None:
                 shadow_split(far, shadows, soft=far is not m)
+            if getattr(m, 'far2', None) is not None:
+                shadow_split(m.far2, shadows, soft=True)
     lv.stats.update({'shadow_' + k: v for k, v in shadows.stats.items()})
     # Bake vertex colours into every level mesh (near and far versions).
     lv.near_index()
@@ -5477,6 +5871,8 @@ def emit_level(lv, out, mesh_names):
                 continue  # ground tiles stay as they are
             if far is not None and far is not m:
                 bake(lv, far, (key, k), solids, detail=0.0, band=False)  # far: flat
+            if getattr(m, 'far2', None) is not None:
+                bake(lv, m.far2, (key, k), solids, detail=0.0, band=False)
             bake(lv, m, (key, k), solids)
     for name, m in sorted(lv.shared.items()):
         bake(lv, m, name, solids, prop=True)
@@ -5489,6 +5885,9 @@ def emit_level(lv, out, mesh_names):
             if far is not None:
                 night_mesh(far, nlight)
                 light_mesh(far, shadows)
+            if getattr(m, 'far2', None) is not None:
+                night_mesh(m.far2, nlight)
+                light_mesh(m.far2, shadows)
     decal_rows = []
     for d in lv.decals:
         c, u, v, n = d['c'], d['u'], d['v'], d['n']
@@ -5596,7 +5995,9 @@ def emit_level(lv, out, mesh_names):
                 if q is not None and len(q) < len(tris):
                     l1 = q
             under = getattr(m, 'under', False)
-            if not floor and not under and len(l1) > BOX_TRIS:
+            if getattr(m, 'far2', None) is not None:
+                l2 = m.far2.tris  # its own furthest version (not a box)
+            elif not floor and not under and len(l1) > BOX_TRIS and not getattr(m, 'no_box', False):
                 bm = box_mesh_of(l1)
                 l2 = bm.tris
             if not floor and not under:
@@ -5607,7 +6008,8 @@ def emit_level(lv, out, mesh_names):
                 parts = [(1, tris, True), (2 if l2 else 6, l1, False)]
             if l2:
                 parts.append((4, l2, False))
-            objs.append((r, parts))
+            # (lod_r: the radius its LOD levels go by, if not its own)
+            objs.append((getattr(m, 'lod_r', r), parts))
         for pr in props:
             name, x, y, z, yaw, _ = pr
             (cx_, cy_, cz_), r = shared_bounds[name]

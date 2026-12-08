@@ -1,7 +1,7 @@
 # The storm drain (levels/city.lvl): from the drain yard, one push,
 # through the barrier's gap, down the funnel into the tunnel (dim, lit
 # from its mouths, water strip, grates), round its eased bends, through
-# the loop chamber, the full pipe and out of the bell-mouth into the
+# the chamber, the full pipe and out of the bell-mouth into the
 # valley's head. Golden: tests/golden/drain/.
 start city:drain
 seed 1

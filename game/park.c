@@ -609,13 +609,21 @@ static bool sweep_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float rad,
          i + 1 < sw->n_stations && sw->st[i].s <= f.s + 1.0f; i++) {
       const lvl_station_t *a = &sw->st[i], *b = &sw->st[i + 1];
       if (b->s != a->s) continue;
-      const bool down = b->y < a->y; /* the floor drops going along */
-      const float top = down ? a->y : b->y, bot = down ? b->y : a->y;
+      /* the surface's height either side of it, across the whole section
+       * (floor, sides, berm and hill all step) */
+      const int k = f.w >= 0.0f ? 0 : 1;
+      sw_prof_t pa, pb;
+      sweep_prof(sw, a->s - 1e-3f, &pa);
+      sweep_prof(sw, a->s, &pb);
+      if (absf(f.w) > chan_width(&pb, k) && absf(f.w) > chan_width(&pa, k)) continue;
+      const float ha = chan_height(&pa, k, absf(f.w)), hb = chan_height(&pb, k, absf(f.w));
+      const bool down = hb < ha; /* the surface drops going along */
+      const float top = down ? ha : hb, bot = down ? hb : ha;
+      if (top - bot < 0.05f) continue;
       const float into = down ? a->s + rad - f.s : f.s - (a->s - rad);
       if (into <= 0.0f || into > rad + 1.0f || p->y > top - STEP_HEIGHT ||
           p->y < bot - 0.5f)
         continue;
-      if (absf(f.w) > pr.w[f.w >= 0.0f ? 0 : 1] + 0.5f) continue;
       hit = true;
       pen = into;
       out = down ? f.t : v3_scale(f.t, -1.0f);

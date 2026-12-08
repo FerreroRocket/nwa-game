@@ -131,7 +131,9 @@ levels/          level sources (format: levels/README.md): lab.lvl (the
                  test park all physics tests and old replays use),
                  city.lvl (the game's world, its storm drain: a tube
                  sweep from the drain yard's funnel, with its own
-                 visibility rows, level.h pvs_under, to the valley's head)
+                 visibility rows, level.h pvs_under, to the valley's head;
+                 the spillway valley: a channel sweep, 320 m down to
+                 a bowl)
 tests/           host unit tests, replays/*.txt, golden/ screenshots,
                  bench.c (frame-time estimate, fitted to the calculator),
                  charsheet.c (the character sheet)

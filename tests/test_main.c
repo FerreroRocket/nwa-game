@@ -1819,8 +1819,7 @@ static void test_tubes(void) {
  * slow rider back and forth. */
 /* The city's storm drain (levels/city.lvl): from the drain yard, a push
  * down the funnel into the tunnel, round its eased bends (never up and
- * over the top), through the loop chamber (round the loop, or beside it)
- * and the full pipe, out of the bell-mouth into the valley's head,
+ * over the top), through the chamber and the full pipe, out of the bell-mouth into the valley's head,
  * whatever the push, no bails; inside a tunnel there's no ground and the
  * tunnel has its own visibility row, which hides most of the city, and
  * the plaza's rows hide the tunnels. */
@@ -1881,8 +1880,9 @@ static void test_storm_drain(void) {
     seen += BIT(row, c);
     seen_above += BIT(above, c);
     /* (past the first bend: down the funnel, its start shows) */
+    /* (tunnel pieces: small spheres; the valley's head hill is in the box too) */
     if (ch->cy < -3.0f && ch->cx > 20.0f && ch->cx < 96.0f && ch->cz > 60.0f &&
-        ch->cz < 125.0f) {
+        ch->cz < 125.0f && ch->radius < 12.0f) {
       tunnels++;
       tunnels_seen += BIT(plaza, c);
     }
@@ -3386,7 +3386,7 @@ static void test_pvs_conservative(void) {
                e[0], e[1], e[2], l[0], l[1], l[2]); /* a seam shows what's behind it: here a tunnel or not */
     } else {
       if (diff > 2) bad++;
-      if (tested - same <= 5)
+      if (tested - same <= 5 || getenv("PVS_TRACE"))
         fprintf(stderr, "pvs changed %d px: eye %.9g %.9g %.9g look %.9g %.9g "
                 "%.9g\n", diff, e[0], e[1], e[2], l[0], l[1], l[2]);
     }
@@ -4812,6 +4812,99 @@ static void test_all_challenges_proved(void) {
              k_level_city.challenges[i].name);
   CHECK(s_chal_proved == (1u << n) - 1u);
   printf("challenges: all %d completed by a test\n", n);
+}
+
+/* The spillway valley (levels/city.lvl): the city's channel sweep. */
+static const lvl_sweep_t *city_channel(void) {
+  const level_t *lv = &k_level_city;
+  for (int c = 0; c < lv->n_cols; c++)
+    if (lv->cols[c].kind == COL_SWEEP && lv->cols[c].sweep->kind == SWEEP_CHANNEL)
+      return lv->cols[c].sweep;
+  return NULL;
+}
+
+/* p in a sweep's frame (park.c sweep_frame, a little past its ends): its
+ * path's tangent there, w to its left, s along it. */
+static bool sweep_frame_at(const lvl_sweep_t *sw, vec3_t p, float *tx, float *tz,
+                           float *w, float *s) {
+  for (int i = 0; i < sw->n_pieces; i++) {
+    const lvl_piece_t *pc = &sw->pieces[i];
+    const float dx = p.x - pc->x, dz = p.z - pc->z;
+    float u, ww, ttx, ttz;
+    if (pc->k == 0.0f) {
+      u = dx * pc->hx + dz * pc->hz;
+      ww = dx * pc->hz - dz * pc->hx;
+      ttx = pc->hx;
+      ttz = pc->hz;
+    } else {
+      const float sg = pc->k > 0.0f ? 1.0f : -1.0f, R = sg / pc->k;
+      const float cx = pc->x + pc->hz * R * sg, cz = pc->z - pc->hx * R * sg;
+      const float ax = pc->x - cx, az = pc->z - cz, bx = p.x - cx, bz = p.z - cz;
+      const float a = atan2f(az * bx - ax * bz, ax * bx + az * bz);
+      u = sg * a * R;
+      ww = sg * (R - sqrtf(bx * bx + bz * bz));
+      ttx = pc->hx * cosf(a) + pc->hz * sinf(a);
+      ttz = -pc->hx * sinf(a) + pc->hz * cosf(a);
+    }
+    if (u < (i == 0 ? -5.0f : 0.0f) || u > pc->len + (i == sw->n_pieces - 1 ? 5.0f : 0.0f))
+      continue;
+    *tx = ttx, *tz = ttz, *w = ww, *s = pc->s0 + u;
+    return true;
+  }
+  return false;
+}
+
+/* The valley, ridden: from the drain yard a push, the storm drain, then
+ * a rider steering down the valley (along its path, back toward its
+ * middle) rides all of it into the bowl at its end, no bails, never below
+ * its floor; the frames on the way are drawn (the queue peak counts the
+ * valley's views). Going straight on, never steering, the rider runs up
+ * the first bend's bank and rolls back, never through the surface. */
+static void test_valley(void) {
+  const lvl_sweep_t *sw = city_channel();
+  CHECK(sw != NULL);
+  if (!sw) return;
+  const lvl_piece_t *last = &sw->pieces[sw->n_pieces - 1];
+  const float L = last->s0 + last->len;
+  for (int k = 0; k < 2; k++) {
+    game_init(0);
+    CHECK(game_start_level("city:drain"));
+    const skater_t *sk = game_skater();
+    float s_max = 0.0f, min_y = 0.0f, top_speed = 0.0f;
+    int bowl_at = -1;
+    for (int f = 0; f < 70 * RENDER_HZ && bowl_at < 0 && !sk->bails; f++) {
+      buttons_t held = f >= 1 && f < RENDER_HZ ? BTN_OK : 0;
+      float tx, tz, w, s;
+      const bool in = sk->pos.x < 40.0f && sk->pos.y < -15.0f &&
+                      sweep_frame_at(sw, sk->pos, &tx, &tz, &w, &s);
+      if (k == 0 && in && sk->grounded) {
+        /* aim along the path, back toward its middle */
+        const float dx = tx + tz * -0.08f * w, dz = tz - tx * -0.08f * w;
+        const float cr = sk->fwd.x * dz - sk->fwd.z * dx;
+        if (cr < -0.08f) held |= BTN_LEFT;
+        else if (cr > 0.08f) held |= BTN_RIGHT;
+      }
+      if (k == 0) play_frame(held, f);
+      else game_frame(held);
+      if (in) {
+        if (s > s_max) s_max = s;
+        if (sk->pos.y < min_y) min_y = sk->pos.y;
+        const float v = skater_speed(sk);
+        (void)tx, (void)tz, (void)w;
+        if (v > top_speed) top_speed = v;
+      }
+      if (sk->pos.x < last->x - last->len - 3.0f) bowl_at = f;
+    }
+    printf("%svalley (%s): %.0f of %.0f m, in the bowl at %.1f s, top speed "
+           "%.1f m/s, lowest %.2f, bails %u", k ? ", " : "",
+           k ? "straight on" : "steering", s_max, L, bowl_at / (float)RENDER_HZ,
+           top_speed, min_y, sk->bails);
+    /* steering: all the way, no bail; straight on: up the first bend's
+     * bank and back (rolling back into a spill step's riser may bail) */
+    CHECK(k || (bowl_at > 0 && sk->bails == 0));
+    CHECK(min_y > sw->st[sw->n_stations - 1].y - 0.1f);
+  }
+  printf("\n");
 }
 
 static void test_play_queue_headroom(void) {
@@ -7237,6 +7330,7 @@ int main(int argc, char **argv) {
   RUN(test_lab_loops);
   RUN(test_storm_drain);
   RUN(test_drain_challenges);
+  RUN(test_valley);
   RUN(test_characters);
   RUN(test_character_data);
   RUN(test_quirks_option);

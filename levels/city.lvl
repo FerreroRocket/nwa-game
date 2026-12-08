@@ -1,7 +1,7 @@
 # The city: a plaza in the middle (7a), a winding hill road east to the
 # skatepark (7b) and one west to the mega ramp area (7c).
 # x east, z south (north = -z), y up; metres. Format: levels/README.md.
-level name=city bounds=-300,-60,320,214 fog=40,128 ground=road
+level name=city bounds=-300,-60,320,222 fog=40,128 ground=road
 # The distant scene, behind everything (levels/README.md `skyline`):
 # panoramas along the city, blended as you go; hills all round.
 skyline at=0,0
@@ -498,16 +498,14 @@ pit rect=-4.25,30,4.25,50 floor=-5 walls=1
 loft rect=-4.25,30,0,50 face=e r=7,2.25 h=0.02,5 base=-0.02 rise=-4.98 step=5 walls=none sides=0 mat=concrete deckmat=parkconcrete
 loft rect=0,30,4.25,50 face=w r=7,2.25 h=0.02,5 base=-0.02 rise=-4.98 step=5 walls=none sides=0 mat=concrete deckmat=parkconcrete
 floor rect=-300,60,320,214 mat=grass big=64
+floor rect=-300,214,320,222 mat=grass big=64
 road path=12.5,26,12.5,58 width=7 r=4 edge=1 mat=road edgemat=sidewalk
 road path=-30,26,-30,58 width=7 r=4 edge=1 mat=road edgemat=sidewalk
 
 # ================================================== the storm drain
 # From the funnel's headwall a 4.5 m drain (ten-sided) runs south, bends
-# east under the rim road, falls steeply (20 %) and opens (a cone) into
-# the loop chamber: 8.4 m across, a flat floor 6.4 m wide with a loop on
-# it, its way in on the middle line (ride straight on and you ride it;
-# out on the left; steer round it on the right to skip it),
-# two grates in its roof. It narrows to 4.5 m again, bends south falling
+# east, falls steeply (20 %) and opens (a cone) into a chamber: 8.4 m
+# across, a flat floor 6.4 m wide, two grates in its roof. It narrows to 4.5 m again, bends south falling
 # 10 % (speed for the full pipe), runs straight (the full pipe: carve
 # over the top), bends west and flares (a 12 m bell-mouth, r 2.25 -> 5)
 # out into the valley's head. Each bend is eased in and out (R 40, 20,
@@ -537,12 +535,37 @@ leg R=13 turn=-50 grade=0.04
 leg R=20 turn=-10 grade=0.04
 leg R=40 turn=-10 grade=0.04
 leg len=12 grade=0.04 r=5
-loop at=50,-10.345,73.81 fwd=e side=n r=2.0 width=1.8 offset=2.4
-# The valley's head (for now: a pit to come out into, a quarter pipe at
-# its far end; stop on the lift to go back up to the drain yard).
-pit rect=38,123,58,147 floor=-20.38 walls=1
-qp rect=38,123,43,147 face=e r=5 h=5 base=-20.38 walls=none mat=concrete
-lift rect=46,130,52,140 spawn=drain
+
+# ================================================== the spillway valley
+# The storm drain comes out in the head pool (a walled pit, open to the
+# west), and the valley runs on from it: a concrete channel 320 m
+# downhill, its floor and curved sides ridden like a long snake run,
+# grass hills (north and, at first, south) up to the streets, then
+# retaining walls as it cuts deeper. V0 the head pool flares out of the
+# pit; V1 gentle banks round a long left; V2 the spill steps (three
+# 0.8 m ledges); V3 steep walls round a right; V4 the chute (22 %); V5
+# a left; V6 the gated spillway (a 1 m sill at its end); V7; V8 the
+# run-out round a right; V9 flares into the bowl.
+pit rect=38,123,58,147 floor=-20.38 walls=nes
+sweep kind=channel at=38,-20.38,135 head=-1,0 floor=12 r=0 h=0 berm=0 hill=wall mat=concrete
+leg len=14 grade=0.05 floor=5 r=6 h=2.5 berm=2 hill=35
+leg len=6 grade=0.05
+leg R=80 turn=30 grade=0.075 r=7 berm=2.5
+leg len=34 grade=0.05 r=4 h=3.8 berm=2 steps=10,18,26 drop=0.8
+leg R=70 turn=-45 grade=0.08 floor=4.5 r=4.5 h=4.2 hill=wall,35
+leg len=22 grade=0.22 floor=3.5 r=4 h=3 berm=1.5 hill=wall
+leg R=70 turn=40 grade=0.07 floor=6 r=6.5 h=2.8 berm=2.5
+leg len=32 grade=0.06 floor=7.75 r=5 h=3.5 steps=30 drop=1
+leg len=18 grade=0.06 floor=6
+leg R=60 turn=-25 grade=0.03 floor=7 r=7 h=2 berm=3
+leg len=22 grade=0.005 floor=13 r=4.5 h=4.5 berm=4
+# The bowl: a half round at the valley's end (flat r 13, a 4.5 m
+# transition, a 4 m deck), sunk in a walled pit open to the channel.
+# Stop on the lift at its far side to go back to the drain yard.
+pit rect=-287.69,173.44,-266.19,216.44 floor=-46.18 walls=nsw
+corner at=-266.19,194.94 r0=13 r=4.5 h=4.5 quad=nw base=-46.18 deck=4 mat=concrete deckmat=parkconcrete
+corner at=-266.19,194.94 r0=13 r=4.5 h=4.5 quad=sw base=-46.18 deck=4 mat=concrete deckmat=parkconcrete
+lift rect=-287.4,192,-285.4,198 spawn=drain
 
 # ================================================== graffiti and decals
 # Graffiti is baked into the walls: `graffiti` gives a wall texture's

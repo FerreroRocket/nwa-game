@@ -616,6 +616,7 @@
 /* ... and a chunk's overlays are left out once the triangle queue holds
  * this share of R_MAX_TRIS (the rider, props and decals come after). */
 #define SHADOW_QUEUE_MAX 0.6f
+#define SHADE_RINGS 4 /* drawn ring by ring out to shade_far, nearest first */
 /* The rider's shadow (game.c rider_shadow_begin): each part and the
  * board cast along the sun onto the surface ridden, or the nearest one
  * below whose normal's y is over RIDER_SHADOW_MIN_NY (not a wall),
