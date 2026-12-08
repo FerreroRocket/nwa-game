@@ -3431,6 +3431,13 @@ class Sweep:
                 return s0 + u, w, (tx, tz)
         return None
 
+    def piece_at(self, s):
+        """The index of the piece s is along."""
+        for i, p in enumerate(self.pieces):
+            if s < p[6] + p[4]:
+                return i
+        return len(self.pieces) - 1
+
     def station(self, s):
         lo, hi = 0, len(self.st) - 1
         while hi - lo > 1:
@@ -5005,7 +5012,11 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
                 c = (0.95 * math.cos(a), 0.95 * math.sin(a))
                 if hasattr(m, 'sweep'):
                     q = m.sweep.tube_point(t, c)
-                    if m.sweep.tube_inside(q):
+                    # (in its own piece's frame: where a winding tunnel
+                    # passes near itself in plan, the first piece whose
+                    # span takes q may be another stretch)
+                    i = m.sweep.piece_at(t)
+                    if m.sweep.tube_inside(q, i, i + 1):
                         pts.append(q)
                 else:
                     pts.append(pipe_point(m.shape, t, c))

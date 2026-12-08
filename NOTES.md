@@ -1886,6 +1886,12 @@ aa23188 + ef695a1, C 656c931). What's there now:
   (airs out of the flare land on concrete).
 - Tunnel chunks wholly underground aren't drawn where the fog's end
   dithers out (r_sphere_past_haze): the ground there let them through.
+- The bell-mouth (the tunnel's last piece) was culled from inside it:
+  the converter tested its wall points against the first piece whose
+  span took them (Sweep.frame), here a stretch 60 m away where the
+  tunnel passes near itself in plan; now against their own piece.
+  test_storm_drain checks every chunk round an eye in the tunnel is in
+  its row.
 - test_valley: a rider steering along the path (back toward its middle)
   rides drain yard -> bowl in 53.6 s, top 13.1 m/s, no bails (frames
   drawn: the queue peak counts them); straight on, it climbs the first

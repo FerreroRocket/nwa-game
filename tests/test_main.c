@@ -1888,12 +1888,38 @@ static void test_storm_drain(void) {
     }
   }
 #undef BIT
-#undef CELL
   printf("in the tunnel: %d of %d chunks visible (%d from the ground above "
          "it); the plaza sees %d of %d tunnel chunks\n", seen, lv->n_chunks,
          seen_above, tunnels_seen, tunnels);
   CHECK(seen > 0 && seen < lv->n_chunks / 4);
   CHECK(tunnels > 4 && tunnels_seen == 0);
+  /* Anywhere in the tunnel, the chunks round the eye (their spheres
+   * holding it) are in its row: the bell-mouth went missing once (the
+   * converter took its walls for another stretch's, where the tunnel
+   * passes near itself in plan). */
+  int probes = 0, own_missing = 0;
+  for (float x = -4.0f; x <= 100.0f; x += 2.0f)
+    for (float z = 46.0f; z <= 140.0f; z += 2.0f)
+      for (float y = -24.0f; y < -1.0f; y += 1.5f) {
+        const vec3_t e = v3(x, y, z);
+        if (!park_underground(e) || park_solid(e, 0.0f)) continue;
+        const int ec = CELL(x, z);
+        if (lv->pvs_under[ec] == 255) continue;
+        const uint8_t *r = lv->pvs + (2 * cells + lv->pvs_under[ec]) * lv->pvs_stride;
+        probes++;
+        for (int c = 0; c < lv->n_chunks; c++) {
+          const lvl_chunk_t *ch = &lv->chunks[c];
+          const float dx = x - ch->cx, dy = y - ch->cy, dz = z - ch->cz;
+          if (ch->radius < 12.0f && dx * dx + dy * dy + dz * dz < ch->radius * ch->radius &&
+              !(r[c >> 3] >> (c & 7) & 1)) {
+            own_missing++;
+            if (own_missing <= 3)
+              printf("in the tunnel at %.0f %.0f %.0f: chunk %d round it culled\n", x, y, z, c);
+          }
+        }
+      }
+  CHECK(probes > 200 && own_missing == 0);
+#undef CELL
 }
 
 static void test_lab_loops(void) {
