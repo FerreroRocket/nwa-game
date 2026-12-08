@@ -1812,5 +1812,8 @@ aa23188 + ef695a1, C 656c931). What's there now:
   to a 4.5 m lip, coping, 4 m deck with the lift); V9 flares into it.
   The first request said "not a big bowl at the bottom"; the owner has
   since asked for this one.
+- Plan v6: the lift on the bowl deck is a teleport to the start of the
+  drain yard (0, 23.5, just outside the broken barrier, facing south
+  into the gaps), so the whole run loops.
 - Owner (2026-12-07): about 2.5 MiB of flash is usable on their
   calculator, so the flash budget can rise for the valley.
