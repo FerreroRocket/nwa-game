@@ -1817,43 +1817,53 @@ static void test_tubes(void) {
  * made (over the top, out along the exit lane, no bail); the slow one
  * isn't (comes off near its top and bails). The mini ramp carries a
  * slow rider back and forth. */
-/* The city's storm drain (levels/city.lvl): from the park, one push
- * down the funnel into the tunnel, through its wide chamber and on to the
- * outfall, whatever the push, no bails; inside a tunnel there's no ground and the tunnel has its own
- * visibility row, which hides most of the city (what's left is straight
- * out of the mouths: up the trench, through the pits), and the park's
- * rows hide the tunnels. */
+/* The city's storm drain (levels/city.lvl): from the drain yard, a push
+ * down the funnel into the tunnel, round its eased bends (never up and
+ * over the top), through the loop chamber (round the loop, or beside it)
+ * and the full pipe, out of the bell-mouth into the valley's head,
+ * whatever the push, no bails; inside a tunnel there's no ground and the
+ * tunnel has its own visibility row, which hides most of the city, and
+ * the plaza's rows hide the tunnels. */
 static void test_storm_drain(void) {
-  static const int k_push[] = {TICK_HZ / 2, TICK_HZ, 2 * TICK_HZ};
+  static const int k_push[] = {TICK_HZ, 2 * TICK_HZ, 3 * TICK_HZ};
   for (int k = 0; k < 3; k++) {
     game_init(0);
     CHECK(game_start_level("city:drain"));
     const skater_t *sk = game_skater();
-    bool under = false, chamber = false;
-    float max_x = 0.0f, min_y = 0.0f;
-    for (int t = 0; t < 40 * TICK_HZ && !sk->bails; t++) {
-      game_update(t < k_push[k] ? BTN_OK : 0);
+    bool under = false, chamber = false, out = false;
+    float min_y = 0.0f, min_up = 1.0f;
+    for (int t = 0; t < 40 * TICK_HZ && !sk->bails && !out; t++) {
+      game_update(t >= 2 && t < k_push[k] ? BTN_OK : 0);
       if (sk->pos.y < min_y) min_y = sk->pos.y;
-      under |= park_underground(sk->pos);
-      chamber |= park_underground(sk->pos) && sk->pos.x > 222.0f && sk->pos.x < 242.0f;
-      if (sk->pos.x > max_x) max_x = sk->pos.x;
+      const bool u = park_underground(sk->pos);
+      under |= u;
+      chamber |= u && sk->pos.x > 42.0f && sk->pos.x < 58.0f;
+      /* in a bend: never far up the wall (the bends are eased) */
+      const bool full = sk->pos.x > 86.0f && sk->pos.z > 93.3f && sk->pos.z < 115.3f;
+      if (u && (sk->pos.x < 19.0f || sk->pos.x > 64.0f) && !full && sk->up.y < min_up)
+        min_up = sk->up.y;
+      out = sk->pos.x < 56.0f && sk->pos.z > 123.0f && sk->pos.z < 147.0f;
     }
-    printf("%sstorm drain, %.1f s push: %s the chamber, out to x %.1f, "
-           "lowest %.2f, bails %u", k ? ", " : "", k_push[k] / (float)TICK_HZ,
-           chamber ? "through" : "not through", max_x, min_y, sk->bails);
-    /* out through the bell-mouth onto the basin's floor (-14.7), never
+    printf("%sstorm drain, %.1f s push: %s the chamber, %s, lowest %.2f, "
+           "steepest in a bend %.2f, bails %u", k ? ", " : "",
+           k_push[k] / (float)TICK_HZ, chamber ? "through" : "not through",
+           out ? "out" : "not out", min_y, min_up, sk->bails);
+    /* out through the bell-mouth onto the pit's floor (-20.38), never
      * below it */
-    CHECK(under && chamber && max_x > 296.0f && sk->bails == 0);
-    CHECK(min_y > -14.75f);
+    CHECK(under && chamber && out && sk->bails == 0);
+    CHECK(min_y > -20.5f && min_up > -0.2f);
   }
   printf("\n");
   const level_t *lv = &k_level_city;
   park_set_level(lv);
-  /* in the first tunnel (its axis at x 205: y -4.64): open, no ground */
-  const vec3_t in = v3(205.0f, -4.64f, 45.75f);
-  CHECK(park_underground(in) && !park_solid(in, 0.3f));
-  CHECK(park_solid(v3(205.0f, -0.5f, 45.75f), 0.0f));
-  CHECK(!park_underground(v3(205.0f, 0.5f, 45.75f)));
+  /* in the steep straight (x 30): open, no ground; solid above */
+  float y = 0.0f;
+  for (float t = -12.0f; t < -2.0f; t += 0.05f)
+    if (!park_solid(v3(30.0f, t, 73.73f), 0.0f) && y == 0.0f) y = t + 1.5f;
+  const vec3_t in = v3(30.0f, y, 73.73f);
+  CHECK(y < -5.0f && park_underground(in) && !park_solid(in, 0.3f));
+  CHECK(park_solid(v3(30.0f, -1.0f, 73.73f), 0.0f));
+  CHECK(!park_underground(v3(30.0f, 0.5f, 73.73f)));
   CHECK(lv->pvs_under != NULL);
   if (!lv->pvs_under) return;
   const int cells = lv->pvs_w * lv->pvs_h;
@@ -1863,25 +1873,25 @@ static void test_storm_drain(void) {
   const int cell = CELL(in.x, in.z);
   CHECK(lv->pvs_under[cell] != 255);
   const uint8_t *row = lv->pvs + (2 * cells + lv->pvs_under[cell]) * lv->pvs_stride;
-  const uint8_t *park = lv->pvs + CELL(-100.0f, 0.0f) * lv->pvs_stride;
+  const uint8_t *plaza = lv->pvs + CELL(-20.0f, -20.0f) * lv->pvs_stride;
   const uint8_t *above = lv->pvs + cell * lv->pvs_stride;
   int seen = 0, seen_above = 0, tunnels = 0, tunnels_seen = 0;
   for (int c = 0; c < lv->n_chunks; c++) {
     const lvl_chunk_t *ch = &lv->chunks[c];
     seen += BIT(row, c);
     seen_above += BIT(above, c);
-    if (ch->cy < -2.0f && ch->cx > 178.0f && ch->cx < 270.0f &&
-        fabsf(ch->cz - 46.0f) < 4.0f) {
+    /* (past the first bend: down the funnel, its start shows) */
+    if (ch->cy < -3.0f && ch->cx > 20.0f && ch->cx < 96.0f && ch->cz > 60.0f &&
+        ch->cz < 125.0f) {
       tunnels++;
-      tunnels_seen += BIT(park, c);
+      tunnels_seen += BIT(plaza, c);
     }
   }
 #undef BIT
 #undef CELL
   printf("in the tunnel: %d of %d chunks visible (%d from the ground above "
-         "it); the park "
-         "sees %d of %d tunnel chunks\n", seen, lv->n_chunks, seen_above,
-         tunnels_seen, tunnels);
+         "it); the plaza sees %d of %d tunnel chunks\n", seen, lv->n_chunks,
+         seen_above, tunnels_seen, tunnels);
   CHECK(seen > 0 && seen < lv->n_chunks / 4);
   CHECK(tunnels > 4 && tunnels_seen == 0);
 }
@@ -4202,34 +4212,10 @@ static int run_line_bot(int ch, float ax, float az, float bx, float bz,
   return done_at;
 }
 
-/* The spillway basin: its full pipe stands in the pit (not a tunnel); the
- * pit's west wall is solid round the bell-mouth's opening, so riding
- * into the corners beside it never falls out of the world; and its three
- * challenges. */
-static void test_spillway(void) {
-  park_set_level(&k_level_city);
-  const vec3_t pipe = v3(287.0f, -12.5f, 45.75f);
-  CHECK(!park_underground(pipe) && !park_solid(pipe, 0.3f));
-  CHECK(park_solid(v3(269.5f, -14.2f, 41.0f), 0.0f));    /* below the lip */
-  CHECK(!park_solid(v3(269.5f, -12.0f, 45.75f), 0.3f));  /* the mouth */
-  CHECK(park_solid(v3(269.5f, -2.0f, 45.75f), 0.0f));    /* above it */
-  float lowest = 0.0f;
-  for (int k = 0; k < 9; k++) {
-    skater_t sk;
-    skater_reset(&sk, 276.0f, 38.0f + 1.2f * (float)k, 0.5f * M_PI_F);
-    sk.pos.y = -14.7f;
-    sk.vel = v3(-8.0f, 0.0f, k < 5 ? 2.0f : -2.0f);
-    sk.fwd = v3_normalize(sk.vel);
-    for (int t = 0; t < 3 * TICK_HZ; t++) {
-      skater_step(&sk, inp(false, false, false, false));
-      if (sk.pos.y < lowest) lowest = sk.pos.y;
-    }
-  }
-  printf("spillway: riding into the bell-mouth's wall, lowest y %.2f "
-         "(floor -14.7)", lowest);
-  CHECK(lowest > -15.5f);
-  /* OVER THE TOP: drop in, a hard carve (RIGHT for 20 ticks) once in the
-   * pipe; going straight through, never. */
+/* The storm drain's challenges: OVER THE TOP (ride the drain, carve hard
+ * once in the full pipe; going straight through, never) and DRAIN RUN (a
+ * good push makes it in time; a nudge doesn't). */
+static void test_drain_challenges(void) {
   const int over = city_challenge("OVER THE TOP");
   CHECK(over >= 0);
   for (int k = 0; k < 2; k++) {
@@ -4237,40 +4223,38 @@ static void test_spillway(void) {
     title_init(0);
     game_debug_challenge(over);
     int done_at = -1, steer = -1;
-    for (int f = 0; f < 400 && done_at < 0; f++) {
+    for (int f = 0; f < 60 * RENDER_HZ && done_at < 0; f++) {
       const skater_t *sk = game_skater();
-      buttons_t held = f < 5 ? BTN_OK : 0;
-      if (steer < 0 && sk->pos.x < 299.0f && sk->pos.y < -14.0f) steer = f;
-      if (k == 0 && steer >= 0 && f - steer < 10) held |= BTN_RIGHT;
+      buttons_t held = sk->pos.z < 30.0f && sk->grounded ? BTN_OK : 0;
+      if (steer < 0 && sk->pos.x > 86.0f && sk->pos.z > 95.0f) steer = f;
+      if (k == 0 && steer >= 0 && f - steer < 15) held |= BTN_RIGHT;
       game_frame(held);
       if (game_save()->done >> over & 1u) done_at = f;
     }
-    printf(", over the top %s: %d", k ? "(straight)" : "(carving)", done_at);
+    printf("drain: over the top %s: %d", k ? "(straight)" : "(carving)",
+           done_at);
     if (k == 0) proved("OVER THE TOP", done_at > 0);
     else CHECK(done_at < 0);
+    printf(", ");
   }
-  /* DRAIN RUN: a good push from the funnel's top makes it in time; a
-   * nudge doesn't. */
-  drive_t d = {0};
-  d.ch = city_challenge("DRAIN RUN");
-  CHECK(d.ch >= 0);
-  d.frames = 20 * RENDER_HZ;
-  d.push_until_x = 150.0f;
-  const int run = drive_challenge(&d);
-  d.push_until_x = 145.15f;
-  const int slow = drive_challenge(&d);
-  printf(", drain run: %.1f s (a nudge: %d); ", run / (float)RENDER_HZ, slow);
-  proved("DRAIN RUN", run > 0);
-  CHECK(slow < 0);
-  /* SPILLWAY SESSION: combo lines on the apron north of the pipe. */
-  uint32_t r;
-  int bails;
-  const int ses = run_line_bot(city_challenge("SPILLWAY SESSION"), 279.0f,
-                               33.0f, 301.0f, 33.0f, 2, 30, 30 * 120, &r,
-                               &bails);
-  printf("spillway session: %d (%lu points), bails %d\n", ses,
-         (unsigned long)r, bails);
-  proved("SPILLWAY SESSION", ses > 0);
+  const int run = city_challenge("DRAIN RUN");
+  CHECK(run >= 0);
+  int at[2];
+  for (int k = 0; k < 2; k++) {
+    s_save_len = 0;
+    title_init(0);
+    game_debug_challenge(run);
+    at[k] = -1;
+    for (int f = 0; f < 40 * RENDER_HZ && at[k] < 0; f++) {
+      const skater_t *sk = game_skater();
+      const float until = k == 0 ? 30.0f : 22.3f;
+      game_frame(sk->pos.z < until && sk->grounded ? BTN_OK : 0);
+      if (game_save()->done >> run & 1u) at[k] = f;
+    }
+  }
+  printf("drain run: %.1f s (a nudge: %d)\n", at[0] / (float)RENDER_HZ, at[1]);
+  proved("DRAIN RUN", at[0] > 0);
+  CHECK(at[1] < 0);
   park_set_level(&k_level_lab);
 }
 
@@ -6936,7 +6920,8 @@ static bool strike_excluded(const skater_t *sk) {
  * free skate with quirk riders (crashouts, naps, AURA) and random riding,
  * one called every 2 s with the clock on as well; and a challenge and a
  * lift ride with one due all the way. Each excluded state must have come
- * up with one due. */
+ * up with one due (the napper, STEFAN, rides more seeds: a nap with one
+ * due is rare). */
 static void test_strike_excluded(void) {
   int starts = 0, due_bail = 0, due_asleep = 0, due_aura = 0, due_air = 0;
   static const char *const riders[] = {"GEORGE", "STEFAN", "RYAN", "ETHAN"};
@@ -6945,7 +6930,7 @@ static void test_strike_excluded(void) {
     for (int i = 0; i < CHARACTER_COUNT; i++)
       if (!strcmp(k_characters[i].name, riders[r])) ch = i;
     CHECK(ch >= 0);
-    for (uint32_t seed = 0; seed < 4; seed++) {
+    for (uint32_t seed = 0; seed < (r == 1 ? 10u : 4u); seed++) {
       game_init(seed);
       game_debug_character(ch);
       game_set_quirks(true);
@@ -7251,7 +7236,7 @@ int main(int argc, char **argv) {
   RUN(test_tubes);
   RUN(test_lab_loops);
   RUN(test_storm_drain);
-  RUN(test_spillway);
+  RUN(test_drain_challenges);
   RUN(test_characters);
   RUN(test_character_data);
   RUN(test_quirks_option);

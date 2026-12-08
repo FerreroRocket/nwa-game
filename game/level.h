@@ -49,7 +49,56 @@ typedef enum {
    * to the exit lane, `offset` over the turn), so the way in and the way
    * out don't overlap. */
   COL_LOOP,
+  /* Sweep: a cross-section carried along a path in plan (lvl_sweep_t):
+   * a channel (a floor, curved sides, a berm, then a hill or a
+   * retaining wall up to the ground), a tube (a tunnel that bends, its
+   * grade and radius changing along it) or a strip (a ramp or block at
+   * any angle: a flat top, solid under it, walls round it). One
+   * collider covers pieces i0 .. i1 - 1 of its sweep's path; x0..z1,
+   * y0, y1: their footprint. */
+  COL_SWEEP,
 } col_kind_t;
+
+/* A sweep's path in plan: straight pieces and arcs, joined smoothly. */
+typedef struct {
+  float x, z;   /* its start */
+  float hx, hz; /* unit heading at its start (x, z) */
+  float len;    /* length along the path */
+  float k;      /* curvature: turn per metre, + to the left (0: straight) */
+  float s0;     /* distance along the whole path at its start */
+} lvl_piece_t;
+
+/* The cross-section at distance s along a sweep; between two stations
+ * the height is cubic (Hermite, from y and its slope g: smooth), the rest
+ * linear. Two stations at the same s: a step (a ledge across a channel's
+ * floor). Per side ([0] left of the heading, [1] right):
+ *   channel: w floor half-width, r transition radius, h wall height
+ *            above the floor (h > r: vert above the arc), berm (flat at
+ *            the coping's height), run: a hill rising from the berm's
+ *            edge to the ground (y = 0) over this much; 0: a vertical
+ *            retaining wall there instead
+ *   tube:    r[0] the radius (y: its axis)
+ *   strip:   w[0] the half-width (y: its top), h[0] its base (solid down
+ *            to there) */
+typedef struct {
+  float s, y, g;
+  float w[2], r[2], h[2], berm[2], run[2];
+} lvl_station_t;
+
+enum { SWEEP_CHANNEL, SWEEP_TUBE, SWEEP_STRIP };
+/* lvl_sweep_t.flags */
+enum {
+  SWEEP_WALL0 = 1, /* strip: a wall at its start (s = 0) */
+  SWEEP_WALL1 = 2, /* ... at its end */
+  SWEEP_UNDER = 4, /* tube: a tunnel (under the ground: no ground inside) */
+};
+typedef struct {
+  uint8_t kind;  /* SWEEP_* */
+  uint8_t flags;
+  uint16_t n_pieces, n_stations;
+  const lvl_piece_t *pieces;
+  const lvl_station_t *st;
+} lvl_sweep_t;
 
 /* lvl_shape_t.flags */
 enum {
@@ -91,6 +140,8 @@ typedef struct {
   const lvl_shape_t *shape; /* pipe, loop: its shape; qp: lofted (its
                                radius and height change along it), or
                                NULL */
+  const lvl_sweep_t *sweep; /* sweep: its path and stations */
+  uint16_t i0, i1;          /* sweep: the pieces this collider covers */
 } lvl_col_t;
 
 /* Grind segment from a to b. */

@@ -1,7 +1,7 @@
 # The city: a plaza in the middle (7a), a winding hill road east to the
 # skatepark (7b) and one west to the mega ramp area (7c).
 # x east, z south (north = -z), y up; metres. Format: levels/README.md.
-level name=city bounds=-300,-60,320,60 fog=40,128 ground=road
+level name=city bounds=-300,-60,320,214 fog=40,128 ground=road
 # The distant scene, behind everything (levels/README.md `skyline`):
 # panoramas along the city, blended as you go; hills all round.
 skyline at=0,0
@@ -81,8 +81,9 @@ building rect=-70,-44,-46,-10 h=16 mat=bldg3 floors=4
 building rect=-70,10,-46,50 h=12 mat=bldg1 floors=3
 building rect=46,-44,70,-10 h=15 mat=bldg2 floors=4
 building rect=46,10,70,50 h=20 mat=bldg4 floors=5
-building rect=-44,38,-8,50 h=14 mat=bldg4 floors=3
-building rect=8,38,44,50 h=18 mat=bldg3 floors=4
+building rect=-44,38,-34.5,50 h=14 mat=bldg4 floors=3
+building rect=-25.5,38,-8,50 h=14 mat=bldg4 floors=3
+building rect=17,38,44,50 h=18 mat=bldg3 floors=4
 
 
 # ===================================================== the linking roads
@@ -216,11 +217,7 @@ gap name="PARK DROP" from=107.5,-48.5,111.5,-43.5 to=111.6,-50,145,-42
 box rect=-12,-60,-10,-48 top=3 mat=brick
 building rect=6,-60,32,-46 h=12 mat=bldg2 floors=3
 box rect=-46,38,-44,50 top=3 mat=brick
-box rect=-8,46,8,50 top=3 mat=brick
 box rect=44,38,46,50 top=3 mat=brick
-tree at=-4,43
-tree at=4,43
-building rect=-70,50,70,60 h=10 mat=bldg3 floors=2
 # The skatepark: buildings beyond the east fence, a grass hill south.
 building rect=198,-60,210,-10 h=18 mat=bldg4 floors=4
 building rect=198,-10,210,60 h=14 mat=bldg2 floors=3
@@ -256,7 +253,7 @@ tree at=-299,30 base=3
 # ------------------------------------------------------ mega ramp area
 # Seen from far away: the draw distance opens out here, and distant
 # chunks are drawn simplified (LOD), so the landing shows from the top.
-zone rect=-300,-60,-112,60 fog=76,280 blend=25
+zone rect=-300,-60,-112,60 fog=76,265 blend=25
 floor rect=-292,-50,-112,58 mat=parkconcrete
 # The way back to the lift: a yellow line from the run-out (south off
 # the ramp, then west) to the lift's yellow pad.
@@ -372,8 +369,7 @@ bush at=-118,-40
 # DROP's landing (z -48..-44, through a gap in the west fence) is inside.
 floor rect=112,-50,196,46 mat=parkconcrete
 box rect=112,-50,196,-49.6 top=1.0 mat=metal
-box rect=112,45.6,140,46 top=1.0 mat=metal
-box rect=179,45.6,196,46 top=1.0 mat=metal
+box rect=112,45.6,196,46 top=1.0 mat=metal
 box rect=195.6,-49.6,196,45.6 top=1.0 mat=metal
 box rect=112,-49.6,112.4,-48 top=1.0 mat=metal
 box rect=112,-44,112.4,-10 top=1.0 mat=metal
@@ -469,57 +465,84 @@ tree at=196.8,-30
 tree at=196.8,0
 tree at=196.8,30
 
-# ================================================== storm drains
-# From the skatepark's south side (the fence opens for it) a concrete
-# channel sinks into the ground: its floor falls 5 m (18 %) over 28 m and
-# its banks grow out of the ground with it, curved, wide and shallow at
-# first (r 7), closing in to the drain's own shape at the headwall
-# (r 2.25: the channel's floor is the pipe's lower half), so you ride
-# straight in. The drain: 4.5 m, ten-sided, one straight fall (7 %) east
-# under the buildings; 36 m in it widens (6 m cone) into a 7 m chamber
-# with two grates in its roof, narrows again (6 m) and flares out
-# (a 14 m bell-mouth, r 2.25 -> 5.5) into the spillway basin. Lit only
-# by its mouths and the grates.
-pit rect=150,41.5,178,50 floor=-5 walls=1
-loft rect=150,41.5,178,45.75 face=s r=7,2.25 h=0.02,5 base=-0.02 rise=-4.98 step=5.6 walls=none sides=0 mat=concrete deckmat=parkconcrete
-loft rect=150,45.75,178,50 face=n r=7,2.25 h=0.02,5 base=-0.02 rise=-4.98 step=5.6 walls=none sides=0 mat=concrete deckmat=parkconcrete
-pipe a=178,-2.75,45.75 b=214,-5.27,45.75 r=2.25 sides=10 grates=13.5 mat=concrete
-pipe a=214,-5.27,45.75 b=220,-5.69,45.75 r=2.25 r1=3.5 sides=10 mat=concrete
-pipe a=220,-5.69,45.75 b=244,-7.37,45.75 r=3.5 sides=10 grates=6,18 mat=concrete
-pipe a=244,-7.37,45.75 b=250,-7.79,45.75 r=3.5 r1=2.25 sides=10 mat=concrete
-pipe a=250,-7.79,45.75 b=256,-8.21,45.75 r=2.25 sides=10 mat=concrete
-pipe a=256,-8.21,45.75 b=270,-9.19,45.75 r=2.25 r1=5.5 sides=10 mat=concrete
-
-# ================================================== spillway basin
-# Where the drain comes out: a concrete basin 48 x 52 m, 14.7 m down,
-# walled in by the east blocks. The bell-mouth opens in its west wall, a
-# bank either side of it (so the west end rides like a bowl); a channel
-# runs east, its north and south walls lofted from shallow banks (r 8.5,
-# 2.8 m) to near-vert (r 4.5, 4.3 m) with a shelf behind; a full pipe
-# lies on the floor in line with the drain; the east end is one huge
-# roll-in from the rim (its top: the lift's spawn, the area's start).
-# On the apron north of the pipe: a stepped block (bank up, steps
-# down), a ledge, a manual pad and a drain with a rail along it.
-pit rect=270,8,318,60 floor=-14.7 walls=1
-qp rect=270,16.5,276,40 face=e r=5 h=5 base=-14.7 walls=none mat=concrete deckmat=concrete
-loft rect=270,8,304,16.5 face=s r=8.5,4.5 h=2.8,4.3 base=-14.7 step=4 walls=none sides=1 mat=concrete deckmat=concrete
-loft rect=270,51.5,304,60 face=n r=8.5,4.5 h=2.8,4.3 base=-14.7 step=4 walls=none sides=1 mat=concrete deckmat=concrete
-qp rect=304,8,318,60 face=w r=13 h=14.7 base=-14.7 walls=none sag=0.1 mat=concrete deckmat=concrete
-pipe a=274,-12.51,45.75 b=300,-12.51,45.75 r=2.25 floor=2.19 sides=10 outside=1 mat=concrete
-box rect=290,19,300,25 top=-13.1 base=-14.7 mat=concrete grind=n
-stairs rect=284,19,290,25 top=-13.1 bottom=-14.7 steps=4 down=w mat=concrete
-slope rect=290,25,300,31 y=-14.7,-13.1 up=n mat=concrete
-rail name=steprail a=290,-12.5,19.4 b=284,-14.1,19.4 mat=metal
-box rect=279,35.5,293,36.1 top=-14.2 base=-14.7 mat=granite grind=all
-box rect=280,28,285,30.5 top=-14.35 base=-14.7 mat=concrete grind=all
-box rect=277,24.6,297,25.4 top=-14.66 base=-14.7 mat=metal draw=1
-rail name=drainrail a=278,-14.25,24 b=296,-14.25,24 mat=metal
-lift rect=299,36,302,39 spawn=spillwaytop
-# Above, out of reach: the east blocks round the shafts and the basin.
+# Above, out of reach: the east blocks behind the skatepark.
 building rect=212,-60,320,7 h=12 mat=bldg2 floors=3
 building rect=212,7,269,26 h=12 mat=bldg2 floors=3
+building rect=269,7,320,60 h=16 mat=bldg4 floors=4
 building rect=212,26,228,60 h=10 mat=bldg1 floors=2
 building rect=228,26,269,60 h=14 mat=bldg3 floors=3
+
+# ================================================== the drain yard
+# South of the plaza, between its south blocks: a fenced concrete lot
+# whose jersey barriers are broken (ride through the gaps; one lies
+# knocked over in front of the middle gap: a kicker). In it the funnel
+# sinks into the ground: its floor falls 5 m over 20 m and its banks
+# grow out of it, shallow and wide at first (r 7), closing in to the
+# drain's own shape at the headwall, so you ride straight in. The yard
+# road runs down its east side from the plaza toward the valley's rim;
+# the cut-through 30 m west goes the same way through the block. (The
+# rim road along the valley comes with the valley.)
+floor rect=-8,27,8,50 mat=concrete
+box rect=-8,26.7,-5.5,27.3 top=0.8 mat=concrete grind=ns
+box rect=-3,26.7,-0.5,27.3 top=0.8 mat=concrete grind=ns
+box rect=2.5,26.7,4.5,27.3 top=0.8 mat=concrete grind=ns
+box rect=6.5,26.7,8,27.3 top=0.8 mat=concrete grind=ns
+slope rect=-0.2,25.2,2.2,26.4 y=0,0.3 up=s mat=concrete
+box rect=-8.3,27.3,-7.7,50 top=0.8 mat=concrete grind=we
+box rect=7.7,27.3,8.3,33 top=0.8 mat=concrete grind=we
+box rect=7.7,37,8.3,42 top=0.8 mat=concrete grind=we
+box rect=7.7,45,8.3,50 top=0.8 mat=concrete grind=we
+box rect=-8,49.7,-6,50.3 top=0.8 mat=concrete grind=ns
+box rect=6,49.7,8,50.3 top=0.8 mat=concrete grind=ns
+pit rect=-4.25,30,4.25,50 floor=-5 walls=1
+loft rect=-4.25,30,0,50 face=e r=7,2.25 h=0.02,5 base=-0.02 rise=-4.98 step=5 walls=none sides=0 mat=concrete deckmat=parkconcrete
+loft rect=0,30,4.25,50 face=w r=7,2.25 h=0.02,5 base=-0.02 rise=-4.98 step=5 walls=none sides=0 mat=concrete deckmat=parkconcrete
+floor rect=-300,60,320,214 mat=grass big=64
+road path=12.5,26,12.5,58 width=7 r=4 edge=1 mat=road edgemat=sidewalk
+road path=-30,26,-30,58 width=7 r=4 edge=1 mat=road edgemat=sidewalk
+
+# ================================================== the storm drain
+# From the funnel's headwall a 4.5 m drain (ten-sided) runs south, bends
+# east under the rim road, falls steeply (20 %) and opens (a cone) into
+# the loop chamber: 8.4 m across, a flat floor 6.4 m wide with a loop on
+# it, its way in on the middle line (ride straight on and you ride it;
+# out on the left; steer round it on the right to skip it),
+# two grates in its roof. It narrows to 4.5 m again, bends south falling
+# 10 % (speed for the full pipe), runs straight (the full pipe: carve
+# over the top), bends west and flares (a 12 m bell-mouth, r 2.25 -> 5)
+# out into the valley's head. Each bend is eased in and out (R 40, 20,
+# then 13 for 50 degrees): going straight into a sharp bend, a rider
+# would climb the outside wall and over. Lit only by its mouths and the
+# grates. One tube: the bends are true curves.
+sweep kind=tube at=0,-5,50 head=0,1 r=2.25 sides=10 mat=concrete
+leg len=4.22 grade=0.05
+leg R=40 turn=10 grade=0.05
+leg R=20 turn=10 grade=0.05
+leg R=13 turn=50 grade=0.05
+leg R=20 turn=10 grade=0.05
+leg R=40 turn=10 grade=0.05
+leg len=16.4 grade=0.2
+leg len=6 grade=0.04 r=4.2 floor=2.7
+leg len=16 grade=0 grates=4,12
+leg len=12 grade=0.04 r=2.25
+leg R=40 turn=-10 grade=0.2
+leg R=20 turn=-10 grade=0.2
+leg R=13 turn=-50 grade=0.2
+leg R=20 turn=-10 grade=0.2
+leg R=40 turn=-10 grade=0.2
+leg len=22 grade=0.06
+leg R=40 turn=-10 grade=0.04
+leg R=20 turn=-10 grade=0.04
+leg R=13 turn=-50 grade=0.04
+leg R=20 turn=-10 grade=0.04
+leg R=40 turn=-10 grade=0.04
+leg len=12 grade=0.04 r=5
+loop at=50,-10.345,73.81 fwd=e side=n r=2.0 width=1.8 offset=2.4
+# The valley's head (for now: a pit to come out into, a quarter pipe at
+# its far end; stop on the lift to go back up to the drain yard).
+pit rect=38,123,58,147 floor=-20.38 walls=1
+qp rect=38,123,43,147 face=e r=5 h=5 base=-20.38 walls=none mat=concrete
+lift rect=46,130,52,140 spawn=drain
 
 # ================================================== graffiti and decals
 # Graffiti is baked into the walls: `graffiti` gives a wall texture's
@@ -548,7 +571,7 @@ decal tex=flyer at=46,1.3,-17.2 face=w size=0.5,0.5
 graffiti tex=panels_throw at=46,1.5,-25 face=w
 graffiti tex=bldgbrick_throw at=-46,1.2,-20 face=e
 graffiti tex=bldgbrick_tags at=-46,1.2,-14 face=e
-decal tex=poster_gig pal=poster_cool at=-30,1.5,38 face=n size=0.7,1.4
+decal tex=poster_gig pal=poster_cool at=-39,1.5,38 face=n size=0.7,1.4
 graffiti tex=stucco_tag at=-20,1.0,38 face=n
 graffiti tex=bldgbrick_tags at=25,1.2,38 face=n
 graffiti tex=stucco_throw at=46,1.0,20 face=w
@@ -618,9 +641,6 @@ decal tex=oil_small at=118,0,8 face=up size=1.2,1.2
 decal tex=crack_long at=145,0,25 face=up size=4.2,2.1
 decal tex=crack_long at=126,0,-37.7 face=up size=4.2,2.1
 
-# -- the storm drains
-graffiti tex=park_tag at=296,-9.8,8 face=s
-graffiti tex=park_throw at=288,-9.8,60 face=n
 
 spawn name=plaza at=-14,0,22 yaw=0
 spawn name=tier at=0,1.0,-28 yaw=180
@@ -640,13 +660,10 @@ spawn name=parkhill at=80,2.5,-46 yaw=-90
 spawn name=megahill at=-80,4,43 yaw=90
 # ... and the arch pipe's bottom end, facing the back wall's quarter pipe.
 spawn name=pipeend at=-150,1.333,37.5 yaw=-90
-spawn name=drain at=145,0,45.75 yaw=-90
+spawn name=drain at=1,0,23.5 yaw=180
 area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
 area id=drain name="STORM DRAIN" spawn=drain
-spawn name=spillwaytop at=319,0,45.75 yaw=90
-spawn name=spillway at=286,-14.7,40 yaw=-90
-area id=spillway name="SPILLWAY" spawn=spillwaytop
 spawn name=megatop at=-276,20,-30 yaw=-90
 spawn name=launchtop at=-193,5,15 yaw=-90
 spawn name=pipetop at=-186,8.733,29 yaw=180
@@ -742,20 +759,30 @@ fly eye=-100,7.5,46 look=-77,5,46
 fly eye=-77,7,44 look=-77,1,10
 fly eye=-77,3,4 look=-50,1,0
 fly eye=-60,3,0 look=0,1,0
-# (appended 2026-12-07, so the frames before keep their numbers) east
-# again, over the roofs and down into the spillway basin: the bell-mouth,
-# through the full pipe, up the roll-in to its top.
-fly eye=40,3,0 look=77,1,0
-fly eye=116,3,2 look=150,1,10
-fly eye=150,8,20 look=200,4,30
-fly eye=200,18,30 look=260,6,30
-fly eye=262,18,30 look=300,-10,40
-fly eye=290,-4,20 look=280,-14,45
-fly eye=300,-12,30 look=270,-12,45.75
-fly eye=278,-12,36 look=300,-10,40
-fly eye=272,-12.5,45.75 look=300,-12.5,45.75
-fly eye=298,-12.5,45.75 look=318,-8,45.75
-fly eye=318,1.6,45.75 look=290,-10,45.75
+# (appended 2026-12-07, so the frames before keep their numbers; the
+# drain 2026-12-08) south to the drain yard, down the funnel and through
+# the storm drain to the valley's head.
+fly eye=0,3,4 look=0,1,26
+fly eye=1,2.5,20 look=0,-2,40
+fly eye=0,1.2,32 look=0,-3,50
+fly eye=0,-2.2,44 look=0,-3.6,54
+fly eye=0,-3.7,54 look=2.02,-4.6,65.74
+fly eye=2.02,-4.3,65.74 look=11.15,-5.2,72.88
+fly eye=11.15,-4.9,72.88 look=23.08,-6.32,73.81
+fly eye=23.08,-6.02,73.81 look=35.08,-8.68,73.81
+fly eye=35.08,-8.38,73.81 look=47.08,-9.15,73.81
+fly eye=45.08,-8.85,73.81 look=57.08,-9.16,73.81
+fly eye=57.08,-8.86,73.81 look=69.08,-9.63,73.81
+fly eye=69.08,-9.33,73.81 look=80.88,-11.84,75.55
+fly eye=80.88,-11.54,75.55 look=88.47,-14.24,84.3
+fly eye=88.47,-13.94,84.3 look=89.59,-16.25,96.21
+fly eye=89.59,-15.95,96.21 look=89.59,-16.97,108.21
+fly eye=89.59,-16.67,108.21 look=89.3,-17.6,120.2
+fly eye=89.3,-17.3,120.2 look=84.58,-18.08,130.92
+fly eye=84.58,-17.78,130.92 look=73.47,-18.56,134.85
+fly eye=73.47,-18.26,134.85 look=61.48,-19.04,135
+fly eye=63.48,-18.6,135 look=57.99,-19.2,135
+fly eye=54,-18.4,135 look=42,-19.4,135
 
 # ========================================================== light shafts
 # Low sun through gaps (levels/README.md `shaft`): tops in sunlight with
@@ -771,13 +798,13 @@ shaft at=-31.5,6,32.5 w=2.5
 # ground, mirroring the sky and the low sun.
 decal tex=puddle_a at=-9,0,18.5 face=up size=3.2,1.6
 decal tex=puddle_b at=-21,0,10 face=up size=2.4,2.4 rot=30
-decal tex=puddle_a at=-3,0,27 face=up size=2.6,1.3 rot=-20
+decal tex=puddle_a at=-4,0,22 face=up size=2.6,1.3 rot=-20
 decal tex=puddle_b at=122,0,2 face=up size=3,3
 decal tex=puddle_a at=-62,0,2 face=up size=3.6,1.8 rot=10
 
-# Spillway: the drain run, the full pipe, a session.
-gap name="SPILLWAY" from=270,8,318,60 to=270,8,318,60 hidden=1
-gap name="FULL PIPE" from=273,42,301,49.5 to=273,42,301,49.5 hidden=1
-challenge name="DRAIN RUN" area=drain type=reach gap="SPILLWAY" time=16 spawn=drain at=147,0,45.75 intro="PUSH HARD INTO THE FUNNEL AND|RIDE THE STORM DRAIN OUT INTO|THE SPILLWAY BASIN IN 16 SECONDS."
-challenge name="OVER THE TOP" area=spillway type=carve gap="FULL PIPE" time=90 spawn=spillwaytop at=319,0,43 intro="DROP IN AND CARVE THE FULL PIPE|UP ITS WALL AND OVER THE TOP.|HOLD LEFT OR RIGHT IN THE PIPE."
-challenge name="SPILLWAY SESSION" area=spillway type=score target=5000 time=120 spawn=spillway at=283,-14.7,40 intro="SCORE 5,000 POINTS|IN THE SPILLWAY BASIN."
+# The storm drain: the run from the yard to the valley's head; carving
+# the full pipe over the top.
+gap name="VALLEY HEAD" from=38,123,58,147 to=38,123,58,147 hidden=1
+gap name="FULL PIPE" from=86,93.3,93.2,115.3 to=86,93.3,93.2,115.3 hidden=1
+challenge name="DRAIN RUN" area=drain type=reach gap="VALLEY HEAD" time=28 spawn=drain at=4,0,22 intro="PUSH HARD INTO THE FUNNEL AND|RIDE THE STORM DRAIN THROUGH|TO THE VALLEY IN 28 SECONDS."
+challenge name="OVER THE TOP" area=drain type=carve gap="FULL PIPE" time=60 spawn=drain at=-2,0,22 intro="RIDE THE DRAIN TO THE FULL PIPE|AND CARVE UP ITS WALL AND OVER|THE TOP. HOLD LEFT OR RIGHT."

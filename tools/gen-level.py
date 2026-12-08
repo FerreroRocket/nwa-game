@@ -85,7 +85,13 @@ DIRS = {'n': 0, 'e': 1, 's': 2, 'w': 3}
 SIDE_BIT = {'w': 1, 'e': 2, 'n': 4, 's': 8}
 QUADS = {'ne': 1, 'se': 2, 'sw': 4, 'nw': 8, 'all': 15}
 
-COL_BOX, COL_SLOPE, COL_QP, COL_CORNER, COL_PIPE, COL_LOOP = range(6)
+COL_BOX, COL_SLOPE, COL_QP, COL_CORNER, COL_PIPE, COL_LOOP, COL_SWEEP = range(7)
+SWEEP_CHANNEL, SWEEP_TUBE, SWEEP_STRIP = range(3)       # lvl_sweep_t.kind
+SWEEP_WALL0, SWEEP_WALL1, SWEEP_UNDER = 1, 2, 4         # lvl_sweep_t.flags
+SWEEP_KINDS = {'channel': SWEEP_CHANNEL, 'tube': SWEEP_TUBE, 'strip': SWEEP_STRIP}
+MAX_CHUNKS = 512    # game.c DRAWN_CHUNKS_MAX: the chunks drawn, a bit each
+SWEEP_STATION = 1.0   # m: a sweep's stations at most this far apart
+SWEEP_VC = 2.5        # m: a change of grade is eased over this much each side
 SHAPE_CAP0, SHAPE_CAP1, SHAPE_FWD_NEG = 1, 2, 4  # lvl_shape_t.flags
 PIPE_SHELL = 1.0     # m: PARK_SHELL in park.c (solid round a pipe's wall)
 # Underground pipes (tunnels): lit by their openings, not the sun.
@@ -588,6 +594,7 @@ class Level:
         self.draw = []        # (mesh or None, inst) entries for chunks
         self.insts_fixed = []  # lab props: (meshname, x, y, z, yaw)
         self.floors = []      # (x0, z0, x1, z1, mat)
+        self.big_floors = []  # (x0, z0, x1, z1, tile): plain ground in big tiles
         self.solid_floor = []  # footprints that hide the floor under them
         self.checker = None
         self.spawns = []
@@ -608,6 +615,8 @@ class Level:
         self.lamps = []       # (x, z): street lamps (night light)
         self.pits = []        # dicts (k_pit): tunnel mouths are cut in their walls
         self.pipes = []       # dicts (k_pipe)
+        self.sweeps = []      # dicts (k_sweep, its legs: k_leg), built by finish_sweeps
+        self.tunnels = []     # dicts: tube sweeps under the ground (as pipes)
         self.glows = []       # (x, y, z, day, night, range): light underground
         self.mouths = []      # (E, D, r, pit, pipe, t): tunnel mouths (join_mouths)
         self.slopes = []      # (rect, height(x, z)): drawn slopes (bury_pits)
@@ -743,6 +752,7 @@ class Level:
             self.add_casters(it, [m for m, _ in self.meshes[n_meshes:]])
         if not self.spawns:
             raise LevelError("a level needs at least one spawn")
+        self.finish_sweeps()
         self.check_over_pits()
         self.join_mouths()
         self.bury_pits()
@@ -915,6 +925,21 @@ class Level:
                                      f"end must line up (one axis, the same radius and sides)")
                 self.joints[(id(pp), end)] = (pp2, end2)
                 self.joints[(id(pp2), end2)] = (pp, end)
+        # a tube sweep's ends: each as a short straight pipe there (the
+        # mouth's opening through a pit's wall), into the tube
+        for tun in self.tunnels:
+            S = tun['sweep']
+            for end, s_ in ((0, 0.0), (1, S.length)):
+                o, d, dn, v, pr = S.tube_basis(s_)
+                if pr['h'][0] < pr['r'][0] - 0.01:
+                    raise LevelError(f"line {tun['line']}: a tube's end must be round (no floor)")
+                D = d if end == 0 else tuple(-x for x in d)
+                w = unit((D[1] * D[0], D[1] * D[1] - 1.0, D[1] * D[2]))
+                shape = dict(o=o, d=D, w=w, len=1.5, r0=pr['r'][0], r1=pr['r'][0], floor=0.0,
+                             width=0.0, offset=0.0, dr=0.0, dh=0.0, flags=0)
+                pp = dict(shape=shape, sides=tun['sides'], under=tun['under'], line=tun['line'],
+                          tunnel=tun, end=end)
+                ends.append((pp, 0, 0.0, o, D, pr['r'][0]))
         for pp, end, t, E, D, r in ends:
             if (id(pp), end) in self.joints:
                 continue
@@ -1368,6 +1393,228 @@ class Level:
                 q = tuple(a[i] + d[i] * g - w[i] * (min(r0, r1) - 0.3) for i in range(3))
                 self.glows.append(q + UNDER_GRATE)
 
+    def k_sweep(self, it):
+        """Starts a sweep: a cross-section carried along a path; the
+        `leg` lines after it give the path and how the section changes.
+        kind=tube: a tunnel (or a tube in the open), at= its invert (the
+        bottom) at the start, head= x,z its heading, r= its radius,
+        floor= its axis' height over a flat floor (none: round), sides=
+        (flat faces), mat=."""
+        kind = it.get('kind', required=True)
+        if kind not in SWEEP_KINDS:
+            raise LevelError(f"line {it.line}: sweep kind= is tube, channel or strip")
+        sw = dict(kind=SWEEP_KINDS[kind], line=it.line, legs=[],
+                  at=tuple(f32(v) for v in it.nums('at', 3, required=True)),
+                  head=tuple(it.nums('head', 2, required=True)), drawn=self.drawn(it))
+        if sw['kind'] == SWEEP_TUBE:
+            sw['r'] = f32(it.num('r', required=True))
+            sw['floor'] = f32(it.num('floor', sw['r']))
+            sw['sides'] = int(it.num('sides', 10))
+            sw['mat'] = it.mat('concrete')
+            if sw['sides'] < 6 or sw['r'] < 0.5:
+                raise LevelError(f"line {it.line}: tube too thin or few-sided")
+        else:
+            raise LevelError(f"line {it.line}: sweep kind={kind} isn't done yet")
+        self.sweeps.append(sw)
+
+    def k_leg(self, it):
+        """A piece of the last sweep's path: len= m straight, or R= m and
+        turn= degrees (+ left) an arc; grade= its fall per m; for a tube
+        r= and floor= at its end (from the last's: a cone), grates= m
+        along it (a grate's daylight in the roof)."""
+        if not self.sweeps:
+            raise LevelError(f"line {it.line}: a leg needs a sweep before it")
+        sw = self.sweeps[-1]
+        lg = dict(line=it.line, grade=f32(it.num('grade', 0.0)))
+        if it.has('R'):
+            lg['R'] = f32(it.num('R'))
+            lg['turn'] = f32(it.num('turn', required=True))
+            if lg['R'] < 1.0 or not 0 < abs(lg['turn']) <= 180:
+                raise LevelError(f"line {it.line}: an arc needs R >= 1 and a turn up to 180")
+            lg['len'] = lg['R'] * math.radians(abs(lg['turn']))
+        else:
+            lg['len'] = f32(it.num('len', required=True))
+            if lg['len'] < 0.5:
+                raise LevelError(f"line {it.line}: leg too short")
+        if sw['kind'] == SWEEP_TUBE:
+            prev = sw['legs'][-1] if sw['legs'] else sw
+            lg['r'] = f32(it.num('r', prev['r']))
+            # a floor carries on unless the radius changes (then: give it)
+            lg['floor'] = f32(it.num('floor', prev['floor'] if lg['r'] == prev['r'] else lg['r']))
+            lg['grates'] = [f32(float(v)) for v in it.get('grates', '').split(',') if v]
+            for g in lg['grates']:
+                if not 0.6 < g < lg['len'] - 0.6:
+                    raise LevelError(f"line {it.line}: grates= are m along the leg, inside it")
+        sw['legs'].append(lg)
+
+    def finish_sweeps(self):
+        for sw in self.sweeps:
+            if not sw['legs']:
+                raise LevelError(f"line {sw['line']}: a sweep needs legs")
+            self.finish_tube(sw)
+        self.sink_into_tubes()
+
+    def sink_into_tubes(self):
+        """A mesh wholly inside an underground tube (a loop in it) goes
+        into the tube's piece where its middle is: drawn, lit and seen
+        (under_pvs) as part of the tunnel."""
+        pieces = [(m, far) for m, far in self.meshes if getattr(m, 'under', False) and
+                  hasattr(m, 'sweep')]
+        if not pieces:
+            return
+        keep = []
+        for m, far in self.meshes:
+            if getattr(m, 'under', False) or not m.polys:
+                keep.append((m, far))
+                continue
+            pts = [q for poly in m.polys for q in poly[0]]
+            home = None
+            for S in {id(pm.sweep): pm.sweep for pm, _ in pieces}.values():
+                if all(S.tube_inside(q, m=-0.3) for q in pts):
+                    c = tuple(sum(q[i] for q in pts) / len(pts) for i in range(3))
+                    fr = S.frame(c[0], c[2])
+                    if fr is None:
+                        continue
+                    home = next(((pm, pf) for pm, pf in pieces if pm.sweep is S and
+                                 pm.span[0] - 1e-6 <= fr[0] <= pm.span[1] + 1e-6), None)
+                    break
+            if home is None:
+                keep.append((m, far))
+                continue
+            pm, pf = home
+            pm.polys.extend(m.polys)
+            if pf is not None and pf is not pm:
+                pf.polys.extend((far if far is not None else m).polys)
+        self.meshes = keep
+
+    def finish_tube(self, sw):
+        legs = sw['legs']
+        S = Sweep(SWEEP_TUBE, sw['line'])
+        x, y, z = sw['at']
+        S.pieces = [tuple(f32(v) for v in p) for p in walk_path(x, z, *sw['head'], legs)]
+        L = S.length
+        starts = [p[6] for p in S.pieces]
+        # the grade, eased over SWEEP_VC either side of a change
+        eases = []
+        for i in range(1, len(legs)):
+            if legs[i]['grade'] != legs[i - 1]['grade']:
+                vc = min(SWEEP_VC, legs[i - 1]['len'] / 2, legs[i]['len'] / 2)
+                eases.append((starts[i], vc, legs[i - 1]['grade'], legs[i]['grade']))
+
+        def leg_of(s):
+            return S.piece_at(s)
+
+        def grade(s):
+            for b, vc, g0, g1 in eases:
+                if b - vc <= s <= b + vc:
+                    return g0 + (g1 - g0) * (s - (b - vc)) / (2 * vc)
+            return legs[leg_of(s)]['grade']
+        n = int(math.ceil(L / 0.02))
+        inv = [y]
+        for k in range(n):
+            a, b = L * k / n, L * (k + 1) / n
+            inv.append(inv[-1] - (grade(a) + grade(b)) / 2 * (b - a))
+
+        def invert(s):
+            f = min(n, max(0.0, s / L * n))
+            k = min(n - 1, int(f))
+            return inv[k] + (inv[k + 1] - inv[k]) * (f - k)
+
+        def rf(s):
+            i = leg_of(s)
+            prev = legs[i - 1] if i else sw
+            t = min(1.0, max(0.0, (s - starts[i]) / legs[i]['len']))
+            return (prev['r'] + (legs[i]['r'] - prev['r']) * t,
+                    prev['floor'] + (legs[i]['floor'] - prev['floor']) * t,
+                    (legs[i]['floor'] - prev['floor']) / legs[i]['len'])
+        cuts = sorted(set([0.0, L] + starts + [b + d for b, vc, _, _ in eases for d in (-vc, vc)]))
+        ss = []
+        for a, b in zip(cuts, cuts[1:]):
+            m = max(1, int(math.ceil((b - a) / SWEEP_STATION)))
+            ss += [a + (b - a) * k / m for k in range(m)]
+        ss.append(L)
+        for st in ss:
+            r, f, df = rf(st)
+            if st in starts[1:]:
+                i = starts.index(st)
+                df = (df + rf(st - 1e-6)[2]) / 2
+            yy = invert(st) + f
+            g = -grade(st) + df
+            S.st.append(tuple([f32(st), f32(yy), f32(g), (0.0, 0.0), (f32(r), 0.0), (f32(f), 0.0),
+                               (0.0, 0.0), (0.0, 0.0)]))
+        kv = 2.0 / (1.0 + math.cos(math.pi / sw['sides']))
+        top = max(st[1] + st[4][0] * kv for st in S.st)
+        under = top <= 0.01 and not any(
+            all(h[0] < q[0] < h[2] and h[1] < q[1] < h[3] for q in (S.place(0)[0], S.place(L)[0]))
+            for h in self.holes)
+        if under:
+            S.flags |= SWEEP_UNDER
+        sw['S'] = S
+        # a collider a piece
+        for i, (px, pz, hx, hz, Lp, k, s0) in enumerate(S.pieces):
+            pts = [S.place(s0 + Lp * j / 16) for j in range(17)]
+            prs = [S.prof(s0 + Lp * j / 16) for j in range(17)]
+            rm = max(pr['r'][0] for pr in prs) + PIPE_SHELL
+            self.add_col(kind=COL_SWEEP, dir=0, walls=0,
+                         x0=min(q[0][0] for q in pts) - rm, x1=max(q[0][0] for q in pts) + rm,
+                         z0=min(q[0][1] for q in pts) - rm, z1=max(q[0][1] for q in pts) + rm,
+                         y0=min(pr['y'] for pr in prs) - rm,
+                         y1=max(pr['y'] + pr['r'][0] for pr in prs),
+                         sweep=S, i0=i, i1=i + 1)
+        # the grates: m along the whole tube
+        grates = []
+        for i, lg in enumerate(legs):
+            grates += [starts[i] + g for g in lg['grates']]
+        tun = dict(sweep=S, sides=sw['sides'], under=under, line=sw['line'], meshes=[],
+                   grates=grates)
+        self.tunnels.append(tun)
+        if not sw['drawn']:
+            return
+        t_, s_ = sw['mat']
+        # rings: every 2 m on arcs, cones and eased grades, 6 m elsewhere
+        rings = set([0.0, L] + starts)
+        for i, lg in enumerate(legs):
+            prev = legs[i - 1] if i else sw
+            fine = lg.get('R') or lg['r'] != prev['r'] or lg['floor'] != prev['floor']
+            step = 2.0 if fine else 6.0
+            m = max(1, int(math.ceil(lg['len'] / step)))
+            rings |= {starts[i] + lg['len'] * k / m for k in range(m)}
+        for b, vc, _, _ in eases:
+            rings |= {b + vc * k / 2 for k in range(-2, 3)}
+        rings |= {g + d for g in grates for d in (-0.5, 0.5)}
+        if not under:
+            m = sweep_tube_mesh(S, sw['sides'], t_, sorted(rings), (0.0, L), grates=grates)
+            m.no_band = True
+            self.add_mesh(m, lod=True)
+            tun['meshes'].append(m)
+            return
+        n = max(1, int(math.ceil(L / UNDER_PIECE)))
+        cutsp = [L * k / n for k in range(n + 1)]
+        for k in range(1, n):  # (not through a grate's slot)
+            for g in grates:
+                if g - 0.6 < cutsp[k] < g + 0.6:
+                    cutsp[k] = g + 0.6 if cutsp[k] > g else g - 0.6
+        rings |= set(cutsp)
+        rings = sorted(rings)
+        for k in range(n):
+            t0, t1 = cutsp[k], cutsp[k + 1]
+            span = [r for r in rings if t0 - 1e-6 <= r <= t1 + 1e-6]
+            m = sweep_tube_mesh(S, sw['sides'], t_, span, (t0, t1), water=True,
+                                grates=[g for g in grates if t0 <= g < t1])
+            far_rings = [t0] + [r for r in span[1:-1] if r - t0 > 0] [::6] + [t1]
+            far_rings = sorted(set(far_rings))
+            far = sweep_tube_mesh(S, sw['sides'], t_, far_rings, (t0, t1), water=True)
+            for mm in (m, far):
+                mm.no_band = True
+                mm.under = True
+                mm.sweep, mm.span = S, (t0, t1)
+            self.add_mesh(m, lod=True, coarse=far)
+            tun['meshes'].append(m)
+        for g in grates:
+            o, d, dn, v, pr = S.tube_basis(g)
+            q = tuple(o[i] - dn[i] * (pr['r'][0] - 0.3) for i in range(3))
+            self.glows.append(q + UNDER_GRATE)
+
     def k_loop(self, it):
         """A loop: at= the floor under the bottom of its entry lane, fwd=
         the way in, side= the way the exit lane is from the entry lane
@@ -1594,6 +1841,11 @@ class Level:
         if name2 is not None and name2 not in MATS:
             raise LevelError(f"line {it.line}: unknown material {name2!r}")
         self.floors.append((x0, z0, x1, z1, name, name2, tile))
+        big = int(it.num('big', 0))
+        if big:
+            if big < 2 * self.chunk:
+                raise LevelError(f"line {it.line}: big= is at least two chunks")
+            self.big_floors.append((x0, z0, x1, z1, big))
 
     def k_checker(self, it):
         n = int(it.num('n', required=True))
@@ -2272,6 +2524,66 @@ def pipe_mesh(shape, sides, inner, outer, outside=False, capmat=None, seg=4.0,
     return m
 
 
+def sweep_tube_mesh(S, sides, inner, rings, span, water=False, grates=()):
+    """A tube sweep's inside between rings (s along it): `sides` flat
+    faces as pipe_mesh; below a floor, the section's points are pulled
+    up onto it (the faces there: the floor). water: a dark strip down the
+    bottom face (no floor); grates: a slot of daylight in the roof."""
+    m = Mesh()
+    half = math.pi / sides
+    kv = 2.0 / (1.0 + math.cos(half))
+    sec = [(kv * math.cos(half + 2 * half * i), kv * math.sin(half + 2 * half * i))
+           for i in range(sides)]
+    slots = [(g - 0.5, g + 0.5) for g in grates]
+    top = sides // 2 - 1 if sides % 2 == 0 else None
+
+    def ring(s):
+        o, d, dn, v, pr = S.tube_basis(s)
+        r, f = pr['r'][0], pr['h'][0]
+        floored = f < r - 0.01
+        hc = math.sqrt(max(0.0, r * r - f * f))
+        pts = []
+        for c in sec:
+            if floored and c[0] * r > f:
+                a = (f, math.copysign(hc, c[1]))
+            else:
+                a = (c[0] * r, c[1] * r)
+            pts.append(tuple(o[i] + dn[i] * a[0] + v[i] * a[1] for i in range(3)))
+        return o, pts, floored, r
+    rs = [ring(s) for s in rings]
+    for k in range(len(rings) - 1):
+        ta, tb = rings[k], rings[k + 1]
+        (oa, A, fa, ra), (ob, B, fb, rb) = rs[k], rs[k + 1]
+        slot = any(a <= ta + 1e-6 and tb <= b + 1e-6 for a, b in slots)
+        r = (ra + rb) / 2
+        for i in range(sides):
+            j = (i + 1) % sides
+            quad = (A[i], A[j], B[j], B[i])
+            mid = tuple(sum(q[x] for q in quad) / 4 for x in range(3))
+            ax = tuple((oa[x] + ob[x]) / 2 for x in range(3))
+            n_in = tuple(ax[x] - mid[x] for x in range(3))
+            strip = None
+            if water and i == sides - 1 and not (fa or fb):
+                strip = (0.32 / r, TexCol(WATER, None))
+            elif slot and i == top:
+                strip = (0.4 / r, TexCol(GRATE, None))
+            if strip is None:
+                m.quad(*quad, n_in, inner)
+                continue
+            hw, col = strip
+            # across the face: its middle hw of a radius either side
+            def at(P, Q, f):
+                return tuple(P[x] + (Q[x] - P[x]) * f for x in range(3))
+            wa = math.dist(A[i], A[j]) / r
+            f0, f1 = 0.5 - hw / wa, 0.5 + hw / wa
+            ea0, ea1 = at(A[i], A[j], f0), at(A[i], A[j], f1)
+            eb0, eb1 = at(B[i], B[j], f0), at(B[i], B[j], f1)
+            m.quad(A[i], ea0, eb0, B[i], n_in, inner)
+            m.quad(ea0, ea1, eb1, eb0, n_in, col)
+            m.quad(ea1, A[j], B[j], eb1, n_in, inner)
+    return m
+
+
 def loop_mesh(shape, F, inner, outer, stripe, n=24, edge=0.3):
     """A loop's band: n pieces round, its inner face in three strips
     across (the edges striped), its outer face one."""
@@ -2493,10 +2805,56 @@ def floor_rects(lv):
             for i in range(max(0, int(math.ceil(sx0 - gx0)) + m), min(W, int(math.floor(sx1 - gx0)) - m)):
                 grid[j][i] = None
     rects = []
+    # big tiles first (from the floor's corner, clipped to it): wherever
+    # one is a single material through; where not, its quarters, down
+    # to two chunks across
+    done = set()
+
+    def big_tile(i, j, ie, je, size):
+        mat = grid[j][i]
+        if mat is not None and not any((ii, jj) in done or grid[jj][ii] != mat
+                                       for jj in range(j, je) for ii in range(i, ie)):
+            for jj in range(j, je):
+                for ii in range(i, ie):
+                    done.add((ii, jj))
+            rects.append((gx0 + i, gz0 + j, gx0 + ie, gz0 + je, mat))
+            return
+        half = size // 2
+        if half < 2 * lv.chunk:
+            return
+        for jq in range(j, je, half):
+            for iq in range(i, ie, half):
+                big_tile(iq, jq, min(ie, iq + half), min(je, jq + half), half)
+
+    for bx0, bz0, bx1, bz1, big in lv.big_floors:
+        i0, j0 = int(math.ceil(bx0 - gx0)), int(math.ceil(bz0 - gz0))
+        i1, j1 = min(W, int(math.floor(bx1 - gx0))), min(H, int(math.floor(bz1 - gz0)))
+        for j in range(max(0, j0), j1, big):
+            for i in range(max(0, i0), i1, big):
+                big_tile(i, j, min(i1, i + big), min(j1, j + big), int(big))
+        # what's left of it (along a road's edge, round a pit): greedy
+        # rectangles, rows first, within the smallest big tiles' grid (so
+        # their corners line up: fewer tiles fanned round T-junctions)
+        cell = int(2 * lv.chunk)
+        for j in range(max(0, j0), j1):
+            for i in range(max(0, i0), i1):
+                mat = grid[j][i]
+                if mat is None or (i, j) in done:
+                    continue
+                ie = i + 1
+                while ie < i1 and (ie - i0) % cell and (ie, j) not in done and grid[j][ie] == mat:
+                    ie += 1
+                je = j + 1
+                while je < j1 and (je - j0) % cell and all(
+                        (ii, je) not in done and grid[je][ii] == mat for ii in range(i, ie)):
+                    je += 1
+                for jj in range(j, je):
+                    for ii in range(i, ie):
+                        done.add((ii, jj))
+                rects.append((gx0 + i, gz0 + j, gx0 + ie, gz0 + je, mat))
     ch = int(lv.chunk)
     for cj in range(0, H, ch):
         for ci in range(0, W, ch):
-            done = set()
             for j in range(cj, min(H, cj + ch)):
                 for i in range(ci, min(W, ci + ch)):
                     if (i, j) in done or grid[j][i] is None:
@@ -2569,7 +2927,8 @@ class Solids:
                 return True
             tunnel = y < -0.25  # in a tunnel: only the tunnels' shells (park.c)
         for c in near:
-            if tunnel and c['kind'] not in (COL_PIPE, COL_LOOP):
+            if tunnel and c['kind'] not in (COL_PIPE, COL_LOOP) and not (
+                    c['kind'] == COL_SWEEP and c['sweep'].kind == SWEEP_TUBE):
                 continue
             if col_solid(c, x, y, z):
                 return True
@@ -2637,7 +2996,247 @@ def in_tube(cols, p, m=0.0):
             t, q, dd = tube_local(e, p)
             if dd < e['r0'] - m and -e['width'] < t < e['offset'] + e['width']:
                 return True
+        elif c['kind'] == COL_SWEEP and c['sweep'].flags & SWEEP_UNDER:
+            if c['sweep'].tube_inside(p, c['i0'], c['i1'], m):
+                return True
     return False
+
+
+# ------------------------------------------------------------------ sweeps
+# A cross-section carried along a path in plan (park.c sweeps): the path
+# is pieces, straight or arcs, (x, z, hx, hz, len, k, s0); the cross-
+# section is given at stations (s, y, g, w[2], r[2], h[2], berm[2],
+# run[2]) along it, y cubic between them (from y and its slope g), the
+# rest linear. Tubes: y the axis, r[0] the radius, h[0] the axis' height
+# over a flat floor (none if >= r).
+
+class Sweep:
+    def __init__(self, kind, line):
+        self.kind, self.line = kind, line
+        self.flags = 0
+        self.pieces = []
+        self.st = []
+
+    @property
+    def length(self):
+        p = self.pieces[-1]
+        return p[6] + p[4]
+
+    def piece_at(self, s):
+        for i, p in enumerate(self.pieces):
+            if s <= p[6] + p[4] or i == len(self.pieces) - 1:
+                return i
+        return len(self.pieces) - 1
+
+    def place(self, s):
+        """((x, z), tangent (tx, tz)) at s along the path."""
+        i = self.piece_at(s)
+        x, z, hx, hz, L, k, s0 = self.pieces[i]
+        u = s - s0
+        if k == 0.0:
+            return (x + hx * u, z + hz * u), (hx, hz)
+        a = k * u
+        ca, sa = math.cos(a), math.sin(a)
+        tx, tz = hx * ca + hz * sa, -hx * sa + hz * ca
+        cx, cz = x + hz / k, z - hx / k
+        return (cx - tz / k, cz + tx / k), (tx, tz)
+
+    def frame(self, x, z, i0=0, i1=None, ext=0.0):
+        """(s, w, (tx, tz)): (x, z) in the frame of pieces i0..i1-1 (w
+        to the left), or None (park.c sweep_frame)."""
+        i1 = len(self.pieces) if i1 is None else i1
+        for i in range(i0, i1):
+            px, pz, hx, hz, L, k, s0 = self.pieces[i]
+            dx, dz = x - px, z - pz
+            if k == 0.0:
+                u = dx * hx + dz * hz
+                w = dx * hz - dz * hx
+                tx, tz = hx, hz
+            else:
+                sg = 1.0 if k > 0 else -1.0
+                R = sg / k
+                cx, cz = px + hz / k, pz - hx / k
+                ax, az, bx, bz = px - cx, pz - cz, x - cx, z - cz
+                rho = math.hypot(bx, bz)
+                if rho < 1e-3:
+                    continue
+                a = math.atan2(az * bx - ax * bz, ax * bx + az * bz)
+                u = sg * a * R
+                w = sg * (R - rho)
+                ca, sa = math.cos(a), math.sin(a)
+                tx, tz = hx * ca + hz * sa, -hx * sa + hz * ca
+            lo = -ext if i == 0 else 0.0
+            hi = L + ext if i == len(self.pieces) - 1 else L
+            if lo <= u <= hi:
+                return s0 + u, w, (tx, tz)
+        return None
+
+    def station(self, s):
+        lo, hi = 0, len(self.st) - 1
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if self.st[mid][0] <= s:
+                lo = mid
+            else:
+                hi = mid
+        return lo
+
+    def prof(self, s):
+        """dict(y, g, dr, w, r, h, berm, run) at s (park.c sweep_prof)."""
+        i = self.station(s)
+        a, b = self.st[i], self.st[i + 1]
+        L = b[0] - a[0]
+        t = (s - a[0]) / L if L > 1e-6 else 1.0
+        t = min(1.0, max(0.0, t))
+        t2, t3 = t * t, t * t * t
+        y = (2 * t3 - 3 * t2 + 1) * a[1] + (t3 - 2 * t2 + t) * L * a[2] + \
+            (3 * t2 - 2 * t3) * b[1] + (t3 - t2) * L * b[2]
+        g = ((6 * t2 - 6 * t) / L * (a[1] - b[1]) + (3 * t2 - 4 * t + 1) * a[2] +
+             (3 * t2 - 2 * t) * b[2]) if L > 1e-6 else b[2]
+        out = dict(y=y, g=g, dr=(b[4][0] - a[4][0]) / L if L > 1e-6 else 0.0)
+        for k, name in ((3, 'w'), (4, 'r'), (5, 'h'), (6, 'berm'), (7, 'run')):
+            out[name] = [a[k][j] + (b[k][j] - a[k][j]) * t for j in (0, 1)]
+        return out
+
+    # -- tubes
+    def tube_basis(self, s):
+        """The axis point, its direction d, down square to it (dn) and
+        the side v = d x dn at s."""
+        (x, z), (tx, tz) = self.place(s)
+        pr = self.prof(s)
+        d = unit((tx, pr['g'], tz))
+        dn = unit((d[0] * d[1], d[1] * d[1] - 1.0, d[2] * d[1]))
+        v = (d[1] * dn[2] - d[2] * dn[1], d[2] * dn[0] - d[0] * dn[2], d[0] * dn[1] - d[1] * dn[0])
+        return (x, pr['y'], z), d, dn, v, pr
+
+    def tube_point(self, s, c, scale=1.0):
+        """The point at s along a tube at (down, side) c of its radius."""
+        o, d, dn, v, pr = self.tube_basis(s)
+        r = pr['r'][0] * scale
+        return tuple(o[i] + (dn[i] * c[0] + v[i] * c[1]) * r for i in range(3))
+
+    def tube_off(self, p, fr):
+        s, w, (tx, tz) = fr
+        pr = self.prof(s)
+        a = (p[0] - tz * w, pr['y'], p[2] + tx * w)
+        d = unit((tx, pr['g'], tz))
+        rel = [p[i] - a[i] for i in range(3)]
+        dd = sum(rel[i] * d[i] for i in range(3))
+        q = [rel[i] - d[i] * dd for i in range(3)]
+        dn = unit((d[0] * d[1], d[1] * d[1] - 1.0, d[2] * d[1]))
+        return q, math.sqrt(sum(x * x for x in q)), dn, pr
+
+    def tube_inside(self, p, i0=0, i1=None, m=0.0):
+        fr = self.frame(p[0], p[2], i0, i1)
+        if fr is None:
+            return False
+        q, dd, dn, pr = self.tube_off(p, fr)
+        if dd >= pr['r'][0] - m:
+            return False
+        return pr['h'][0] >= pr['r'][0] - 0.01 or sum(q[i] * dn[i] for i in range(3)) < pr['h'][0] - m
+
+    def tube_voxels(self, size=0.25):
+        """The tube's inside as voxels (size m): {(i, j, k): s along it},
+        for marching rays (under_pvs)."""
+        vox = getattr(self, '_vox', None)
+        if vox is not None:
+            return vox
+        vox = {}
+        step = size * 0.5
+        L = self.length
+        n = int(math.ceil(L / step))
+        for a in range(n + 1):
+            s = L * a / n
+            o, d, dn, v, pr = self.tube_basis(s)
+            r, f = pr['r'][0], pr['h'][0]
+            m = int(r / step)
+            for i in range(-m, m + 1):
+                for j in range(-m, m + 1):
+                    cd, cs = i * step, j * step
+                    if cd * cd + cs * cs >= r * r or (f < r - 0.01 and cd >= f):
+                        continue
+                    q = (o[0] + dn[0] * cd + v[0] * cs, o[1] + dn[1] * cd + v[1] * cs,
+                         o[2] + dn[2] * cd + v[2] * cs)
+                    key = (int(math.floor(q[0] / size)), int(math.floor(q[1] / size)),
+                           int(math.floor(q[2] / size)))
+                    vox.setdefault(key, s)
+        self._vox = vox
+        return vox
+
+    # -- channels
+    @staticmethod
+    def chan_ext(r, h):
+        return r if h >= r else math.sqrt(max(0.0, r * r - (r - h) ** 2))
+
+    def chan_width(self, pr, k):
+        return pr['w'][k] + self.chan_ext(pr['r'][k], pr['h'][k]) + pr['berm'][k] + pr['run'][k]
+
+    def chan_height(self, pr, k, uw):
+        fw, r, h = pr['w'][k], pr['r'][k], pr['h'][k]
+        ext = self.chan_ext(r, h)
+        wb = fw + ext + pr['berm'][k]
+        if uw <= fw:
+            return pr['y']
+        if uw < fw + ext:
+            dw = uw - fw
+            return pr['y'] + r - math.sqrt(max(0.0, r * r - dw * dw))
+        if uw <= wb or pr['run'][k] <= 0.0:
+            return pr['y'] + h
+        f = min(1.0, (uw - wb) / pr['run'][k])
+        return pr['y'] + h - (pr['y'] + h) * f
+
+    def solid(self, p, i0=0, i1=None):
+        """park.c sweep_solid with no margin."""
+        fr = self.frame(p[0], p[2], i0, i1)
+        if fr is None:
+            return False
+        s, w, _ = fr
+        if self.kind == SWEEP_TUBE:
+            q, dd, dn, pr = self.tube_off(p, fr)
+            if dd >= pr['r'][0] + PIPE_SHELL:
+                return False
+            return dd > pr['r'][0] or (pr['h'][0] < pr['r'][0] - 0.01 and
+                                       sum(q[i] * dn[i] for i in range(3)) > pr['h'][0])
+        pr = self.prof(s)
+        if self.kind == SWEEP_STRIP:
+            return abs(w) < pr['w'][0] and pr['h'][0] < p[1] < pr['y']
+        k = 0 if w >= 0 else 1
+        uw = abs(w)
+        if uw > self.chan_width(pr, k):
+            return False
+        if pr['h'][k] > pr['r'][k] and uw > pr['w'][k] + pr['r'][k] and p[1] < pr['y'] + pr['h'][k]:
+            return True
+        return p[1] < self.chan_height(pr, k, uw)
+
+    def hole(self, x, z, i0=0, i1=None):
+        """Within a channel's rim (no ground there)."""
+        if self.kind != SWEEP_CHANNEL:
+            return False
+        fr = self.frame(x, z, i0, i1)
+        if fr is None:
+            return False
+        pr = self.prof(fr[0])
+        return abs(fr[1]) < self.chan_width(pr, 0 if fr[1] >= 0 else 1)
+
+
+def walk_path(x, z, hx, hz, legs):
+    """Pieces (x, z, hx, hz, len, k, s0) from a start and legs (dict:
+    len= for a straight, R= and turn= degrees, + left, for an arc)."""
+    out, s = [], 0.0
+    n = math.hypot(hx, hz)
+    hx, hz = hx / n, hz / n
+    for lg in legs:
+        if lg.get('R'):
+            L = lg['R'] * math.radians(abs(lg['turn']))
+            k = (1.0 if lg['turn'] > 0 else -1.0) / lg['R']
+        else:
+            L, k = lg['len'], 0.0
+        out.append((x, z, hx, hz, L, k, s))
+        sw = Sweep(0, 0)
+        sw.pieces = [out[-1]]
+        (x, z), (hx, hz) = sw.place(s + L)
+        s += L
+    return out
 
 
 def box_hole(e, p, slack=0.0):
@@ -2688,6 +3287,8 @@ def col_solid(c, x, y, z):
             return False
         mid = e['offset'] * loop_angle(e, q) / (2 * math.pi)
         return abs(t - mid) < e['width'] / 2
+    if kind == COL_SWEEP:
+        return c['sweep'].solid((x, y, z), c['i0'], c['i1'])
     if kind == COL_CORNER:
         dx, dz = x - c['a'], z - c['b']
         quad = (1 if dz <= 0 else 2) if dx >= 0 else (4 if dz >= 0 else 8)
@@ -3989,7 +4590,8 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
     under = [i for i, (key, _) in enumerate(chunk_keys) if key >= first_under]
     if not under:
         return rows, rows_hi, [], [], []
-    tubes = [c for c in lv.cols if c['kind'] in (COL_PIPE, COL_LOOP)]
+    tubes = [c for c in lv.cols if c['kind'] in (COL_PIPE, COL_LOOP) or
+             (c['kind'] == COL_SWEEP and c['sweep'].flags & SWEEP_UNDER)]
     fog = max([lv.fog[1]] + [z[5] for z in lv.zones]) * PVS_FOV_K
     x0, z0, size = lv.bounds[0], lv.bounds[1], PVS_CELL
     # each tunnel chunk: points just inside its wall (rings every 2 m)
@@ -4003,9 +4605,16 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
             t = t0 + 0.05 + (t1 - t0 - 0.1) * k / n
             for a in range(8):
                 a = 2 * math.pi * (a + 0.5) / 8
-                pts.append(pipe_point(m.shape, t, (0.95 * math.cos(a), 0.95 * math.sin(a))))
+                c = (0.95 * math.cos(a), 0.95 * math.sin(a))
+                if hasattr(m, 'sweep'):
+                    q = m.sweep.tube_point(t, c)
+                    if m.sweep.tube_inside(q):
+                        pts.append(q)
+                else:
+                    pts.append(pipe_point(m.shape, t, c))
         targets[ci] = pts
-        pieces.setdefault(id(m.shape), []).append((ci, t0, t1))
+        key = id(m.sweep) if hasattr(m, 'sweep') else id(m.shape)
+        pieces.setdefault(key, []).append((ci, t0, t1))
     sphere = {ci: (chunks[ci][0], chunks[ci][1]) for ci in range(len(chunks))}
     mouths = [(E, D, r, pit, mouth_disc(E, D, r), pp, tm) for E, D, r, pit, pp, tm in lv.mouths]
     # what each mouth sees of the tunnels
@@ -4017,6 +4626,13 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
     # its length; and the mouth at its other end (None: capped).
     chains = []
     for E, D, r, pit, _, pp, tm in mouths:
+        if pp.get('tunnel'):
+            # a tube sweep: one piece, from this end; the mouth at its other
+            tun, end = pp['tunnel'], pp['end']
+            far_mi = next((k for k, mo2 in enumerate(mouths) if mo2[5].get('tunnel') is tun and
+                           mo2[5]['end'] != end), None)
+            chains.append(([(tun, 0.0, end == 1)], tun['sweep'].length, far_mi, tun, end))
+            continue
         segs, off, cur, t_in = [], 0.0, pp, tm
         while True:
             L = cur['shape']['len']
@@ -4052,6 +4668,26 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
         each of its pipes in turn (a cone as wide as its wide end)."""
         E, D = mouths[mi][0], mouths[mi][1]
         segs, total = chains[mi][0], chains[mi][1]
+        if 'sweep' in segs[0][0]:
+            # a tube sweep: march the ray in from the mouth while it's in
+            # the tube; how far along it the last point inside is
+            S, flip = segs[0][0]['sweep'], segs[0][2]
+            B = [dp[i] - e[i] for i in range(3)]
+            nb = math.sqrt(sum(x * x for x in B))
+            if nb < 1e-9:
+                return 0.0
+            B = [x / nb for x in B]
+            vox = S.tube_voxels()
+            best, k, st = 0.0, 1, 0.2
+            while k * st < fog:
+                q = (dp[0] + B[0] * st * k, dp[1] + B[1] * st * k, dp[2] + B[2] * st * k)
+                sq = vox.get((int(math.floor(q[0] * 4.0)), int(math.floor(q[1] * 4.0)),
+                              int(math.floor(q[2] * 4.0))))
+                if sq is None:
+                    break
+                best = max(best, total - sq if flip else sq)
+                k += 1
+            return best
         A = [e[i] - E[i] for i in range(3)]
         B = [dp[i] - e[i] for i in range(3)]
         Ad = sum(A[i] * D[i] for i in range(3))
@@ -4124,8 +4760,11 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
                 continue
             best = min(total, best + 1.0)  # a metre's margin
             for spp, off, flip in chains[mi][0]:
-                L = spp['shape']['len']
-                for ci, t0, t1 in pieces.get(id(spp['shape']), ()):
+                if 'sweep' in spp:
+                    L, key = spp['sweep'].length, id(spp['sweep'])
+                else:
+                    L, key = spp['shape']['len'], id(spp['shape'])
+                for ci, t0, t1 in pieces.get(key, ()):
                     if off + ((L - t1) if flip else t0) < best:
                         seen.add(ci)
             if best >= total - 1e-3:
@@ -4179,15 +4818,16 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
         return out
     # eyes underground: samples along every tunnel, by cell
     eyes_at = {}
-    for pp in lv.pipes:
-        if not pp['under']:
-            continue
-        e = pp['shape']
-        n = max(1, int(math.ceil(e['len'] / 1.0)))
+    under_tubes = [(pp['shape']['len'], lambda t, c, e=pp['shape']: pipe_point(e, t, c))
+                   for pp in lv.pipes if pp['under']]
+    under_tubes += [(tun['sweep'].length, tun['sweep'].tube_point)
+                    for tun in lv.tunnels if tun['under']]
+    for Lt, point in under_tubes:
+        n = max(1, int(math.ceil(Lt / 1.0)))
         for k in range(n + 1):
-            t = e['len'] * k / n
+            t = Lt * k / n
             for c in ((0.0, 0.0), (0.55, 0.0), (-0.55, 0.0), (0.0, 0.55), (0.0, -0.55)):
-                q = pipe_point(e, t, c)
+                q = point(t, c)
                 i, j = int((q[0] - x0) // size), int((q[2] - z0) // size)
                 if 0 <= i < pw and 0 <= j < ph:
                     eyes_at.setdefault(j * pw + i, []).append(q)
@@ -4224,11 +4864,18 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
     beyond = []
     for mi in range(len(mouths)):
         cur, t_out = chains[mi][3], chains[mi][4]
-        e = cur['shape']
-        L = e['len']
+        if 'sweep' in cur:
+            # (t_out: the end it entered: it leaves by the other)
+            L = cur['sweep'].length
+            point = cur['sweep'].tube_point
+            t_out = L if t_out == 0 else 0.0
+        else:
+            e = cur['shape']
+            L = e['len']
+            point = lambda t, c, e=e: pipe_point(e, t, c)
         acc = bytearray(stride)
         for t in (L - 2.0, L - 1.0, L) if t_out != 0.0 else (2.0, 1.0, 0.0):
-            q = pipe_point(e, t, (0.0, 0.0))
+            q = point(t, (0.0, 0.0))
             c = int((q[2] - z0) // size) * pw + int((q[0] - x0) // size)
             if 0 <= c < pw * ph and index[c] != 255:
                 acc = bytearray(a | b for a, b in zip(acc, under_rows[index[c]]))
@@ -4650,6 +5297,27 @@ def emit_level(lv, out, mesh_names):
                 *e['o'], *e['d'], *e['w'], e['len'], e['r0'], e['r1'], e['floor'],
                 e['width'], e['offset'], e['dr'], e['dh'])), e['flags']))
         out.append("};")
+    # sweeps: their paths and stations
+    sweeps = []
+    for c in lv.cols:
+        if c.get('sweep') is not None and all(c['sweep'] is not S for S in sweeps):
+            sweeps.append(c['sweep'])
+    for k, S in enumerate(sweeps):
+        out.append(f"static const lvl_piece_t {p}_sweep{k}_pieces[] = {{")
+        for pc in S.pieces:
+            out.append("    {%s}," % ", ".join(cfloat(v) for v in pc))
+        out.append("};")
+        out.append(f"static const lvl_station_t {p}_sweep{k}_st[] = {{")
+        for st in S.st:
+            out.append("    {%s, %s, %s, %s}," % (cfloat(st[0]), cfloat(st[1]), cfloat(st[2]), ", ".join(
+                "{%s, %s}" % (cfloat(v[0]), cfloat(v[1])) for v in st[3:])))
+        out.append("};")
+    if sweeps:
+        out.append(f"static const lvl_sweep_t {p}_sweeps[] = {{")
+        for k, S in enumerate(sweeps):
+            out.append(f"    {{{S.kind}, {S.flags}, {len(S.pieces)}, {len(S.st)}, "
+                       f"{p}_sweep{k}_pieces, {p}_sweep{k}_st}},")
+        out.append("};")
     out.append(f"static const lvl_col_t {p}_cols[] = {{")
     ns = 0
     for c in lv.cols:
@@ -4657,11 +5325,15 @@ def emit_level(lv, out, mesh_names):
         if c.get('shape'):
             ref = f"&{p}_shapes[{ns}]"
             ns += 1
-        out.append("    {%d, %d, %d, %d, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s}," % (
+        sref, i0, i1 = "NULL", 0, 0
+        if c.get('sweep') is not None:
+            sref = f"&{p}_sweeps[{next(k for k, S in enumerate(sweeps) if S is c['sweep'])}]"
+            i0, i1 = c['i0'], c['i1']
+        out.append("    {%d, %d, %d, %d, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d}," % (
             c['kind'], c['dir'], c['walls'], c['flags'], cfloat(c['x0']),
             cfloat(c['z0']), cfloat(c['x1']), cfloat(c['z1']), cfloat(c['y0']),
             cfloat(c['y1']), cfloat(c['r']), cfloat(c['h']), cfloat(c['a']),
-            cfloat(c['b']), cfloat(c['c']), cfloat(c['k']), ref))
+            cfloat(c['b']), cfloat(c['c']), cfloat(c['k']), ref, sref, i0, i1))
     out.append("};")
     out.append(f"static const lvl_seg_t {p}_segs[] = {{")
     for a, b, flags, _, _ in lv.segs:
@@ -5051,6 +5723,9 @@ def emit_level(lv, out, mesh_names):
         for sky in lv.skylines:
             sky_rows.append(skyline_bake(lv, sky, sky_objects, ground, ridge, shadows))
         lv.stats['skylines'] = len(sky_rows)
+    if len(chunks) > MAX_CHUNKS:
+        raise LevelError(f"{len(chunks)} render chunks, more than game.c's "
+                         f"DRAWN_CHUNKS_MAX ({MAX_CHUNKS})")
     lv.stats.update(chunks=len(chunks), pieces=len(mesh_defs), tris=n_tris,
                     shadow_tris=n_over)
     pvs_rows, pvs_hi, pvs_ceil, pvs_under, pvs_index, pit_index = [], [], [], [], [], []

@@ -1817,3 +1817,40 @@ aa23188 + ef695a1, C 656c931). What's there now:
   into the gaps), so the whole run loops.
 - Owner (2026-12-07): about 2.5 MiB of flash is usable on their
   calculator, so the flash budget can rise for the valley.
+
+## Spillway valley, phase 1: the tunnel (2026-12-08)
+- New collider COL_SWEEP (level.h lvl_sweep_t/lvl_piece_t/lvl_station_t,
+  park.c sweep_*): a section along a plan path of straights and arcs.
+  Tube kind done (cones, flat floor, grade eased between legs); channel
+  and strip are coded in C but not yet in the converter. Converter:
+  `sweep`/`leg` items (levels/README), class Sweep mirrors park.c, tube
+  meshes, tunnel ends as mouths on pit sides, under_pvs via voxels; a
+  mesh wholly inside an underground tube (the loop) joins its piece
+  (sink_into_tubes), so it's lit and culled as the tunnel.
+- City: old drain, basin, south building and the spillway replay gone;
+  drain yard (broken barriers, knocked-over kicker, funnel), yard road,
+  cut-through at x -30 (west block split), grass south (bounds z to 214,
+  `floor big=64`: 64 m tiles, else quarters, else greedy rectangles on
+  the 32 m grid, to keep chunks, PVS and fans down). The tunnel: eased
+  bends (R 40/20/13), 20 % drop, loop chamber (the loop on the middle
+  line, skip it on the right), a 20 % bend for speed, full pipe r 2.25
+  (carve over the top at ~11.7 m/s), bell-mouth, into a temporary pit
+  at the valley head (x 38..58, z 123..147, floor -20.38) with a catch
+  qp and a lift. Tunnel 185.5 m; a run takes ~23 s.
+- Physics: in bent tubes the board turns with the bend (TUBE_FOLLOW)
+  and, not steering, the rider makes for the bottom (TUBE_SETTLE 0.8 s;
+  bends only, so carves on the straights stay free).
+- Challenges: DRAIN RUN (28 s, markers moved off the drain spawn) and
+  OVER THE TOP (the full pipe); test_storm_drain rides 1/2/3 s pushes
+  with no bails, test_drain_challenges proves both.
+- Budget work: rim road deferred to phase 2 (it showed through the cut-
+  through from the plaza); mega zone fog end 280 -> 265 (the new south
+  showed at 250+ m); drain-yard barriers grind along their length only.
+  Play queue peak 1047 of 1056 (was 1041 before); drawn-chunk table
+  back to 512 (converter refuses more: MAX_CHUNKS). STEFAN rides more
+  seeds in test_strike_excluded (a nap with a strike due is rare).
+- Figures: RAM 130,862 B (unchanged), flash 1,713,096 B binary (1.69 MiB
+  in sectors; budget 2304 KiB); bench worst 31.8 ms / average 24.4 ms
+  (camcorder 32.4 / 25.2), limit 33.
+- Next: phase 2, the valley (channel/strip sweeps in the converter, the
+  rim road, V0-V9, the bowl).

@@ -40,7 +40,8 @@ game/            all game code; platform-independent C11
                  per object (full, simplified, box) in groups per
                  chunk and size, and the skyline panoramas
   park.c         collision over the current level: exact colliders (box,
-                 slope, quarter pipe, bowl corner, pipe, loop), grind
+                 slope, quarter pipe, bowl corner, pipe, loop, sweep:
+                 a section along a path of straights and arcs), grind
                  segments, all looked up through the level's coarse
                  grid; tunnels (underground pipes: no ground inside,
                  park_underground)
@@ -128,9 +129,9 @@ platform/
   sdl/           desktop backend: window, keyboard, replay, record, screenshots
 levels/          level sources (format: levels/README.md): lab.lvl (the
                  test park all physics tests and old replays use),
-                 city.lvl (the game's world, its storm drain: tunnels
-                 with their own visibility rows, level.h pvs_under, and
-                 the spillway basin it runs into)
+                 city.lvl (the game's world, its storm drain: a tube
+                 sweep from the drain yard's funnel, with its own
+                 visibility rows, level.h pvs_under, to the valley's head)
 tests/           host unit tests, replays/*.txt, golden/ screenshots,
                  bench.c (frame-time estimate, fitted to the calculator),
                  charsheet.c (the character sheet)

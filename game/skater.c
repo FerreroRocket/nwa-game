@@ -951,6 +951,37 @@ static void ground_step(skater_t *sk, skater_input_t in, float steer) {
       if (sp > FAKIE_MIN_SPEED)
         sk->fwd = v3_rotate(sk->fwd, h.normal, angle_about(vb, v, h.normal));
     }
+    /* A bent tube: the board turns with the bend as it goes along it
+     * (the rider carves round; going straight on, they'd climb the
+     * outside wall and over the top). */
+    float tk;
+    vec3_t tt;
+    if (park_tube_turn(h.id, h.point, &tk, &tt)) {
+      const vec3_t yax = v3(0.0f, 1.0f, 0.0f);
+      if (tk != 0.0f) {
+        const float a = tk * v3_dot(v, tt) * TICK_DT * TUBE_FOLLOW;
+        v = with_speed(tangent(v3_rotate(v, yax, a), h.normal), sp);
+        sk->fwd = v3_rotate(sk->fwd, yax, a);
+      }
+      /* Not steering: the swing across the tube dies away (the rider
+       * holds the line down the middle). */
+      /* Not steering in a bend: the rider makes for the bottom of the
+       * tube (as one holds the line down the middle): the motion across
+       * it eases toward the way back down, the board turned with it.
+       * (Not on the straights: a carve up the wall stays free.) */
+      vec3_t ap, ad;
+      if (tk != 0.0f && steer == 0.0f && sp > FAKIE_MIN_SPEED &&
+          park_pipe_axis(h.id, h.point, &ap, &ad)) {
+        const vec3_t dn = v3_normalize(v3_add(v3(0.0f, -1.0f, 0.0f), v3_scale(ad, ad.y)));
+        const float r = v3_length(v3_sub(h.point, ap));
+        const vec3_t to_bot = tangent(v3_sub(v3_add(ap, v3_scale(dn, r)), h.point), h.normal);
+        const vec3_t across = v3_sub(v, v3_scale(ad, v3_dot(v, ad)));
+        const vec3_t want = v3_sub(v3_scale(to_bot, 1.0f / TUBE_SETTLE), across);
+        const vec3_t vb = v;
+        v = with_speed(tangent(v3_add(v, v3_scale(want, TICK_DT / TUBE_SETTLE)), h.normal), sp);
+        sk->fwd = v3_rotate(sk->fwd, h.normal, angle_about(vb, v, h.normal));
+      }
+    }
     sk->pos = h.point;
     sk->vel = v;
     sk->up = h.normal;

@@ -162,6 +162,10 @@ bool park_loop_lane(int id, vec3_t p, vec3_t *axis, vec3_t *around,
 /* In a pipe (surface id its wall or floor): the point on its axis level
  * with p (held within its length) and the axis's unit direction (a to b).
  * False if id isn't a pipe's. */
+/* On a bent tube (a sweep): its path's turn per metre at p (+ left,
+ * about +y) and its heading there; false elsewhere. The board turns with
+ * it as it goes along (skater.c), as a rider carves round a bend. */
+bool park_tube_turn(int id, vec3_t p, float *k, vec3_t *t);
 bool park_pipe_axis(int id, vec3_t p, vec3_t *on_axis, vec3_t *dir);
 
 /* Collider evaluations so far (for the frame-time cost model). */

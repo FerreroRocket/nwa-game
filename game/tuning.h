@@ -72,6 +72,12 @@
  * less below it, none at 0 (a slow carve high on the wall slides down
  * it); rolling resistance is ROLL_DECEL x TUBE_ROLL_PER_G per g. The
  * auto-pump's held energy ends on them. */
+/* In a bent tube (a sweep), how much of the bend the board follows by
+ * itself (1: all of it; the rest is up to the wall, and the steering). */
+#define TUBE_FOLLOW 1.0f
+/* ... and, not steering in one, the time (s) the rider takes to make for
+ * its bottom (and to ease the motion across it to that). */
+#define TUBE_SETTLE 0.8f
 #define TUBE_GRIP_FULL 1.0f
 #define TUBE_ROLL_PER_G 0.5f
 #define STOP_SPEED 0.08f

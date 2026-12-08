@@ -1166,7 +1166,9 @@ static void draw_group(const level_t *lv, const lvl_group_t *g, int lvl,
 }
 
 /* The chunks draw_level drew this frame (for the shadow pass). */
-static uint8_t s_drawn_chunks[(512 + 7) / 8];
+/* (tools/gen-level.py MAX_CHUNKS: no level has more) */
+#define DRAWN_CHUNKS_MAX 512
+static uint8_t s_drawn_chunks[DRAWN_CHUNKS_MAX / 8];
 
 static void draw_level(const level_t *lv, vec3_t eye, float lod_k,
                        float shade_far) {
@@ -1180,7 +1182,7 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod_k,
     if (s_chunk_filter && !(s_chunk_filter[c >> 3] >> (c & 7) & 1)) continue;
     if (vis && !(vis[c >> 3] >> (c & 7) & 1)) continue; /* behind solid */
     if (!r_sphere_visible(v3(ch->cx, ch->cy, ch->cz), ch->radius)) continue;
-    if (c < 512) s_drawn_chunks[c >> 3] |= (uint8_t)(1u << (c & 7));
+    if (c < DRAWN_CHUNKS_MAX) s_drawn_chunks[c >> 3] |= (uint8_t)(1u << (c & 7));
     for (int gi = ch->group_first; gi < ch->group_first + ch->n_groups; gi++) {
       const lvl_group_t *g = &lv->groups[gi];
       if (!r_sphere_visible(v3(g->cx, g->cy, g->cz), g->radius)) continue;
@@ -1200,7 +1202,9 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod_k,
   for (int pass = 1; shade_far > 0.0f && pass < 3; pass++)
     for (int c = 0; c < lv->n_chunks; c++) {
       const lvl_chunk_t *ch = &lv->chunks[c];
-      if (!(s_drawn_chunks[c >> 3] >> (c & 7) & 1) || !ch->shade_n) continue;
+      if (c >= DRAWN_CHUNKS_MAX || !(s_drawn_chunks[c >> 3] >> (c & 7) & 1) ||
+          !ch->shade_n)
+        continue;
       const float dx = ch->cx - eye.x, dz = ch->cz - eye.z;
       const float d2 = dx * dx + dz * dz;
       const float near = 0.5f * shade_far + ch->radius;

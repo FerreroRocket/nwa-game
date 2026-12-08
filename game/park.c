@@ -14,6 +14,14 @@ const level_t *park_level(void) { return s_lv; }
 
 static float absf(float v) { return v < 0.0f ? -v : v; }
 
+/* A tube's shell: solid this far out of its riding surface; a point that
+ * got deeper than the slack through it is put back (park_walls). */
+#define PARK_SHELL_SLACK 0.1f
+#define PARK_SHELL 1.0f
+
+static bool sweep_tube_inside(const lvl_col_t *c, vec3_t p, float m);
+static bool sweep_hole(const lvl_col_t *c, vec3_t p);
+
 /* ------------------------------------------------------------- the grid */
 
 static int cell_of(vec3_t p) {
@@ -241,8 +249,9 @@ static bool in_tube_space(vec3_t p, float m) {
   int k = cols_near(p, &idx);
   for (int i = 0; i < k; i++) {
     const lvl_col_t *c = &s_lv->cols[idx[i]];
-    if (c->kind == COL_PIPE ? pipe_inside(c, p, m)
-                            : c->kind == COL_LOOP && loop_inside(c, p, m))
+    if (c->kind == COL_PIPE    ? pipe_inside(c, p, m)
+        : c->kind == COL_LOOP  ? loop_inside(c, p, m)
+        : c->kind == COL_SWEEP && sweep_tube_inside(c, p, m))
       return true;
   }
   return false;
@@ -257,7 +266,375 @@ bool park_in_hole(vec3_t p) {
     const lvl_hole_t *h = &s_lv->holes[i];
     if (p.x > h->x0 && p.x < h->x1 && p.z > h->z0 && p.z < h->z1) return true;
   }
+  /* within a channel's rim */
+  const uint16_t *idx;
+  int k = cols_near(p, &idx);
+  for (int i = 0; i < k; i++) {
+    const lvl_col_t *c = &s_lv->cols[idx[i]];
+    if (c->kind == COL_SWEEP && sweep_hole(c, p)) return true;
+  }
   return false;
+}
+
+/* --------------------------------------------------------------- sweeps */
+
+/* A point in a sweep's frame: s along its path, w to the left of it, and
+ * the path's unit tangent and left (in plan) there. */
+typedef struct {
+  float s, w;
+  vec3_t t, l;
+} sw_frame_t;
+
+/* The cross-section at s (level.h lvl_station_t): y and its slope g,
+ * the rest per side. */
+typedef struct {
+  float y, g, dr; /* dr: the change of r[0] per metre (a tube's cone) */
+  float w[2], r[2], h[2], berm[2], run[2];
+} sw_prof_t;
+
+/* p in collider c's piece of its sweep's path (straight or an arc), or
+ * within `ext` beyond the path's very start or end. */
+static bool sweep_frame(const lvl_col_t *c, vec3_t p, float ext, sw_frame_t *f) {
+  const lvl_sweep_t *sw = c->sweep;
+  for (int i = c->i0; i < c->i1; i++) {
+    const lvl_piece_t *pc = &sw->pieces[i];
+    const float dx = p.x - pc->x, dz = p.z - pc->z;
+    float u, w, tx, tz;
+    if (pc->k == 0.0f) {
+      u = dx * pc->hx + dz * pc->hz;
+      w = dx * pc->hz - dz * pc->hx;
+      tx = pc->hx;
+      tz = pc->hz;
+    } else {
+      /* the centre is to the left (right for k < 0); the angle round it
+       * from the start, + to the left, as the heading turns */
+      const float sg = pc->k > 0.0f ? 1.0f : -1.0f, R = sg / pc->k;
+      const float cx = pc->x + pc->hz * R * sg, cz = pc->z - pc->hx * R * sg;
+      const float ax = pc->x - cx, az = pc->z - cz, bx = p.x - cx, bz = p.z - cz;
+      const float rho = m_sqrtf(bx * bx + bz * bz);
+      if (rho < 1e-3f) continue;
+      const float a = m_atan2f(az * bx - ax * bz, ax * bx + az * bz);
+      u = sg * a * R;
+      w = sg * (R - rho);
+      const float ca = m_cosf(a), sa = m_sinf(a);
+      tx = pc->hx * ca + pc->hz * sa;
+      tz = -pc->hx * sa + pc->hz * ca;
+    }
+    const float lo = i == 0 ? -ext : 0.0f;
+    const float hi = i == sw->n_pieces - 1 ? pc->len + ext : pc->len;
+    if (u < lo || u > hi) continue;
+    f->s = pc->s0 + u;
+    f->w = w;
+    f->t = v3(tx, 0.0f, tz);
+    f->l = v3(tz, 0.0f, -tx);
+    return true;
+  }
+  return false;
+}
+
+/* The station before s: st[i].s <= s < st[i + 1].s (held at the ends;
+ * at a step, the one after it). */
+static int sweep_station(const lvl_sweep_t *sw, float s) {
+  int lo = 0, hi = sw->n_stations - 1;
+  while (hi - lo > 1) {
+    const int mid = (lo + hi) / 2;
+    if (sw->st[mid].s <= s) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+static void sweep_prof(const lvl_sweep_t *sw, float s, sw_prof_t *o) {
+  const int i = sweep_station(sw, s);
+  const lvl_station_t *a = &sw->st[i], *b = &sw->st[i + 1];
+  const float L = b->s - a->s;
+  float t = L > 1e-6f ? (s - a->s) / L : 1.0f;
+  if (t < 0.0f) t = 0.0f;
+  if (t > 1.0f) t = 1.0f;
+  const float t2 = t * t, t3 = t2 * t;
+  o->y = (2.0f * t3 - 3.0f * t2 + 1.0f) * a->y + (t3 - 2.0f * t2 + t) * L * a->g +
+         (3.0f * t2 - 2.0f * t3) * b->y + (t3 - t2) * L * b->g;
+  o->g = L > 1e-6f ? (6.0f * t2 - 6.0f * t) / L * (a->y - b->y) +
+                         (3.0f * t2 - 4.0f * t + 1.0f) * a->g +
+                         (3.0f * t2 - 2.0f * t) * b->g
+                   : b->g;
+  o->dr = L > 1e-6f ? (b->r[0] - a->r[0]) / L : 0.0f;
+  for (int k = 0; k < 2; k++) {
+    o->w[k] = a->w[k] + (b->w[k] - a->w[k]) * t;
+    o->r[k] = a->r[k] + (b->r[k] - a->r[k]) * t;
+    o->h[k] = a->h[k] + (b->h[k] - a->h[k]) * t;
+    o->berm[k] = a->berm[k] + (b->berm[k] - a->berm[k]) * t;
+    o->run[k] = a->run[k] + (b->run[k] - a->run[k]) * t;
+  }
+}
+
+/* A channel's side: how far out its arc reaches (ext), where its berm
+ * ends (wb) and its whole width to the rim. */
+static float chan_ext(float r, float h) {
+  return h >= r ? r : m_sqrtf(r * r - (r - h) * (r - h));
+}
+static float chan_width(const sw_prof_t *pr, int k) {
+  return pr->w[k] + chan_ext(pr->r[k], pr->h[k]) + pr->berm[k] + pr->run[k];
+}
+
+/* A sweep's local normal (lat: out to the side, along the cross-section;
+ * up), tilted for its grade g along the path. */
+static vec3_t sweep_normal(const sw_frame_t *f, vec3_t lat, float nw, float ny, float g) {
+  vec3_t n = v3_add(v3_scale(lat, nw), v3(0.0f, ny, 0.0f));
+  return v3_normalize(v3_sub(n, v3_scale(f->t, g * ny)));
+}
+
+/* A tube's axis point level with p (in the frame) and its direction. */
+static void tube_axis(const sw_frame_t *f, const sw_prof_t *pr, vec3_t p,
+                      vec3_t *a, vec3_t *d) {
+  *a = v3(p.x - f->l.x * f->w, pr->y, p.z - f->l.z * f->w);
+  *d = v3_normalize(v3_add(f->t, v3(0.0f, pr->g, 0.0f)));
+}
+
+/* p's offset from a tube's axis, square to it (q), its length, the
+ * axis' direction (d) and down square to it (dn). A tube's floor (h[0]
+ * below the axis, less than r[0]): a flat chord across it. */
+static float tube_off(const sw_frame_t *f, const sw_prof_t *pr, vec3_t p, vec3_t *q,
+                      vec3_t *d, vec3_t *dn) {
+  vec3_t a;
+  tube_axis(f, pr, p, &a, d);
+  const vec3_t rel = v3_sub(p, a);
+  *q = v3_sub(rel, v3_scale(*d, v3_dot(rel, *d)));
+  *dn = v3_normalize(v3_add(v3(0.0f, -1.0f, 0.0f), v3_scale(*d, d->y)));
+  return v3_length(*q);
+}
+static bool tube_floored(const sw_prof_t *pr) { return pr->h[0] < pr->r[0] - 0.01f; }
+
+static bool sweep_surface(const lvl_col_t *c, int id, int part, vec3_t p,
+                          park_hit_t *hit) {
+  const lvl_sweep_t *sw = c->sweep;
+  sw_frame_t f;
+  if (!sweep_frame(c, p, 0.0f, &f)) return false;
+  sw_prof_t pr;
+  sweep_prof(sw, f.s, &pr);
+  hit->id = id;
+  if (sw->kind == SWEEP_TUBE) {
+    vec3_t q, ax, dn;
+    const float d = tube_off(&f, &pr, p, &q, &ax, &dn), r = pr.r[0], fl = pr.h[0];
+    if (part == PART_DECK) {
+      /* the flat floor */
+      if (!tube_floored(&pr)) return false;
+      const vec3_t side = v3_cross(ax, dn);
+      const float sd = v3_dot(q, side);
+      if (sd * sd > r * r - fl * fl) return false;
+      hit->dist = fl - v3_dot(q, dn);
+      hit->normal = v3_scale(dn, -1.0f);
+      hit->point = v3_add(p, v3_scale(dn, hit->dist));
+      return true;
+    }
+    if (part != PART_TOP || d < 0.3f) return false;
+    const vec3_t out = v3_scale(q, 1.0f / d);
+    if (tube_floored(&pr) && v3_dot(out, dn) * r > fl) return false;
+    /* the wall in the plane through the axis (a cone: tilted along it) */
+    const float k = 1.0f / m_sqrtf(1.0f + pr.dr * pr.dr);
+    hit->normal = v3_scale(v3_sub(v3_scale(ax, pr.dr), out), k);
+    hit->dist = (r - d) * k;
+    hit->point = v3_sub(p, v3_scale(hit->normal, hit->dist));
+    return true;
+  }
+  if (sw->kind == SWEEP_STRIP) {
+    if (part != PART_TOP || absf(f.w) > pr.w[0]) return false;
+    hit->normal = sweep_normal(&f, f.l, 0.0f, 1.0f, pr.g);
+    hit->dist = (p.y - pr.y) * hit->normal.y;
+    hit->point = v3_sub(p, v3_scale(hit->normal, hit->dist));
+    return true;
+  }
+  /* a channel: the side p is on */
+  const int k = f.w >= 0.0f ? 0 : 1;
+  const vec3_t lat = k == 0 ? f.l : v3_scale(f.l, -1.0f);
+  const float uw = absf(f.w), fw = pr.w[k], r = pr.r[k], h = pr.h[k];
+  const float ext = chan_ext(r, h), wb = fw + ext + pr.berm[k];
+  float nw, ny, ys, uw_pt, g = pr.g;
+  if (part == PART_DECK) {
+    if (uw <= fw) {
+      nw = 0.0f, ny = 1.0f, ys = pr.y;
+    } else if (uw >= fw + ext && uw <= wb) {
+      nw = 0.0f, ny = 1.0f, ys = pr.y + h;
+    } else if (pr.run[k] > 0.0f && uw > wb && uw <= wb + pr.run[k]) {
+      const float m = -(pr.y + h) / pr.run[k], q = 1.0f / m_sqrtf(1.0f + m * m);
+      nw = -m * q, ny = q, ys = pr.y + h + (uw - wb) * m;
+      g *= 1.0f - (uw - wb) / pr.run[k];
+    } else {
+      return false;
+    }
+    hit->normal = sweep_normal(&f, lat, nw, ny, g);
+    hit->dist = (p.y - ys) * hit->normal.y;
+    hit->point = v3_sub(p, v3_scale(hit->normal, hit->dist));
+    return true;
+  }
+  const float dw = uw - fw, dy = p.y - (pr.y + r);
+  float y_pt;
+  if (part == PART_TOP) {
+    const float d = m_sqrtf(dw * dw + dy * dy);
+    if (dw < 0.0f || dy > 0.0f || d < 0.3f) return false;
+    y_pt = r + dy / d * r;
+    if (h < r && y_pt > h) return false;
+    nw = -dw / d, ny = -dy / d;
+    hit->dist = r - d;
+    uw_pt = fw + dw / d * r;
+  } else {
+    if (h <= r || dy < 0.0f || dy > h - r) return false;
+    nw = -1.0f, ny = 0.0f;
+    y_pt = p.y - pr.y;
+    hit->dist = fw + r - uw;
+    uw_pt = fw + r;
+  }
+  hit->normal = sweep_normal(&f, lat, nw, ny, g);
+  hit->point = v3(p.x + lat.x * (uw_pt - uw), pr.y + y_pt, p.z + lat.z * (uw_pt - uw));
+  return true;
+}
+
+/* Inside a tunnel tube (by more than m): open space under the ground. */
+static bool sweep_tube_inside(const lvl_col_t *c, vec3_t p, float m) {
+  const lvl_sweep_t *sw = c->sweep;
+  if (sw->kind != SWEEP_TUBE || !(sw->flags & SWEEP_UNDER)) return false;
+  sw_frame_t f;
+  if (!sweep_frame(c, p, 0.0f, &f)) return false;
+  sw_prof_t pr;
+  sweep_prof(sw, f.s, &pr);
+  vec3_t q, ax, dn;
+  if (tube_off(&f, &pr, p, &q, &ax, &dn) >= pr.r[0] - m) return false;
+  return !tube_floored(&pr) || v3_dot(q, dn) < pr.h[0] - m;
+}
+
+/* Within a channel's rim (no ground there). */
+static bool sweep_hole(const lvl_col_t *c, vec3_t p) {
+  const lvl_sweep_t *sw = c->sweep;
+  if (sw->kind != SWEEP_CHANNEL) return false;
+  sw_frame_t f;
+  if (!sweep_frame(c, p, 0.0f, &f)) return false;
+  sw_prof_t pr;
+  sweep_prof(sw, f.s, &pr);
+  const int k = f.w >= 0.0f ? 0 : 1;
+  return absf(f.w) < chan_width(&pr, k);
+}
+
+/* The height of a channel's surface at its cross-section point uw (on
+ * side k); vert counts as the coping's height. */
+static float chan_height(const sw_prof_t *pr, int k, float uw) {
+  const float fw = pr->w[k], r = pr->r[k], h = pr->h[k];
+  const float ext = chan_ext(r, h), wb = fw + ext + pr->berm[k];
+  if (uw <= fw) return pr->y;
+  if (uw < fw + ext) {
+    const float dw = uw - fw;
+    return pr->y + r - m_sqrtf(r * r - dw * dw > 0.0f ? r * r - dw * dw : 0.0f);
+  }
+  if (uw <= wb || pr->run[k] <= 0.0f) return pr->y + h;
+  const float f = (uw - wb) / pr->run[k];
+  return pr->y + h - (pr->y + h) * (f < 1.0f ? f : 1.0f);
+}
+
+static bool sweep_solid(const lvl_col_t *c, vec3_t p, float m) {
+  const lvl_sweep_t *sw = c->sweep;
+  sw_frame_t f;
+  if (!sweep_frame(c, p, sw->kind == SWEEP_STRIP ? m : 0.0f, &f)) return false;
+  sw_prof_t pr;
+  sweep_prof(sw, f.s, &pr);
+  if (sw->kind == SWEEP_TUBE) {
+    vec3_t q, ax, dn;
+    const float d = tube_off(&f, &pr, p, &q, &ax, &dn);
+    if (d >= pr.r[0] + PARK_SHELL) return false;
+    return d > pr.r[0] - m || (tube_floored(&pr) && v3_dot(q, dn) > pr.h[0] - m);
+  }
+  if (sw->kind == SWEEP_STRIP)
+    return absf(f.w) < pr.w[0] + m && p.y < pr.y + m && p.y > pr.h[0] - m;
+  const int k = f.w >= 0.0f ? 0 : 1;
+  const float uw = absf(f.w);
+  if (uw > chan_width(&pr, k)) return false;
+  if (pr.h[k] > pr.r[k] && uw > pr.w[k] + pr.r[k] - m && p.y < pr.y + pr.h[k] + m)
+    return true;
+  return p.y < chan_height(&pr, k, uw) + m;
+}
+
+/* Walls: a channel's retaining walls and the ledges across it; a tube's
+ * shell; a strip's sides (and ends, if walls). */
+static bool sweep_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float rad,
+                       float bounce) {
+  const lvl_sweep_t *sw = c->sweep;
+  sw_frame_t f;
+  if (!sweep_frame(c, *p, rad, &f)) return false;
+  sw_prof_t pr;
+  sweep_prof(sw, f.s, &pr);
+  vec3_t out;
+  float pen;
+  if (sw->kind == SWEEP_TUBE) {
+    vec3_t q, ax, dn;
+    const float d = tube_off(&f, &pr, *p, &q, &ax, &dn);
+    if (d > pr.r[0] + PARK_SHELL || d < 1e-3f) return false;
+    out = v3_scale(q, 1.0f / d);
+    if (tube_floored(&pr) && v3_dot(out, dn) * pr.r[0] > pr.h[0]) {
+      /* under the floor */
+      const float below = v3_dot(q, dn) - pr.h[0];
+      if (below < PARK_SHELL_SLACK || below > PARK_SHELL) return false;
+      *p = v3_sub(*p, v3_scale(dn, below));
+      const float vo = v3_dot(*v, dn);
+      if (vo > 0.0f) *v = v3_sub(*v, v3_scale(dn, vo));
+      return false;
+    }
+    if (d < pr.r[0] + PARK_SHELL_SLACK) return false;
+    *p = v3_sub(*p, v3_scale(out, d - pr.r[0]));
+    const float vo = v3_dot(*v, out);
+    if (vo > 0.0f) *v = v3_sub(*v, v3_scale(out, vo));
+    return false;
+  }
+  if (sw->kind == SWEEP_STRIP) {
+    const float s_end = sw->pieces[sw->n_pieces - 1].s0 + sw->pieces[sw->n_pieces - 1].len;
+    if (absf(f.w) > pr.w[0] + rad || p->y > pr.y - STEP_HEIGHT || p->y < pr.h[0] - 1.5f)
+      return false;
+    if ((f.s < 0.0f && !(sw->flags & SWEEP_WALL0)) ||
+        (f.s > s_end && !(sw->flags & SWEEP_WALL1)))
+      return false;
+    /* out through the nearest side (or end) */
+    pen = pr.w[0] + rad - absf(f.w);
+    out = f.w >= 0.0f ? f.l : v3_scale(f.l, -1.0f);
+    if ((sw->flags & SWEEP_WALL0) && f.s + rad < pen) {
+      pen = f.s + rad;
+      out = v3_scale(f.t, -1.0f);
+    }
+    if ((sw->flags & SWEEP_WALL1) && s_end + rad - f.s < pen) {
+      pen = s_end + rad - f.s;
+      out = f.t;
+    }
+  } else {
+    /* a ledge across the floor: below the higher side, near the step */
+    bool hit = false;
+    pen = 0.0f;
+    out = f.t;
+    for (int i = sweep_station(sw, f.s - rad - 0.05f);
+         i + 1 < sw->n_stations && sw->st[i].s <= f.s + 1.0f; i++) {
+      const lvl_station_t *a = &sw->st[i], *b = &sw->st[i + 1];
+      if (b->s != a->s) continue;
+      const bool down = b->y < a->y; /* the floor drops going along */
+      const float top = down ? a->y : b->y, bot = down ? b->y : a->y;
+      const float into = down ? a->s + rad - f.s : f.s - (a->s - rad);
+      if (into <= 0.0f || into > rad + 1.0f || p->y > top - STEP_HEIGHT ||
+          p->y < bot - 0.5f)
+        continue;
+      if (absf(f.w) > pr.w[f.w >= 0.0f ? 0 : 1] + 0.5f) continue;
+      hit = true;
+      pen = into;
+      out = down ? f.t : v3_scale(f.t, -1.0f);
+      break;
+    }
+    if (!hit) {
+      /* a retaining wall: from the berm up to the ground */
+      const int k = f.w >= 0.0f ? 0 : 1;
+      if (pr.run[k] > 0.0f || p->y > -STEP_HEIGHT) return false;
+      const float wb = chan_width(&pr, k);
+      pen = absf(f.w) - (wb - rad);
+      if (pen <= 0.0f || pen > rad + 1.0f) return false;
+      out = k == 0 ? v3_scale(f.l, -1.0f) : f.l;
+    }
+  }
+  *p = v3_add(*p, v3_scale(out, pen));
+  const float vo = v3_dot(*v, out);
+  if (vo < 0.0f) *v = v3_sub(*v, v3_scale(out, vo * (1.0f + bounce)));
+  return true;
 }
 
 /* -------------------------------------------------------------- surfaces */
@@ -418,6 +795,8 @@ static bool col_surface(int ci, int part, vec3_t p, park_hit_t *hit) {
       hit->point = v3_sub(p, v3_scale(hit->normal, hit->dist));
       return true;
     }
+    case COL_SWEEP:
+      return sweep_surface(c, id, part, p, hit);
     case COL_LOOP: {
       if (part != PART_TOP) return false;
       const lvl_shape_t *e = c->shape;
@@ -464,7 +843,10 @@ int park_surfaces(vec3_t p, park_hit_t *hits, int max) {
   for (int i = 0; i < k; i++) {
     const lvl_col_t *c = &s_lv->cols[idx[i]];
     int parts = c->kind == COL_QP ? 3 : c->kind == COL_CORNER ? 3
-                : c->kind == COL_PIPE ? 2 : 1;
+                : c->kind == COL_PIPE ? 2
+                : c->kind == COL_SWEEP ? (c->sweep->kind == SWEEP_STRIP ? 1
+                                          : c->sweep->kind == SWEEP_TUBE ? 2 : 3)
+                                       : 1;
     for (int part = 0; part < parts && n < max; part++)
       if (col_surface(idx[i], part, p, &hits[n])) n++;
   }
@@ -481,6 +863,10 @@ surf_kind_t park_surface_kind(int id) {
     case COL_SLOPE: return SURFK_SLOPE;
     case COL_PIPE: return SURFK_PIPE;
     case COL_LOOP: return SURFK_LOOP;
+    case COL_SWEEP:
+      if (s_lv->cols[ci].sweep->kind == SWEEP_TUBE) return SURFK_PIPE;
+      if (s_lv->cols[ci].sweep->kind == SWEEP_STRIP) return SURFK_SLOPE;
+      return part == PART_TOP ? SURFK_TRANS : part == PART_DECK ? SURFK_SLOPE : SURFK_VERT;
     default:
       return part == PART_TOP ? SURFK_TRANS
              : part == PART_DECK ? SURFK_FLAT
@@ -613,8 +999,6 @@ static bool col_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float r,
  * (deeper than PARK_SHELL_SLACK; riding, the board is put back on it
  * every tick) is put back inside and stops moving outward. Not a wall
  * hit. A pipe's closed end is a wall: true when it's hit. */
-#define PARK_SHELL_SLACK 0.1f
-#define PARK_SHELL 1.0f
 static bool tube_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float bounce) {
   const lvl_shape_t *e = c->shape;
   tube_local_t l = tube_local(e, *p);
@@ -683,9 +1067,9 @@ bool park_walls(vec3_t *p, vec3_t *v, float r, float bounce) {
   int k = cols_near(*p, &idx);
   for (int i = 0; i < k; i++) {
     const lvl_col_t *c = &lv->cols[idx[i]];
-    hit |= c->kind == COL_PIPE || c->kind == COL_LOOP
-               ? tube_wall(c, p, v, bounce)
-               : col_wall(c, p, v, r, bounce);
+    hit |= c->kind == COL_PIPE || c->kind == COL_LOOP ? tube_wall(c, p, v, bounce)
+           : c->kind == COL_SWEEP ? sweep_wall(c, p, v, r, bounce)
+                                  : col_wall(c, p, v, r, bounce);
   }
   return hit;
 }
@@ -939,6 +1323,8 @@ static bool col_solid(const lvl_col_t *c, vec3_t p, float m) {
         return true;
       return l.d > r - m;
     }
+    case COL_SWEEP:
+      return sweep_solid(c, p, m);
     case COL_LOOP: {
       const lvl_shape_t *e = c->shape;
       tube_local_t l = tube_local(e, p);
@@ -963,7 +1349,9 @@ bool park_solid(vec3_t p, float m) {
   int k = cols_near(p, &idx);
   for (int i = 0; i < k; i++) {
     const lvl_col_t *c = &s_lv->cols[idx[i]];
-    if (tunnel && c->kind != COL_PIPE && c->kind != COL_LOOP) continue;
+    if (tunnel && c->kind != COL_PIPE && c->kind != COL_LOOP &&
+        !(c->kind == COL_SWEEP && c->sweep->kind == SWEEP_TUBE))
+      continue;
     if (col_solid(c, p, m)) return true;
   }
   return false;
@@ -984,12 +1372,34 @@ bool park_surface_free(int id) {
   const lvl_col_t *c = surface_col(id, &part);
   if (!c) return false;
   if (c->kind == COL_PIPE || c->kind == COL_LOOP) return true;
+  if (c->kind == COL_SWEEP) return c->sweep->kind == SWEEP_TUBE;
   return c->kind == COL_QP && c->shape && part != PART_DECK;
+}
+
+bool park_tube_turn(int id, vec3_t p, float *k, vec3_t *t) {
+  int part;
+  const lvl_col_t *c = surface_col(id, &part);
+  if (!c || c->kind != COL_SWEEP || c->sweep->kind != SWEEP_TUBE) return false;
+  sw_frame_t f;
+  if (!sweep_frame(c, p, 0.0f, &f)) return false;
+  int i = c->i0;
+  while (i + 1 < c->i1 && f.s > c->sweep->pieces[i + 1].s0) i++;
+  *k = c->sweep->pieces[i].k;
+  *t = f.t;
+  return true;
 }
 
 bool park_pipe_axis(int id, vec3_t p, vec3_t *on_axis, vec3_t *dir) {
   int part;
   const lvl_col_t *c = surface_col(id, &part);
+  if (c && c->kind == COL_SWEEP && c->sweep->kind == SWEEP_TUBE) {
+    sw_frame_t f;
+    sw_prof_t pr;
+    if (!sweep_frame(c, p, 0.0f, &f)) return false;
+    sweep_prof(c->sweep, f.s, &pr);
+    tube_axis(&f, &pr, p, on_axis, dir);
+    return true;
+  }
   if (!c || c->kind != COL_PIPE) return false;
   const lvl_shape_t *e = c->shape;
   float t = tube_local(e, p).t;
@@ -1022,6 +1432,22 @@ float park_surface_bend(int id, vec3_t p, vec3_t dir) {
       const lvl_shape_t *e = c->shape;
       float a = v3_dot(dir, v3(e->dx, e->dy, e->dz));
       return (1.0f - a * a) / e->r0;
+    }
+    case COL_SWEEP: {
+      sw_frame_t f;
+      sw_prof_t pr;
+      if (!sweep_frame(c, p, 0.0f, &f)) return 0.0f;
+      sweep_prof(c->sweep, f.s, &pr);
+      if (c->sweep->kind == SWEEP_TUBE) {
+        if (part != PART_TOP) return 0.0f;
+        vec3_t a, d;
+        tube_axis(&f, &pr, p, &a, &d);
+        const float k = v3_dot(dir, d);
+        return pr.r[0] > 0.1f ? (1.0f - k * k) / pr.r[0] : 0.0f;
+      }
+      if (c->sweep->kind != SWEEP_CHANNEL || part != PART_TOP) return 0.0f;
+      const float r = pr.r[f.w >= 0.0f ? 0 : 1], k = v3_dot(dir, f.t);
+      return r > 0.1f ? (1.0f - k * k) / r : 0.0f;
     }
     case COL_QP: {
       if (part != PART_TOP) return 0.0f;
