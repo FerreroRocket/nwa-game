@@ -185,6 +185,7 @@ typedef struct {
  * level, over what's there. */
 typedef struct {
   float cx, cy, cz, radius;
+  float top; /* a tunnel's: the highest point of what it draws; 0 else */
   uint16_t group_first, n_groups;
   uint16_t shade_first, shade_n;
 } lvl_chunk_t;
@@ -270,10 +271,12 @@ typedef struct {
   float fog0, fog1, blend;
 } lvl_zone_t;
 
-/* A lift: stop on its pad and it carries you to its top spawn. */
+/* A lift: stop on its pad and it carries you to its top spawn; a
+ * teleport (`teleport`) puts you there after a moment's warp instead. */
 typedef struct {
   float x0, z0, x1, z1;
   uint8_t spawn;
+  uint8_t teleport;
 } lvl_lift_t;
 
 /* A hole in the ground (y = 0): no ground inside it. Something else must

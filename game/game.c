@@ -115,6 +115,10 @@ static const int k_band_heights[] = {8, 15, 20};
  * LIFT_SPEED m/s to its spawn. */
 #define LIFT_MAX_SPEED 1.5f
 #define LIFT_SPEED 5.0f
+/* A teleport: TELEPORT_WARP s standing on its pad (the camcorder's glitch
+ * rising), then at its spawn, the glitch dying away over TELEPORT_AFTER s. */
+#define TELEPORT_WARP 0.7f
+#define TELEPORT_AFTER 0.5f
 /* Level chunks to draw (game_debug_chunk_filter); NULL: all. */
 static const uint8_t *s_chunk_filter;
 static bool s_no_pvs; /* game_debug_pvs(false) */
@@ -158,7 +162,8 @@ static struct {
   int marker_in;      /* marker the skater is in (free skate), -1 */
   int marker_block;   /* marker whose card was shown, until rearmed; -1 */
   int lift;           /* lift being ridden, -1 */
-  float lift_y;       /* its car's height */
+  float lift_y;       /* its car's height (a teleport: its warp's time) */
+  float tele_after;   /* s since a teleport put the rider down, or < 0 */
   float banner_t;     /* s left showing "challenge complete" */
   int banner_ch;
   uint32_t banner_result;
@@ -237,6 +242,7 @@ static void start_session(const level_t *lv, int spawn) {
   s.marker_in = -1;
   s.banner_t = 0.0f;
   s.lift = -1;
+  s.tele_after = -1.0f;
   s.state = ST_PLAY;
 }
 
@@ -790,7 +796,7 @@ static void check_lifts(void) {
     if (sk->pos.x >= l->x0 && sk->pos.x <= l->x1 && sk->pos.z >= l->z0 &&
         sk->pos.z <= l->z1) {
       s.lift = i;
-      s.lift_y = sk->pos.y;
+      s.lift_y = l->teleport ? 0.0f : sk->pos.y;
       s.sk.vel = v3(0.0f, 0.0f, 0.0f);
       s.sk.push_t = -1.0f;
       return;
@@ -819,9 +825,11 @@ static void step_strike(void) {
 
 /* Riding a lift: up to its spawn's height, then off at the spawn. */
 static void update_lift(void) {
-  const lvl_spawn_t *sp = &s.lv->spawns[s.lv->lifts[s.lift].spawn];
-  s.lift_y += LIFT_SPEED * TICK_DT;
-  if (s.lift_y >= sp->y) {
+  const lvl_lift_t *lift = &s.lv->lifts[s.lift];
+  const lvl_spawn_t *sp = &s.lv->spawns[lift->spawn];
+  s.lift_y += (lift->teleport ? 1.0f : LIFT_SPEED) * TICK_DT;
+  if (lift->teleport ? s.lift_y >= TELEPORT_WARP : s.lift_y >= sp->y) {
+    const bool tele = lift->teleport != 0;
     int spawn = s.lv->lifts[s.lift].spawn;
     uint32_t total = s.tricks.total;
     int chal = s.chal.active;
@@ -835,9 +843,10 @@ static void update_lift(void) {
       s.chal.airs_seen = s.tricks.airs_landed;
       s.chal.in_air = false;
     }
+    if (tele) s.tele_after = 0.0f;
     return;
   }
-  s.sk.pos.y = s.lift_y;
+  if (!lift->teleport) s.sk.pos.y = s.lift_y;
   s.sk.safe_pos[0] = s.sk.safe_pos[1] = s.sk.pos;
   update_rig();
   cam_update(&s.cam, &s.sk);
@@ -854,6 +863,8 @@ static void update_lift(void) {
 
 static void update_play(buttons_t held, buttons_t pressed) {
   if (s.banner_t > 0.0f) s.banner_t -= TICK_DT;
+  if (s.tele_after >= 0.0f && (s.tele_after += TICK_DT) > TELEPORT_AFTER)
+    s.tele_after = -1.0f;
   if (s.lift >= 0) {
     update_lift();
     return;
@@ -1183,9 +1194,12 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod_k,
     if (vis && !(vis[c >> 3] >> (c & 7) & 1)) continue; /* behind solid */
     if (!r_sphere_visible(v3(ch->cx, ch->cy, ch->cz), ch->radius)) continue;
     /* wholly underground (a tunnel) where the fog's end dithers out:
-     * the ground in front would let it through its holes */
-    if (ch->cy + ch->radius < 0.0f &&
-        r_sphere_past_haze(v3(ch->cx, ch->cy, ch->cz), ch->radius))
+     * the ground in front would let it through its holes (by its top:
+     * a tunnel's sphere pokes out of the ground). From above the ground,
+     * any of it there: it's only seen through a mouth, and the ground
+     * round the mouth dithers out too. */
+    if (ch->top < 0.0f &&
+        r_sphere_past_haze(v3(ch->cx, ch->cy, ch->cz), ch->radius, eye.y >= 0.0f))
       continue;
     if (c < DRAWN_CHUNKS_MAX) s_drawn_chunks[c >> 3] |= (uint8_t)(1u << (c & 7));
     for (int gi = ch->group_first; gi < ch->group_first + ch->n_groups; gi++) {
@@ -2736,7 +2750,10 @@ static void emit_band(const surface_t *band_in, void *ctx) {
         draw_marker_banner(band);
       draw_gap_popup(band);
       if (s.banner_t > 0.0f) draw_banner(band);
-      if (s.lift >= 0) centred_text(band, FB_H - 20, "GOING UP...", UI_HI);
+      if (s.lift >= 0)
+        centred_text(band, FB_H - 20,
+                     s.lv->lifts[s.lift].teleport ? "TELEPORTING..." : "GOING UP...",
+                     UI_HI);
       if (skater_asleep(&s.sk)) draw_sleep(band);
       if (skater_aura(&s.sk)) draw_aura(band);
       if (skater_bailing(&s.sk) && s.sk.bail_reason == BAIL_CRASHOUT)
@@ -2772,6 +2789,14 @@ static void adapt_reach(void) {
   }
 }
 
+/* A teleport's glitch now, 0..1: rising over the warp, dying after. */
+static float teleport_glitch(void) {
+  if (s.lift >= 0 && s.lv->lifts[s.lift].teleport)
+    return s.lift_y / TELEPORT_WARP;
+  if (s.tele_after >= 0.0f) return 1.0f - s.tele_after / TELEPORT_AFTER;
+  return 0.0f;
+}
+
 void game_render(void) {
   if (s.state == ST_FLY && s.fly_done) s.card = CARD_FLY;
   adapt_reach();
@@ -2785,6 +2810,7 @@ void game_render(void) {
   if (s.camcorder) {
     camfx_frame(s.ticks);
     if (s.state == ST_PLAY) camfx_glitch(strike_glitch());
+    if (s.state == ST_PLAY) camfx_glitch(teleport_glitch());
   }
   r_render(s.band_h, emit_band, NULL);
   perf_add(PS_RASTER, r_stats()->us_raster);

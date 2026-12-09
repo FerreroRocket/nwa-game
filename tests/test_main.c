@@ -4886,6 +4886,58 @@ static bool sweep_frame_at(const lvl_sweep_t *sw, vec3_t p, float *tx, float *tz
  * its floor; the frames on the way are drawn (the queue peak counts the
  * valley's views). Going straight on, never steering, the rider runs up
  * the first bend's bank and rolls back, never through the surface. */
+/* The drop-ins (the city's strips: ramps at any angle, levels/README):
+ * a rider put on each one's top, facing down it, a moment's push, kept
+ * along it, rides off its foot with no bail, never over its edges. */
+static void test_drop_ins(void) {
+  const level_t *lv = &k_level_city;
+  int n = 0;
+  for (int c = 0; c < lv->n_cols; c++) {
+    const lvl_sweep_t *sw = lv->cols[c].kind == COL_SWEEP ? lv->cols[c].sweep : NULL;
+    if (!sw || sw->kind != SWEEP_STRIP) continue;
+    bool seen = false; /* (one collider a piece: each strip once) */
+    for (int d = 0; d < c; d++)
+      seen |= lv->cols[d].kind == COL_SWEEP && lv->cols[d].sweep == sw;
+    if (seen) continue;
+    const lvl_piece_t *p0 = &sw->pieces[0], *pl = &sw->pieces[sw->n_pieces - 1];
+    const float L = pl->s0 + pl->len, half = sw->st[0].w[0];
+    game_init(0);
+    CHECK(game_start_level("city"));
+    const float yaw = atan2f(-p0->hx, -p0->hz);
+    game_debug_place(p0->x + p0->hx * 0.6f, sw->st[0].y, p0->z + p0->hz * 0.6f, yaw);
+    const skater_t *sk = game_skater();
+    float s_max = 0.0f, w_max = 0.0f, top = 0.0f;
+    bool off = false;
+    for (int f = 0; f < 20 * RENDER_HZ && !sk->bails && !off; f++) {
+      buttons_t held = f < RENDER_HZ / 2 ? BTN_OK : 0;
+      float tx, tz, w, s;
+      if (sweep_frame_at(sw, sk->pos, &tx, &tz, &w, &s) && s < L) {
+        if (sk->grounded) { /* along it, back toward its middle */
+          const float dx = tx + tz * -0.3f * w, dz = tz - tx * -0.3f * w;
+          const float cr = sk->fwd.x * dz - sk->fwd.z * dx;
+          if (cr < -0.05f) held |= BTN_LEFT;
+          else if (cr > 0.05f) held |= BTN_RIGHT;
+        }
+        if (s > s_max) s_max = s;
+        if (fabsf(w) > w_max) w_max = fabsf(w);
+      } else if (s_max > L - 1.0f) {
+        off = true; /* off its foot */
+      }
+      game_frame(held);
+      if (skater_speed(sk) > top) top = skater_speed(sk);
+    }
+    /* on over the berm and down into the channel */
+    for (int f = 0; f < 3 * RENDER_HZ && off && !sk->bails; f++) game_frame(0);
+    printf("%sdrop-in %d: %.0f of %.0f m, %.1f m off its middle (half-width %.1f), "
+           "top %.1f m/s, 3 s on at y %.1f, bails %d", n ? ", " : "", n + 1, s_max, L,
+           w_max, half, top, sk->pos.y, sk->bails);
+    CHECK(off && sk->bails == 0 && w_max < half);
+    n++;
+  }
+  printf("\n");
+  CHECK(n >= 1);
+}
+
 static void test_valley(void) {
   const lvl_sweep_t *sw = city_channel();
   CHECK(sw != NULL);
@@ -4943,8 +4995,9 @@ static void test_play_queue_headroom(void) {
   CHECK(s_play_queue_peak <= R_TRIS_HEADROOM * R_MAX_TRIS);
 }
 
-/* The lifts: stopping on a pad carries you to the top of its tower; the
- * pause menu's TELEPORT TO TOP goes to the first one's at once. */
+/* The lifts: stopping on a pad carries you to the top of its tower (the
+ * valley bowl's teleports you back to the drain yard); the pause menu's
+ * TELEPORT TO TOP goes to the first one's at once. */
 static void test_lift_and_teleport(void) {
   const level_t *lv = &k_level_city;
   /* the mega ramp, the launch, the arch pipe; the storm drain's outfall */
@@ -4973,8 +5026,10 @@ static void test_lift_and_teleport(void) {
     CHECK(!game_on_lift() && near_eq(sk->pos.y, top->y, 1e-3f) &&
           near_eq(sk->pos.x, top->x, 1e-3f) &&
           near_eq(sk->pos.z, top->z, 1e-3f));
-    printf("%slift %d: %.1f s from %.0f up to %.0f m", li ? ", " : "", li,
-           frames / 30.0f, y, top->y);
+    printf("%s%s %d: %.1f s from %.0f up to %.0f m", li ? ", " : "",
+           l->teleport ? "teleport" : "lift", li, frames / 30.0f, y, top->y);
+    /* a teleport: a moment's warp, whatever the height */
+    CHECK(!l->teleport || frames <= 30);
     /* It stands on the deck (and isn't instantly lifted again). */
     for (int i = 0; i < 10; i++) game_frame(0);
     CHECK(sk->grounded && near_eq(sk->pos.y, top->y, 1e-3f) &&
@@ -7357,6 +7412,7 @@ int main(int argc, char **argv) {
   RUN(test_storm_drain);
   RUN(test_drain_challenges);
   RUN(test_valley);
+  RUN(test_drop_ins);
   RUN(test_characters);
   RUN(test_character_data);
   RUN(test_quirks_option);

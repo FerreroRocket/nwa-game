@@ -91,6 +91,14 @@ SWEEP_WALL0, SWEEP_WALL1, SWEEP_UNDER = 1, 2, 4         # lvl_sweep_t.flags
 SWEEP_KINDS = {'channel': SWEEP_CHANNEL, 'tube': SWEEP_TUBE, 'strip': SWEEP_STRIP}
 CHAN_PIECE = 24.0   # m: a channel's meshes in pieces this long
 CHAN_ARC = 5        # segments in a channel's transition arcs (far: 2)
+CYCLOID_TOP = 75.0  # degrees: a cycloid roll-in's slope at its top
+STRIP_RING_DEG = 8.0  # degrees of turn between a strip mesh's rings
+STRIP_RING_M = 8.0    # m between them on the straight
+STRIP_FAR_DEG = 20.0  # ... far off (a strip's simplified mesh)
+STRIP_LOD_R = 9.0     # m: a strip's LOD levels go as an object this big
+                      # (CHAN_LOD_R: in the channel's LOD groups, whose
+                      # size is their members' geometric mean, without
+                      # moving where its pieces switch)
 CHAN_LOD_R = 9.0    # m: a channel piece's LOD levels go as an object this big
                     # (its middle version near, its slimmest from ~90 m)
 CHAN_CUT = 8        # m: the ground is cut round a channel in blocks this size
@@ -1438,8 +1446,25 @@ class Level:
             sw['hillmat'] = MATS[it.get('hillmat', 'grass')][0]
             sw['bermmat'] = MATS[it.get('bermmat', 'parkconcrete')][0]
             sw['pave'] = f32(it.num('pave', 0.0))
-        else:
-            raise LevelError(f"line {it.line}: sweep kind={kind} isn't done yet")
+        else:  # a strip: a ramp's flat top along the path, solid under it
+            sw['w'] = f32(it.num('w', required=True))
+            sw['base'] = f32(it.num('base', 0.0))
+            sw['slope'] = f32(it.num('slope', 0.0))
+            walls = it.get('walls', 'both')
+            if walls not in ('none', 'start', 'end', 'both'):
+                raise LevelError(f"line {it.line}: a strip's walls= is none, start, end or both")
+            sw['walls'] = walls
+            sw['batter'] = f32(it.num('batter', 0.0))
+            if sw['batter'] < 0.0:
+                raise LevelError(f"line {it.line}: a strip's batter= is 0 or more")
+            sw['mat'] = it.mat('ramp')
+            if it.has('sidemat'):  # (its sides another material: grass, an embankment)
+                sm = it.get('sidemat')
+                if sm not in MATS:
+                    raise LevelError(f"line {it.line}: unknown material {sm!r}")
+                sw['mat'] = (sw['mat'][0], MATS[sm][0])
+            if sw['w'] < 0.2:
+                raise LevelError(f"line {it.line}: strip too narrow")
         self.sweeps.append(sw)
 
     CHAN_KEYS = ('floor', 'r', 'h', 'berm', 'hill')
@@ -1485,6 +1510,24 @@ class Level:
             raise LevelError(f"line {it.line}: a leg needs a sweep before it")
         sw = self.sweeps[-1]
         lg = dict(line=it.line, grade=f32(it.num('grade', 0.0)))
+        if sw['kind'] == SWEEP_STRIP:
+            lg['shape'] = it.get('shape', 'line')
+            if lg['shape'] not in ('line', 'arc', 'cycloid'):
+                raise LevelError(f"line {it.line}: a strip leg's shape= is line, arc or cycloid")
+            lg['y'] = f32(it.num('y')) if it.has('y') else None
+            lg['slope'] = f32(it.num('slope')) if it.has('slope') else None
+            prev = sw['legs'][-1] if sw['legs'] else sw
+            lg['base'] = f32(it.num('base', prev['base']))
+            lg['w'] = f32(it.num('w', prev['w']))
+            if lg['shape'] == 'arc' and lg['slope'] is None:
+                raise LevelError(f"line {it.line}: an arc leg needs slope= (degrees at its end)")
+            if lg['shape'] == 'cycloid':
+                if lg['y'] is None or it.has('R') or it.has('len'):
+                    raise LevelError(f"line {it.line}: a cycloid leg takes y= (its foot) "
+                                     "and its length from the drop: no len= or R=")
+                lg['len'] = None  # (from the drop, finish_strip)
+                sw['legs'].append(lg)
+                return
         if it.has('R'):
             lg['R'] = f32(it.num('R'))
             lg['turn'] = f32(it.num('turn', required=True))
@@ -1520,6 +1563,8 @@ class Level:
                 raise LevelError(f"line {sw['line']}: a sweep needs legs")
             if sw['kind'] == SWEEP_CHANNEL:
                 self.finish_channel(sw)
+            elif sw['kind'] == SWEEP_STRIP:
+                self.finish_strip(sw)
             else:
                 self.finish_tube(sw)
         self.sink_into_tubes()
@@ -1556,6 +1601,132 @@ class Level:
             if pf is not None and pf is not pm:
                 pf.polys.extend((far if far is not None else m).polys)
         self.meshes = keep
+
+    def finish_strip(self, sw):
+        """A strip (a ramp at any angle): its top's height along it from
+        the legs' shapes (line: on at its slope, or to y=; arc: the slope
+        turning evenly to slope=; cycloid: down to y= from 75 degrees to
+        level, CYCLOID_TOP), stations every 0.5 m on the curves and two at
+        a kink; a collider a piece; its mesh: the top and both sides down
+        to its base, the ends closed where they're walls."""
+        legs = sw['legs']
+        y, ang = sw['at'][1], math.radians(sw['slope'])
+        prof = []  # (s, y, slope angle in, slope angle out, w, base)
+        s = 0.0
+        prof.append((0.0, y, ang, ang, sw['w'], sw['base']))
+        prev_w, prev_b = sw['w'], sw['base']
+        for lg in legs:
+            samples = []  # (u along the leg, y, angle)
+            if lg['shape'] == 'cycloid':
+                H = y - lg['y']
+                if H <= 0.1:
+                    raise LevelError(f"line {lg['line']}: a cycloid falls: y= below its top")
+                t0 = math.radians(180.0 - 2.0 * CYCLOID_TOP)
+                Rc = H / (1.0 + math.cos(t0))
+                L = Rc * (math.pi - t0 + math.sin(t0))
+                lg['len'] = f32(L)
+                n = 24
+                for k in range(n + 1):
+                    t = t0 + (math.pi - t0) * k / n
+                    u = Rc * ((t - math.sin(t)) - (t0 - math.sin(t0)))
+                    yy = y - Rc * ((1 - math.cos(t)) - (1 - math.cos(t0)))
+                    a = -(math.pi / 2 - t / 2)
+                    samples.append((u, yy, a))
+                if abs(ang - samples[0][2]) > 1e-3:  # a kink at its top
+                    prof.append((s, y, ang, samples[0][2], prev_w, prev_b))
+            else:
+                L = lg['len']
+                if lg['shape'] == 'arc':
+                    a1 = math.radians(lg['slope'])
+                    n = max(2, int(math.ceil(L / 0.5)))
+                    yy = y
+                    samples.append((0.0, y, ang))
+                    for k in range(1, n + 1):
+                        u0, u1 = L * (k - 1) / n, L * k / n
+                        am = ang + (a1 - ang) * (k - 0.5) / n
+                        yy += math.tan(am) * (u1 - u0)
+                        samples.append((u1, yy, ang + (a1 - ang) * k / n))
+                else:
+                    y1 = lg['y'] if lg['y'] is not None else y + math.tan(ang) * L
+                    a = math.atan2(y1 - y, L)
+                    if abs(a - ang) > 1e-3:
+                        prof.append((s, y, ang, a, prev_w, prev_b))
+                    samples = [(0.0, y, a), (L, y1, a)]
+            for u, yy, a in samples[1:]:
+                f = u / lg['len']
+                prof.append((s + u, yy, a, a, prev_w + (lg['w'] - prev_w) * f,
+                             prev_b + (lg['base'] - prev_b) * f))
+            s += lg['len']
+            y, ang = samples[-1][1], samples[-1][2]
+            prev_w, prev_b = lg['w'], lg['base']
+        S = Sweep(SWEEP_STRIP, sw['line'])
+        x, _, z = sw['at']
+        S.pieces = [tuple(f32(v) for v in p) for p in walk_path(x, z, *sw['head'], legs)]
+        S.flags = (SWEEP_WALL0 if sw['walls'] in ('start', 'both') else 0) | \
+            (SWEEP_WALL1 if sw['walls'] in ('end', 'both') else 0)
+        for ps, yy, ain, aout, w, b in prof:
+            if b > yy - 0.05:
+                raise LevelError(f"line {sw['line']}: the strip's base is above its top "
+                                 f"{ps:.1f} m along it")
+            z0 = (f32(0.0), f32(0.0))
+            # (a kink: two stations 1 cm apart, the slope in, then out)
+            if abs(ain - aout) > 1e-3:
+                S.st.append((f32(ps), f32(yy), f32(math.tan(ain)), (f32(w), f32(0.0)), z0,
+                             (f32(b), f32(0.0)), z0, z0))
+                ps += 0.01
+                yy += math.tan(aout) * 0.01
+            S.st.append((f32(ps), f32(yy), f32(math.tan(aout)), (f32(w), f32(0.0)), z0,
+                         (f32(b), f32(0.0)), z0, z0))
+        sw['S'] = S
+        L = S.length
+        for i, (px, pz, hx, hz, Lp, k, s0) in enumerate(S.pieces):
+            xs, zs, ys, bs = [], [], [], []
+            for j in range(17):
+                sj = s0 + Lp * j / 16
+                (cx, cz), (tx, tz) = S.place(sj)
+                pr = S.prof(sj)
+                for sg in (1.0, -1.0):
+                    xs.append(cx + tz * sg * (pr['w'][0] + 0.5))
+                    zs.append(cz - tx * sg * (pr['w'][0] + 0.5))
+                ys.append(pr['y'])
+                bs.append(pr['h'][0])
+            self.add_col(kind=COL_SWEEP, dir=0, walls=0, x0=min(xs), x1=max(xs),
+                         z0=min(zs), z1=max(zs), y0=min(bs), y1=max(ys) + 0.05,
+                         sweep=S, i0=i, i1=i + 1)
+        if not sw['drawn']:
+            return
+        # rings: where the slope has turned STRIP_RING_DEG since the last,
+        # or STRIP_RING_M on; every leg's ends
+        rings, last_a, last_s = [0.0], prof[0][3], 0.0
+        for ps, yy, ain, aout, w, b in prof[1:]:
+            if abs(ain - last_a) >= math.radians(STRIP_RING_DEG) or ps - last_s >= STRIP_RING_M:
+                rings.append(ps)
+                last_a, last_s = aout, ps
+        rings = sorted(set(rings) | {L} | {p[6] for p in S.pieces})
+        rings = [r for i, r in enumerate(rings) if i == 0 or r - rings[i - 1] > 0.05]
+        t_, sm = sw['mat']
+        m = strip_mesh(S, rings, t_, sm, sw['walls'], batter=sw['batter'])
+        # far off: rings where the slope has turned STRIP_FAR_DEG, sides
+        # only where they stand tall
+        far, last_a = [0.0], prof[0][3]
+        for ps, yy, ain, aout, w, b in prof[1:]:
+            if abs(ain - last_a) >= math.radians(STRIP_FAR_DEG):
+                far.append(ps)
+                last_a = aout
+        far = sorted(set(far) | {L})
+        far = [r for i, r in enumerate(far) if i == 0 or r - far[i - 1] > 0.3]
+        coarse = strip_mesh(S, far, t_, sm, sw['walls'], tall=1.6, batter=sw['batter'])
+        # (its LOD levels go as STRIP_LOD_R, not its length; furthest: the
+        # coarse one again, never a box round a long ramp)
+        m.lod_r = STRIP_LOD_R
+        m.far2 = strip_mesh(S, far, t_, sm, sw['walls'], tall=1.6,
+                            batter=sw['batter'])  # (its own: baked apart)
+        # no ambient occlusion: its sides reach down into the hill it lies
+        # on, and their buried corners would shade the strip of them that
+        # shows black
+        for mm in (m, coarse, m.far2):
+            mm.no_ao = True
+        self.add_mesh(m, lod=True, coarse=coarse)
 
     def finish_channel(self, sw):
         """A channel (an open valley): its stations every SWEEP_STATION m
@@ -2292,7 +2463,7 @@ class Level:
     def k_lift(self, it):
         x0, z0, x1, z1 = it.rect()
         self.lifts.append((x0, z0, x1, z1, it.get('spawn', required=True),
-                           it.line))
+                           it.line, int(it.num('teleport', 0)) != 0))
 
     def k_fly(self, it):
         e = it.nums('eye', 3, required=True)
@@ -2408,8 +2579,8 @@ class Level:
                 area=area_ids[c['area']], spawn=self.spawn_index(c['spawn'], line),
                 trick=trick, gap=gap, seg=seg, target=int(c['target']),
                 time=int(c['time']), at=c['at']))
-        self.lift_rows = [(x0, z0, x1, z1, self.spawn_index(sp, line))
-                          for x0, z0, x1, z1, sp, line in self.lifts]
+        self.lift_rows = [(x0, z0, x1, z1, self.spawn_index(sp, line), tele)
+                          for x0, z0, x1, z1, sp, line, tele in self.lifts]
 
 
 # ----------------------------------------------------------- mesh builders
@@ -2783,6 +2954,38 @@ def chan_section(S, pr, sw, part, coarse, paved=False):
     return [(fw + Sweep.chan_ext(r, h), y + h, t_), (wb, y + h, sw['bermmat']),
             (rim, 0.0, hm if run > 0.05 else t_),
             (rim + CHAN_SKIRT, -0.03, sw['hillmat'])]
+
+
+def strip_mesh(S, rings, top, side, walls, tall=0.0, batter=0.0):
+    """A strip's top (quads between rings), its two sides down to its
+    base (where they stand over `tall` m: all of them by default), and
+    its ends. Its sides lean out `batter` m a metre down (0: upright; a
+    path along a hillside: an embankment, lit, not a black wall)."""
+    m = Mesh()
+    secs = []
+    for s in rings:
+        pr = S.prof(s)
+        (cx, cz), (tx, tz) = S.place(s)
+        lx, lz = tz, -tx
+        w, y, b = pr['w'][0], pr['y'], pr['h'][0]
+        wb = w + batter * max(0.0, y - b)
+        secs.append(((cx + lx * w, y, cz + lz * w), (cx - lx * w, y, cz - lz * w),
+                     (cx + lx * wb, b, cz + lz * wb), (cx - lx * wb, b, cz - lz * wb),
+                     (tx, tz), (lx, lz)))
+    for A, B in zip(secs, secs[1:]):
+        m.quad(A[0], A[1], B[1], B[0], (0.0, 1.0, 0.0), top)
+        if (A[0][1] - A[2][1] + B[0][1] - B[2][1]) / 2 <= tall:
+            continue
+        lx, lz = A[5]
+        m.quad(A[0], B[0], B[2], A[2], (lx, 0.0, lz), side)
+        m.quad(A[1], B[1], B[3], A[3], (-lx, 0.0, -lz), side)
+    for sec, out in ((secs[0], -1.0),
+                     (secs[-1], 1.0)):  # (closed: walls or not)
+        if sec[0][1] - sec[2][1] <= tall:
+            continue
+        tx, tz = sec[4]
+        m.quad(sec[0], sec[1], sec[3], sec[2], (out * tx, 0.0, out * tz), side)
+    return m
 
 
 def chan_mesh(S, sw, rings, step_s, part, coarse):
@@ -3270,11 +3473,16 @@ class Solids:
     margin) and the ground (solid below y = 0 outside the holes)."""
     CELL = 4.0
 
-    def __init__(self, lv):
+    def __init__(self, lv, strips=True):
+        """(strips=False: without the strips, thin ramps over the ground,
+        which would darken the corners of what's under them, AO)"""
         self.cols, self.holes = lv.cols, lv.holes
+        if not strips:
+            self.cols = [c for c in lv.cols if not (
+                c['kind'] == COL_SWEEP and c['sweep'].kind == SWEEP_STRIP)]
         self.open_ground = lv.open_ground
         self.grid = {}
-        for k, c in enumerate(lv.cols):
+        for k, c in enumerate(self.cols):
             for j in range(int(math.floor(c['z0'] / self.CELL)), int(math.floor(c['z1'] / self.CELL)) + 1):
                 for i in range(int(math.floor(c['x0'] / self.CELL)), int(math.floor(c['x1'] / self.CELL)) + 1):
                     self.grid.setdefault((i, j), []).append(c)
@@ -5898,6 +6106,7 @@ def emit_level(lv, out, mesh_names):
     # versions, the ground).
     shadows = Shadows(lv)
     solids = Solids(lv)
+    ao_solids = Solids(lv, strips=False)
     # small casters' ground shadows: decals (before the ground's split,
     # which then leaves them out)
     shadow_decals = ground_shadow_decals(lv, shadows, solids)
@@ -5935,10 +6144,10 @@ def emit_level(lv, out, mesh_names):
             if getattr(m, 'floor', False):
                 continue  # ground tiles stay as they are
             if far is not None and far is not m:
-                bake(lv, far, (key, k), solids, detail=0.0, band=False)  # far: flat
+                bake(lv, far, (key, k), ao_solids, detail=0.0, band=False)  # far: flat
             if getattr(m, 'far2', None) is not None:
-                bake(lv, m.far2, (key, k), solids, detail=0.0, band=False)
-            bake(lv, m, (key, k), solids)
+                bake(lv, m.far2, (key, k), ao_solids, detail=0.0, band=False)
+            bake(lv, m, (key, k), ao_solids)
     for name, m in sorted(lv.shared.items()):
         bake(lv, m, name, solids, prop=True)
     # Chunk meshes (and their far versions, and the ground) are drawn
@@ -5975,7 +6184,7 @@ def emit_level(lv, out, mesh_names):
     lv.stats['contact_runs'] = len(contacts)
     insts = []    # (mesh symbol, x, y, z, yaw, sun, lamp, lods)
     groups = []   # (center, radius, size, first, n)
-    chunks = []   # (center, radius, group_first, n_groups, shade_first, shade_n)
+    chunks = []   # (center, radius, group_first, n_groups, shade_first, shade_n, top)
     chunk_keys = []  # per keyed chunk: (grid key, aabb x0 y0 z0 x1 y1 z1)
     mesh_defs = []
     # shared meshes (trees, bushes, signs): defined once, placed by
@@ -6016,7 +6225,7 @@ def emit_level(lv, out, mesh_names):
             pts += [(x - 8, y - 1, z - 8), (x + 8, y + 4, z + 8)]
         c, r = bounds_sphere(pts)
         groups.append((c, r, LOD_NEVER, first, len(insts) - first))
-        chunks.append((c, r, len(groups) - 1, 1, 0, 0))
+        chunks.append((c, r, len(groups) - 1, 1, 0, 0, 0.0))
     n_over = 0
     ground_over = {}
     if lv.ground != 'none':
@@ -6159,7 +6368,10 @@ def emit_level(lv, out, mesh_names):
         if not allpts:
             allpts = [(x0, 0.0, z0)]
         c, r = bounds_sphere(allpts)
-        chunks.append((c, r, group_first, len(groups) - group_first, shade_first, shade_n))
+        # (top: a tunnel's highest point; 0 for the rest, open to the sky:
+        # game.c culls a tunnel where the fog's end dithers out)
+        chunks.append((c, r, group_first, len(groups) - group_first, shade_first, shade_n,
+                       max(q[1] for q in allpts) if key >= cw * chh else 0.0))
         # boxes round what it draws (every level, props), for chunk_pvs
         def aabb(pts):
             return tuple(min(q[i] for q in pts) for i in range(3)) + \
@@ -6301,9 +6513,9 @@ def emit_level(lv, out, mesh_names):
         out.append("    {0}")
     out.append("};")
     out.append(f"static const lvl_chunk_t {p}_chunks[] = {{")
-    for c, r, gf, gn, sf, sn in chunks:
+    for c, r, gf, gn, sf, sn, top in chunks:
         out.append(f"    {{{cfloat(c[0])}, {cfloat(c[1])}, {cfloat(c[2])}, {cfloat(r)}, "
-                   f"{gf}, {gn}, {sf}, {sn}}},")
+                   f"{cfloat(top)}, {gf}, {gn}, {sf}, {sn}}},")
     out.append("};")
 
     stride = (len(chunks) + 7) // 8
@@ -6365,7 +6577,7 @@ def emit_level(lv, out, mesh_names):
     table(f"{p}_zones", 'lvl_zone_t',
           ["{%s}" % ", ".join(cfloat(v) for v in z) for z in lv.zones])
     table(f"{p}_lifts", 'lvl_lift_t',
-          ["{%s, %d}" % (", ".join(cfloat(v) for v in l[:4]), l[4])
+          ["{%s, %d, %d}" % (", ".join(cfloat(v) for v in l[:4]), l[4], l[5])
            for l in lv.lift_rows])
     table(f"{p}_fly", 'lvl_fly_t',
           ["{%s}" % ", ".join(cfloat(v) for v in f) for f in lv.fly])

@@ -248,7 +248,7 @@ class Visibility(unittest.TestCase):
         lv = level("building rect=-2,-40,2,40 h=10\n"
                    "bench rect=-30,-1,-28,1\nbench rect=28,-1,30,1\n", head)
         out = "\n".join(emit(lv))
-        chunks = re.findall(r"\{(-?[\d.]+)f, [-\d.]+f, (-?[\d.]+)f, [\d.]+f, \d+, \d+, \d+, \d+\}",
+        chunks = re.findall(r"\{(-?[\d.]+)f, [-\d.]+f, (-?[\d.]+)f, [\d.]+f, -?[\d.]+f, \d+, \d+, \d+, \d+\}",
                             out.split("k_t_chunks[] = {")[1].split("};")[0])
         xs = [float(x) for x, _ in chunks]
         west, east = xs.index(min(xs)), xs.index(max(xs))

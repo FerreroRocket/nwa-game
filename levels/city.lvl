@@ -566,13 +566,50 @@ leg R=60 turn=-25 grade=0.03 floor=7 r=7 h=2 berm=3
 leg len=22 grade=0.005 floor=13 r=4.5 h=4.5 berm=4
 # The bowl: a half round at the valley's end (flat r 13, a 4.5 m
 # transition, a 4 m deck), sunk in a walled pit open to the channel.
-# Stop on the lift (the yellow pad on its far deck) to go back to the
-# drain yard.
+# Stop on the teleport (the yellow pad on its far deck) to go back to
+# the drain yard's barrier, facing into the drop-ins: the run loops.
 pit rect=-287.69,173.44,-266.19,216.44 floor=-46.18 walls=nsw
 corner at=-266.19,194.94 r0=13 r=4.5 h=4.5 quad=nw base=-46.18 deck=4 mat=concrete deckmat=parkconcrete
 corner at=-266.19,194.94 r0=13 r=4.5 h=4.5 quad=sw base=-46.18 deck=4 mat=concrete deckmat=parkconcrete
 box rect=-287.4,192,-285.4,198 base=-41.68 top=-41.64 walls=none mat=yellow
-lift rect=-287.4,192,-285.4,198 spawn=drain
+lift rect=-287.4,192,-285.4,198 spawn=drain teleport=1
+
+# ---------------------------------------------- the drop-ins (north rim)
+# D1 MELLOW: a concrete path from the rim road's apron diagonally down
+# the north hill (rounded over the rim), its flat top 8 cm over the hill's
+# uphill edge (the hill falls ~0.6 m across it), its sides a grass
+# embankment (batter=2) down to the hill, onto the berm
+# above V1's bank: no gap, ~24 deg, into the channel at speed. Its
+# square end crosses the coping at 24 deg: its nearer corner stops 15 cm
+# short of it.
+# (heights from the hill across its width: d1.py's sampling, every 2 m;
+# its base just under the hill's lowest point across it)
+sweep kind=strip at=11.88,0.12,92.79 head=-0.6470,0.7625 w=1.25 base=-1 walls=none batter=2 mat=parkconcrete sidemat=grass
+leg len=3.01
+leg len=4.0 shape=arc slope=-29.5 base=-2.5
+leg len=2.00 y=-2.12 base=-3.51
+leg len=2.00 y=-3.17 base=-4.57
+leg len=2.00 y=-4.21 base=-5.62
+leg len=2.00 y=-5.24 base=-6.67
+leg len=2.00 y=-6.25 base=-7.70
+leg len=2.00 y=-7.25 base=-8.72
+leg len=2.00 y=-8.24 base=-9.72
+leg len=2.00 y=-9.22 base=-10.72
+leg len=2.00 y=-10.18 base=-11.70
+leg len=2.00 y=-11.13 base=-12.66
+leg len=2.00 y=-12.07 base=-13.61
+leg len=2.00 y=-12.98 base=-14.55
+leg len=2.00 y=-13.89 base=-15.47
+leg len=2.00 y=-14.77 base=-16.37
+leg len=2.00 y=-15.64 base=-17.26
+leg len=2.00 y=-16.49 base=-18.13
+leg len=2.00 y=-17.32 base=-18.98
+leg len=2.00 y=-18.13 base=-19.81
+leg len=2.00 y=-18.93 base=-20.62
+leg len=2.00 y=-19.70 base=-21.40
+leg len=2.00 y=-20.45 base=-21.53
+leg len=2.00 y=-21.18 base=-21.69
+leg len=1.11 y=-21.47 base=-21.76
 
 # ================================================== graffiti and decals
 # Graffiti is baked into the walls: `graffiti` gives a wall texture's

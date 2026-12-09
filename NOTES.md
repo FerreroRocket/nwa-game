@@ -1886,6 +1886,9 @@ aa23188 + ef695a1, C 656c931). What's there now:
   (airs out of the flare land on concrete).
 - Tunnel chunks wholly underground aren't drawn where the fog's end
   dithers out (r_sphere_past_haze): the ground there let them through.
+  Judged by lvl_chunk_t.top (a tunnel's highest point; 0 for the rest:
+  the deep valley isn't a tunnel), and from above the ground any of it
+  there (it's only seen through a mouth).
 - The bell-mouth (the tunnel's last piece) was culled from inside it:
   the converter tested its wall points against the first piece whose
   span took them (Sweep.frame), here a stretch 60 m away where the
@@ -1910,5 +1913,34 @@ aa23188 + ef695a1, C 656c931). What's there now:
   in sectors, +381 KiB; budget 2304 KiB); bench worst 31.8 / average
   24.4 ms (camcorder 32.4 / 25.2), unchanged; play queue peak 1055 of
   1056.
-- Next: phase 3, the features (drop-ins D1-D5, valley challenges, the
-  teleport), and a fly path down the valley for the bench.
+
+### Phase 3 (2026-12-09, in progress)
+
+- Teleport: a lift with `teleport=1` (the bowl's yellow pad) warps the
+  rider to its spawn after 0.7 s stopped on it (TELEPORT_*), with the
+  camcorder glitch and "TELEPORTING..." in the HUD; the run loops
+  drain yard -> valley -> bowl -> drain yard.
+- Strips (`sweep kind=strip`, levels/README): ramps at any angle in
+  plan, the drop-ins' parts; legs line/arc/cycloid (a 75 deg roll-in).
+  park.c had them; the converter now builds them: a collider a piece,
+  the top and sides (`batter=`: leaning out, an embankment; `sidemat=`),
+  far versions without the sides under 1.6 m, no AO (their sides reach
+  into the hill; nor do they darken what's under them), LOD radius the
+  channel's (CHAN_LOD_R: a group's size is its members' geometric mean;
+  4 m pulled the hill's far version in, dithering it dark).
+- D1 MELLOW: a path down the north hill (x 12 z 93 -> x -22 z 133),
+  ~24 deg, onto V1's berm: its flat top on the hill's uphill edge (the
+  hill falls ~0.6 m across it), grass embankment (batter 2) on the low
+  side, base just under the hill, its end square 15 cm short of the
+  coping (it crosses at 24 deg). test_drop_ins rides each strip from
+  its top: D1 52 m, 17.9 m/s, no bail, into the channel.
+- Figures: RAM 130,854 B, flash 2,119,748 B binary (budget 2304 KiB);
+  bench worst 31.8 / average 24.5 ms (camcorder 32.4 / 25.3), average by
+  stage UP 0.18 XF 6.99 RA 9.48 DE 1.35 FX 0.78 PU 5.70; play queue peak
+  1055 of 1056 (D1 isn't in the plaza view's count).
+- Known: `make test` pipes the converter's tests through `tail -n 1`, so
+  their failure doesn't fail the build: read its line.
+- Next: D2 HILL GAP (geometry worked out: 6 m tower, cycloid, 20 deg
+  kicker 3 m past the rim, landing 60 deg with rounded knuckle), D3-D5,
+  valley challenges, a fly path down the valley for the bench. Queue:
+  the plaza view is at 1055 of 1056; the towers need room found.
