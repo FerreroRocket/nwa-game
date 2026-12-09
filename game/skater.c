@@ -100,7 +100,12 @@ static float tube_load(int id, vec3_t p, vec3_t n, vec3_t v) {
 /* Airborne: a surface the board went through this tick, moving into it.
  * Deeper than one tick of travel means it came in from the side (a wall's
  * job, not a landing). */
-static bool find_landing(vec3_t p, vec3_t v, park_hit_t *out) {
+/* A landing from the air at p (from prev this tick): the nearest surface
+ * p is just under, coming down onto it. Deeper than this tick's speed
+ * into it, only if this tick crossed it: prev was over it (or not over
+ * it at all: off a coping, onto the steep transition just below, falling
+ * along it) and it's no more than LAND_CROSS_DEPTH deep. */
+static bool find_landing(vec3_t prev, vec3_t p, vec3_t v, park_hit_t *out) {
   bool found = false;
   park_hit_t hits[PARK_MAX_HITS];
   int n = park_surfaces(p, hits, PARK_MAX_HITS);
@@ -108,7 +113,13 @@ static bool find_landing(vec3_t p, vec3_t v, park_hit_t *out) {
     park_hit_t h = hits[i];
     if (h.dist >= 0.0f) continue;
     float vn = v3_dot(v, h.normal);
-    if (vn >= 0.0f || h.dist < vn * TICK_DT - 0.02f) continue;
+    if (vn >= 0.0f) continue;
+    if (h.dist < vn * TICK_DT - 0.02f) {
+      park_hit_t hp;
+      if (h.dist < -LAND_CROSS_DEPTH ||
+          (park_surface(h.id, prev, &hp) && hp.dist < -0.02f))
+        continue;
+    }
     /* not onto a ceiling that wouldn't hold it (just off it, falling) */
     if (!surface_holds(&h, v)) continue;
     if (!found || h.dist < out->dist) {
@@ -1219,7 +1230,7 @@ static void air_step(skater_t *sk, skater_input_t in, float steer) {
   }
 
   park_hit_t h;
-  if (find_landing(p, v, &h)) {
+  if (find_landing(sk->pos, p, v, &h)) {
     surf_kind_t kind = park_surface_kind(h.id);
     bool reentry = sk->lip_id != 0 && (kind == SURFK_TRANS || kind == SURFK_VERT);
     sk->lip_id = 0;

@@ -1934,13 +1934,32 @@ aa23188 + ef695a1, C 656c931). What's there now:
   side, base just under the hill, its end square 15 cm short of the
   coping (it crosses at 24 deg). test_drop_ins rides each strip from
   its top: D1 52 m, 17.9 m/s, no bail, into the channel.
-- Figures: RAM 130,854 B, flash 2,119,748 B binary (budget 2304 KiB);
+- D2 HILL GAP (2026-12-09): a 6 m tower on the apron at V0's flare
+  (x 63 z 93), roll-in, 8 deg kicker 3 m past the rim, aimed down the
+  hill to V0's bank at 18; ~9.7 m/s off it, ~2 s of air, an 18.5 m gap,
+  landing on the paved hill itself (27 deg off it: clean). Changed from
+  the plan: no landing ramp. Along this line the hill falls 37 deg, so
+  a 36 deg face stood ~8 m over it all the way to the floor (the plan's
+  landed in the head pool, now gone), its foot in the flare's floor
+  where riders out of the tunnel hit it; with the plan's 20 deg kicker
+  the hill landing is 47 deg off (a bail).
+- Dropping in off a strip (park.c strip_drop_in): rolling off a piece
+  onto a piece of the same strip just ahead steeper than 45 deg
+  (STRIP_DROP_IN_G) puts the board on it (a roll-in's 75 deg top).
+- Landing fix (skater.c find_landing): falling past a coping onto the
+  steep transition just below, nearly along it, the rider was found
+  deeper into it than the tick's speed into it and the landing refused,
+  every tick after: fell through the channel. Now a landing deeper than
+  that counts if this tick crossed into it (its last position over it,
+  or not over it at all), up to LAND_CROSS_DEPTH 0.3 m. No replay's
+  ride changed.
+- Figures: RAM 130,854 B, flash 2,129,916 B binary (budget 2304 KiB);
   bench worst 31.8 / average 24.5 ms (camcorder 32.4 / 25.3), average by
-  stage UP 0.18 XF 6.99 RA 9.48 DE 1.35 FX 0.78 PU 5.70; play queue peak
-  1055 of 1056 (D1 isn't in the plaza view's count).
+  stage UP 0.18 XF 6.99 RA 9.48 DE 1.34 FX 0.78 PU 5.70; play queue peak
+  1055 of 1056 (D1, D2 aren't in the plaza view's count).
 - Known: `make test` pipes the converter's tests through `tail -n 1`, so
   their failure doesn't fail the build: read its line.
-- Next: D2 HILL GAP (geometry worked out: 6 m tower, cycloid, 20 deg
-  kicker 3 m past the rim, landing 60 deg with rounded knuckle), D3-D5,
+- Next: D3 SKY GAP, D4 GIANT GAP, D5 DOUBLE DROP (their landings by
+  flight, as D2's would be: check the hill along each line first),
   valley challenges, a fly path down the valley for the bench. Queue:
   the plaza view is at 1055 of 1056; the towers need room found.

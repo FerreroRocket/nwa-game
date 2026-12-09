@@ -124,8 +124,10 @@ void park_lip_guide(int lip_id, vec3_t *p, vec3_t *v, vec3_t prev,
 
 /* Rolling off the deck (surface from_id) of a quarter pipe or bowl corner
  * with a vertical top, over its coping: the transition just below the
- * coping where p is (for a drop-in). False if from_id isn't such a deck or
- * p isn't past its coping. */
+ * coping where p is (for a drop-in). Off a strip (a sweep's ramp) onto
+ * a piece of it ahead steeper than STRIP_DROP_IN_G (a roll-in): its top
+ * under p. False if from_id isn't such a deck or p isn't past its
+ * coping. */
 bool park_drop_in(int from_id, vec3_t p, park_hit_t *hit);
 
 /* True if p is within `margin` of any geometry (ground included). */

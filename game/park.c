@@ -1245,10 +1245,30 @@ void park_lip_guide(int lip_id, vec3_t *p, vec3_t *v, vec3_t prev,
   }
 }
 
+/* Off a strip's piece onto a steep piece of the same strip just ahead
+ * (a roll-in): its top under p. */
+static bool strip_drop_in(int ci, vec3_t p, park_hit_t *hit) {
+  const lvl_sweep_t *sw = s_lv->cols[ci].sweep;
+  for (int cj = ci; cj < s_lv->n_cols && cj <= ci + 2; cj++) {
+    const lvl_col_t *c = &s_lv->cols[cj];
+    if (c->kind != COL_SWEEP || c->sweep != sw) break;
+    sw_frame_t f;
+    if (!sweep_frame(c, p, 0.0f, &f)) continue;
+    sw_prof_t pr;
+    sweep_prof(sw, f.s, &pr);
+    if (absf(f.w) > pr.w[0] || pr.g > -STRIP_DROP_IN_G || pr.y > p.y) continue;
+    return col_surface(cj, PART_TOP, v3(p.x, pr.y, p.z), hit);
+  }
+  return false;
+}
+
 bool park_drop_in(int from_id, vec3_t p, park_hit_t *hit) {
   if (from_id < 1) return false;
   int ci = (from_id - 1) / PARTS, part = (from_id - 1) % PARTS;
-  if (ci >= s_lv->n_cols || part != PART_DECK) return false;
+  if (ci >= s_lv->n_cols) return false;
+  if (s_lv->cols[ci].kind == COL_SWEEP && s_lv->cols[ci].sweep->kind == SWEEP_STRIP)
+    return part == PART_TOP && strip_drop_in(ci, p, hit);
+  if (part != PART_DECK) return false;
   lvl_col_t tmp;
   const lvl_col_t *c = qp_at(&s_lv->cols[ci], p, &tmp);
   if (c->h < c->r) return false;

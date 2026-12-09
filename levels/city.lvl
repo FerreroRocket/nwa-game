@@ -611,6 +611,20 @@ leg len=2.00 y=-20.45 base=-21.53
 leg len=2.00 y=-21.18 base=-21.69
 leg len=1.11 y=-21.47 base=-21.76
 
+# D2 HILL GAP: a 6 m tower on the apron at V0's flare, a curved roll-in
+# (75 deg at the top; dropping in, park.c strip_drop_in), 1 m flat, an
+# 8 deg kicker whose lip is 3 m past the rim, aimed down the hill to V0's
+# bank at 18. Off it at ~9.7 m/s, ~2 s in the air: an 18.5 m gap over the
+# paved hill, landing on it at V0 ~15 (falling 64 deg onto 37 deg along
+# this line: 27 deg off, clean). No landing ramp: along this line the
+# hill falls 37 deg, so a ramp's face would stand ~8 m over it all the
+# way down to the floor (the plan's landed in the head pool, now gone).
+sweep kind=strip at=63.40,6.00,92.77 head=-0.5646,0.8254 w=1.5 base=-0.3 walls=start mat=ramp
+leg len=1.5
+leg shape=cycloid y=0.05
+leg len=1.0
+leg len=5.7 shape=arc slope=8 base=-2.67
+
 # ================================================== graffiti and decals
 # Graffiti is baked into the walls: `graffiti` gives a wall texture's
 # painted variant (tools/gen-textures.py GRAFFITI) to the cell of its

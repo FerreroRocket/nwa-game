@@ -100,6 +100,9 @@
  * turned down the face (faster, it flies off into the air). Full pushing
  * speed still drops in: rolling in fast is how a big bowl gets going. */
 #define DROP_IN_MAX_SPEED 9.0f
+/* ... and off a strip's piece onto a roll-in steeper than this (its fall
+ * per metre: 45 degrees) just ahead (park.c strip_drop_in). */
+#define STRIP_DROP_IN_G 1.0f
 
 /* Popping near the top of a vertical wall (board up within
  * LIP_POP_MAX_UP of horizontal), moving up, adds LIP_POP_SCALE of the pop
@@ -259,6 +262,11 @@
 #define LAND_CLEAN_TILT DEG2RAD(30.0f)
 #define LAND_CLEAN_YAW DEG2RAD(30.0f)
 #define LAND_SKETCHY_KEEP 0.9f
+/* A landing found deeper into a surface than the tick's speed into it
+ * still counts if the tick crossed into it, up to this deep (m): off a
+ * coping onto the steep transition just below it, falling along it
+ * (skater.c find_landing). */
+#define LAND_CROSS_DEPTH 0.3f
 
 /* Flick tricks. The number pad is a stick (8 toward the nose, 2 toward the
  * tail, in the rider's stance; mirrored when riding fakie). A gesture A->B
