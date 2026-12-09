@@ -581,6 +581,22 @@ def outline():
     return cv
 
 
+def bays(seed, h):
+    """Car park bays, 4 to a 32 px row (2.5 m each at 10 m wide): white
+    lines (1, worn: 2) at 4, 12, 20, 28 the full height (rows of these
+    meet with the same spacing); h 32: a double row back to back, the
+    line between them across the middle. Worn through here and there."""
+    rng = random.Random(seed)
+    cv = Canvas(32, h)
+    for x in (4, 12, 20, 28):
+        for y in range(h):
+            cv.px[y][x] = 0 if rng.random() < 0.08 else 2 if rng.random() < 0.3 else 1
+    if h == 32:
+        for x in range(32):
+            cv.px[16][x] = 0 if rng.random() < 0.08 else 2 if rng.random() < 0.3 else 1
+    return cv
+
+
 # ---------------------------------------------------------- palettes ----
 
 PALETTES = {
@@ -591,6 +607,7 @@ PALETTES = {
     'poster_cool': [None, (220, 230, 232), (180, 190, 196), (30, 80, 160), (220, 60, 120),
                     (250, 220, 60), (200, 120, 90), (250, 250, 245), (210, 210, 200),
                     (140, 140, 130)],
+    'paint_white': [None, (226, 224, 214), (176, 176, 170)],
     'poster_lime': [None, (240, 236, 210), (200, 196, 170), (40, 40, 40), (120, 200, 60),
                     (240, 120, 40), (90, 120, 200), (250, 250, 245), (210, 210, 200),
                     (150, 150, 120)],
@@ -626,6 +643,8 @@ TEXTURES = [
     ('outline', outline, 'darken', 'outline'),
     ('puddle_a', lambda: puddle(18, 32, 16), 'reflect', 'puddle'),
     ('puddle_b', lambda: puddle(19, 32, 32), 'reflect', 'puddle'),
+    ('bays', lambda: bays(20, 16), 'paint', 'paint_white'),
+    ('bays_double', lambda: bays(21, 32), 'paint', 'paint_white'),
 ]
 PAL_NAMES = list(PALETTES)
 

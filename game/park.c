@@ -428,6 +428,9 @@ static bool sweep_surface(const lvl_col_t *c, int id, int part, vec3_t p,
       return true;
     }
     if (part != PART_TOP || d < 0.3f) return false;
+    /* outside it, on the ground over it (a shallow drain's top is 0.5 m
+     * down): not in its wall (nor its shell, sweep_wall) */
+    if (d > r && p.y > PARK_UNDER_Y && !park_in_hole(p)) return false;
     const vec3_t out = v3_scale(q, 1.0f / d);
     if (tube_floored(&pr) && v3_dot(out, dn) * r > fl) return false;
     /* the wall in the plane through the axis (a cone: tilted along it) */
@@ -566,6 +569,8 @@ static bool sweep_wall(const lvl_col_t *c, vec3_t *p, vec3_t *v, float rad,
     vec3_t q, ax, dn;
     const float d = tube_off(&f, &pr, *p, &q, &ax, &dn);
     if (d > pr.r[0] + PARK_SHELL || d < 1e-3f) return false;
+    /* on the ground over it: not in its shell (sweep_surface) */
+    if (d > pr.r[0] && p->y > PARK_UNDER_Y && !park_in_hole(*p)) return false;
     out = v3_scale(q, 1.0f / d);
     if (tube_floored(&pr) && v3_dot(out, dn) * pr.r[0] > pr.h[0]) {
       /* under the floor */

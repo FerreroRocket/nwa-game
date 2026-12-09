@@ -1959,6 +1959,29 @@ aa23188 + ef695a1, C 656c931). What's there now:
   1055 of 1056 (D1, D2 aren't in the plaza view's count).
 - Known: `make test` pipes the converter's tests through `tail -n 1`, so
   their failure doesn't fail the build: read its line.
+- (2026-12-09, owner) Fall-through over the drain fixed: by the drain
+  yard its top is 0.5-1 m under the ground, and a tube's wall (and its
+  1 m shell, sweep_wall) took hold of a rider on the ground over it and
+  pulled him in. Now neither does for a point outside the tube, above
+  PARK_UNDER_Y and not in a hole. Test test_ground_over_drain.
+- Car park on the valley's top: asphalt (x -112..96 to the rim, round
+  the head's east), bay rows as paint decals (gen-decals bays,
+  bays_double, palette paint_white), 4 lamps.
+- D3-D5 (made by a scratch script, numbers in the .lvl comments). The
+  north hill is 35 deg (the plan had 22-26), so the plan's landing ramps
+  don't fit (D2's lesson) and kicked lips throw 14-18 m towers' riders
+  past the hill onto the flat floor. Instead: flat lips, lines diagonal
+  down-valley, landing on concrete strips laid on the hill (D1's way):
+  D3 SKY GAP 14 m tower, lip 3 m out, ~25 m gap, 25 deg off; D4 GIANT
+  GAP 18 m, ~32 m, 19 off; D5 DOUBLE DROP moved to valley s 24 (the
+  plan's spot is the walled chute): 12 m deck 2 m up, gap 1 (8 m) onto
+  a strip on the hill that kicks up level, gap 2 (17 m). Yellow lift
+  pads behind D2-D5 (spawns d2top..d5top). test_drop_ins pushes on up
+  to 7 m/s (D5's deck); all 9 strips ridden without a bail.
+- Open (committed before `make all`, at the owner's request): the play
+  test's queue peak is 1092 of 1056 (1058 with the car park alone):
+  needs triangles found. Goldens not re-recorded. Not yet looked at in
+  screenshots.
 - Next: D3 SKY GAP, D4 GIANT GAP, D5 DOUBLE DROP (their landings by
   flight, as D2's would be: check the hill along each line first),
   valley challenges, a fly path down the valley for the bench. Queue:

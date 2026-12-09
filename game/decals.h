@@ -21,19 +21,22 @@ enum {
   DTEX_OUTLINE = 11, /* 32x32 darken */
   DTEX_PUDDLE_A = 12, /* 32x16 reflect */
   DTEX_PUDDLE_B = 13, /* 32x32 reflect */
-  DTEX_COUNT = 14
+  DTEX_BAYS = 14, /* 32x16 paint */
+  DTEX_BAYS_DOUBLE = 15, /* 32x32 paint */
+  DTEX_COUNT = 16
 };
 enum {
   DPAL_POSTER_WARM = 0,
   DPAL_POSTER_COOL = 1,
-  DPAL_POSTER_LIME = 2,
-  DPAL_DARK = 3,
-  DPAL_CONTACT = 4,
-  DPAL_CONTACT_SOFT = 5,
-  DPAL_BLOB = 6,
-  DPAL_OUTLINE = 7,
-  DPAL_PUDDLE = 8,
-  DPAL_COUNT = 9
+  DPAL_PAINT_WHITE = 2,
+  DPAL_POSTER_LIME = 3,
+  DPAL_DARK = 4,
+  DPAL_CONTACT = 5,
+  DPAL_CONTACT_SOFT = 6,
+  DPAL_BLOB = 7,
+  DPAL_OUTLINE = 8,
+  DPAL_PUDDLE = 9,
+  DPAL_COUNT = 10
 };
 
 extern const r_texture_t k_decal_tex[DTEX_COUNT];

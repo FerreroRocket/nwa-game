@@ -499,6 +499,15 @@ loft rect=-4.25,30,0,50 face=e r=7,2.25 h=0.02,5 base=-0.02 rise=-4.98 step=5 wa
 loft rect=0,30,4.25,50 face=w r=7,2.25 h=0.02,5 base=-0.02 rise=-4.98 step=5 walls=none sides=0 mat=concrete deckmat=parkconcrete
 floor rect=-300,60,320,214 mat=grass big=64
 floor rect=-300,214,320,222 mat=grass big=64
+# The car park at the valley's top: asphalt from the street to the rim
+# (x -112 to the head), round the head to its east, lined bays (decals) in rows, the drop-ins'
+# apron open along the rim.
+floor rect=-112,60,96,140 mat=asphalt big=32
+floor rect=58,140,96,176 mat=asphalt big=32
+lamp at=-16,77
+lamp at=57,77
+lamp at=81,98
+lamp at=81,172
 road path=12.5,26,12.5,58 width=7 r=4 edge=1 mat=road edgemat=sidewalk
 road path=-30,26,-30,58 width=7 r=4 edge=1 mat=road edgemat=sidewalk
 
@@ -624,6 +633,75 @@ leg len=1.5
 leg shape=cycloid y=0.05
 leg len=1.0
 leg len=5.7 shape=arc slope=8 base=-2.67
+# its lift: the yellow pad behind the tower
+floor rect=63,89,66,92 mat=yellow
+lift rect=63,89,66,92 spawn=d2top
+
+# D3 SKY GAP: a 14 m tower, a curved roll-in, 6 m level to a lip 3 m past the rim
+# (valley s 84, the line 40 deg down-valley of square to it); off it at ~14.5 m/s,
+# 1.8 s in the air: a 25 m gap, landing 15 m down on a concrete strip lying on
+# the hill (falling 52 deg onto 27: 25 off), on down into the channel.
+sweep kind=strip at=-42.39,14.00,80.67 head=-0.1736,0.9848 w=1.5 base=-0.3 walls=start mat=ramp
+leg len=1.5
+leg shape=cycloid y=0.05
+leg len=6.00 base=-1.92
+sweep kind=strip at=-51.02,-11.19,129.60 head=-0.1736,0.9848 w=2.5 base=-13.42 walls=none batter=2 mat=parkconcrete sidemat=grass
+leg len=2.00 y=-12.23 base=-14.01
+leg len=2.00 y=-13.26 base=-15.26
+leg len=2.00 y=-14.29 base=-16.89
+leg len=2.00 y=-15.32 base=-17.93
+leg len=2.00 y=-16.35 base=-18.96
+leg len=2.00 y=-17.97 base=-19.99
+leg len=2.00 y=-19.19 base=-21.02
+leg len=2.00 y=-20.20 base=-22.24
+leg len=2.00 y=-21.22 base=-23.87
+leg len=2.00 y=-22.23 base=-24.89
+leg len=1.10 y=-22.78 base=-24.91
+# its lift: the yellow pad behind the tower
+floor rect=-43,77,-40,80 mat=yellow
+lift rect=-43,77,-40,80 spawn=d3top
+
+# D4 GIANT GAP: a 18 m tower, a curved roll-in, 3 m level to a lip 0 m past the rim
+# (valley s 122, the line 60 deg down-valley of square to it); off it at ~16.4 m/s,
+# 2.1 s in the air: a 32 m gap, landing 20 m down on a concrete strip lying on
+# the hill (falling 53 deg onto 35: 19 off), on down into the channel.
+sweep kind=strip at=-58.53,18.00,93.83 head=-0.5736,0.8191 w=1.5 base=-0.3 walls=start mat=ramp
+leg len=1.5
+leg shape=cycloid y=0.05
+leg len=3.00 base=-0.32
+sweep kind=strip at=-93.06,-15.57,143.14 head=-0.5736,0.8191 w=2.5 base=-17.23 walls=none batter=2 mat=parkconcrete sidemat=grass
+leg len=2.00 y=-16.97 base=-18.12
+leg len=2.00 y=-18.39 base=-19.47
+leg len=2.00 y=-19.70 base=-20.82
+leg len=2.00 y=-20.63 base=-22.18
+leg len=2.00 y=-21.72 base=-23.54
+leg len=2.00 y=-22.99 base=-24.91
+leg len=2.00 y=-24.43 base=-26.28
+leg len=2.00 y=-26.05 base=-27.66
+leg len=1.90 y=-27.77 base=-28.98
+# its lift: the yellow pad behind the tower
+floor rect=-59,90,-56,93 mat=yellow
+lift rect=-59,90,-56,93 spawn=d4top
+
+# D5 DOUBLE DROP: no roll-in: push along a 2 m deck to its edge just past
+# the rim (valley s 24, the line 35 deg down-valley), gap 1 over the hill
+# (8 m, 27 deg off) onto a concrete strip lying on it that kicks
+# up level 3 m over the hill: gap 2 (17 m, 24 off) onto a strip on down into the channel.
+sweep kind=strip at=39.91,2.00,86.87 head=-0.5736,0.8192 w=1.5 base=-0.3 walls=both mat=ramp
+leg len=12.00 base=-0.64
+sweep kind=strip at=30.86,-1.10,99.79 head=-0.5736,0.8192 w=2.0 base=-3.22 walls=none batter=2 mat=parkconcrete sidemat=grass
+leg len=2.00 y=-2.30 base=-3.98
+leg len=2.00 y=-3.51 base=-5.18
+leg len=3.0 shape=arc slope=0 base=-7.14
+sweep kind=strip at=20.44,-12.04,114.67 head=-0.5736,0.8192 w=2.0 base=-14.16 walls=none batter=2 mat=parkconcrete sidemat=grass
+leg len=2.00 y=-13.26 base=-14.91
+leg len=2.00 y=-14.48 base=-16.12
+leg len=2.00 y=-15.69 base=-17.33
+leg len=2.00 y=-16.91 base=-18.55
+leg len=1.30 y=-17.69 base=-19.12
+# its lift: the yellow pad behind the deck
+floor rect=40,83,43,86 mat=yellow
+lift rect=40,83,43,86 spawn=d5top
 
 # ================================================== graffiti and decals
 # Graffiti is baked into the walls: `graffiti` gives a wall texture's
@@ -635,6 +713,35 @@ leg len=5.7 shape=arc slope=8 base=-2.67
 # way the surface faces (up: a flat top; rot= turns it); the converter
 # checks each lies on a solid face. None in the mega area (its frames are
 # the slowest).
+
+# -- the car park at the valley's top: rows of bays
+decal tex=bays at=-9,0,63.5 face=up size=10,5
+decal tex=bays at=1,0,63.5 face=up size=10,5
+decal tex=bays at=21,0,63.5 face=up size=10,5
+decal tex=bays at=31,0,63.5 face=up size=10,5
+decal tex=bays at=41,0,63.5 face=up size=10,5
+decal tex=bays at=51,0,63.5 face=up size=10,5
+decal tex=bays_double at=-9,0,77 face=up size=10,10
+decal tex=bays_double at=1,0,77 face=up size=10,10
+decal tex=bays_double at=11,0,77 face=up size=10,10
+decal tex=bays_double at=21,0,77 face=up size=10,10
+decal tex=bays_double at=31,0,77 face=up size=10,10
+decal tex=bays_double at=41,0,77 face=up size=10,10
+decal tex=bays_double at=51,0,77 face=up size=10,10
+decal tex=bays_double at=81,0,105 face=up size=10,10 rot=90
+decal tex=bays_double at=81,0,115 face=up size=10,10 rot=90
+decal tex=bays_double at=81,0,125 face=up size=10,10 rot=90
+decal tex=bays_double at=81,0,135 face=up size=10,10 rot=90
+decal tex=bays_double at=81,0,145 face=up size=10,10 rot=90
+decal tex=bays_double at=81,0,155 face=up size=10,10 rot=90
+decal tex=bays_double at=81,0,165 face=up size=10,10 rot=90
+decal tex=bays at=93.5,0,105 face=up size=10,5 rot=90
+decal tex=bays at=93.5,0,115 face=up size=10,5 rot=90
+decal tex=bays at=93.5,0,125 face=up size=10,5 rot=90
+decal tex=bays at=93.5,0,135 face=up size=10,5 rot=90
+decal tex=bays at=93.5,0,145 face=up size=10,5 rot=90
+decal tex=bays at=93.5,0,155 face=up size=10,5 rot=90
+decal tex=bays at=93.5,0,165 face=up size=10,5 rot=90
 
 # -- the plaza
 graffiti tex=slate_tags at=-10,0.5,-12 face=s
@@ -742,6 +849,10 @@ spawn name=megahill at=-80,4,43 yaw=90
 # ... and the arch pipe's bottom end, facing the back wall's quarter pipe.
 spawn name=pipeend at=-150,1.333,37.5 yaw=-90
 spawn name=drain at=1,0,23.5 yaw=180
+spawn name=d2top at=62.98,6.00,93.39 yaw=146
+spawn name=d3top at=-42.52,14.00,81.41 yaw=170
+spawn name=d4top at=-58.96,18.00,94.44 yaw=145
+spawn name=d5top at=39.48,2.00,87.48 yaw=145
 area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
 area id=drain name="STORM DRAIN" spawn=drain

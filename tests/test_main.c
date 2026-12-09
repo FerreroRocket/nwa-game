@@ -4909,7 +4909,9 @@ static void test_drop_ins(void) {
     float s_max = 0.0f, w_max = 0.0f, top = 0.0f;
     bool off = false;
     for (int f = 0; f < 20 * RENDER_HZ && !sk->bails && !off; f++) {
-      buttons_t held = f < RENDER_HZ / 2 ? BTN_OK : 0;
+      /* pushed off, and on up to 7 m/s (D5's flat deck) */
+      buttons_t held = f < RENDER_HZ / 2 || (sk->grounded && skater_speed(sk) < 7.0f)
+                           ? BTN_OK : 0;
       float tx, tz, w, s;
       if (sweep_frame_at(sw, sk->pos, &tx, &tz, &w, &s) && s < L) {
         if (sk->grounded) { /* along it, back toward its middle */
@@ -4936,6 +4938,26 @@ static void test_drop_ins(void) {
   }
   printf("\n");
   CHECK(n >= 1);
+}
+
+/* The ground over the storm drain where it's shallow (its top 0.5-1 m
+ * down, by the drain yard): ridden across, not into the drain. */
+static void test_ground_over_drain(void) {
+  float low = 0.0f;
+  int bails = 0;
+  for (int z = 52; z <= 64; z += 4) {
+    game_init(0);
+    CHECK(game_start_level("city"));
+    game_debug_place(-10.0f, 0.0f, (float)z, atan2f(-1.0f, 0.0f));
+    const skater_t *sk = game_skater();
+    for (int f = 0; f < 4 * RENDER_HZ && sk->pos.x < 12.0f; f++) {
+      game_frame(f % 20 < 10 ? BTN_OK : 0);
+      if (sk->pos.y < low) low = sk->pos.y;
+    }
+    bails += sk->bails;
+  }
+  printf("ground over the drain: lowest %.2f, bails %d\n", low, bails);
+  CHECK(low > -0.05f && bails == 0);
 }
 
 static void test_valley(void) {
@@ -5000,8 +5022,9 @@ static void test_play_queue_headroom(void) {
  * TELEPORT TO TOP goes to the first one's at once. */
 static void test_lift_and_teleport(void) {
   const level_t *lv = &k_level_city;
-  /* the mega ramp, the launch, the arch pipe; the storm drain's outfall */
-  CHECK(lv->n_lifts == 4);
+  /* the mega ramp, the launch, the arch pipe; the storm drain's outfall;
+   * the drop-ins' towers D2-D4 and D5's deck */
+  CHECK(lv->n_lifts == 8);
   for (int li = 0; li < lv->n_lifts; li++) {
     const lvl_lift_t *l = &lv->lifts[li];
     const lvl_spawn_t *top = &lv->spawns[l->spawn];
@@ -7413,6 +7436,7 @@ int main(int argc, char **argv) {
   RUN(test_drain_challenges);
   RUN(test_valley);
   RUN(test_drop_ins);
+  RUN(test_ground_over_drain);
   RUN(test_characters);
   RUN(test_character_data);
   RUN(test_quirks_option);
