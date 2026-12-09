@@ -1916,6 +1916,9 @@ aa23188 + ef695a1, C 656c931). What's there now:
 
 ### Phase 3 (2026-12-09, in progress)
 
+- The plan, phase status, decisions and acceptance checks: docs/spillway-plan.md
+  (owner: update it at the end of every phase, then commit).
+
 - Teleport: a lift with `teleport=1` (the bowl's yellow pad) warps the
   rider to its spawn after 0.7 s stopped on it (TELEPORT_*), with the
   camcorder glitch and "TELEPORTING..." in the HUD; the run loops
