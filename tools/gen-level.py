@@ -100,6 +100,9 @@ CHAN_RING_DEG = (4.0, 8.0, 20.0)  # deg: a coarser channel piece keeps a ring
                     # since the last (chord sag under ~half a pixel at the
                     # nearest each level is drawn: 0.15 m at 31 m, 0.9 at 104)
 CHAN_RING_MAX = (8.0, 16.0, 24.0)  # m: ... and at least this often
+CHAN_RING_SEC = (0.0, 0.0, 8.0)  # m: ... and where a hill's reach (to its
+                    # rim) has changed this much (0: no limit; a hill easing
+                    # into a wall in one long twisted quad bakes dark)
 CYCLOID_TOP = 75.0  # degrees: a cycloid roll-in's slope at its top
 STRIP_RING_DEG = 8.0  # degrees of turn between a strip mesh's rings
 STRIP_RING_M = 8.0    # m between them on the straight
@@ -3300,10 +3303,6 @@ def chan_section(S, pr, sw, part, coarse, paved=False):
     wb = fw + Sweep.chan_ext(r, h) + pr['berm'][j]
     run = pr['run'][j]
     rim = wb + run
-    if coarse == 2 and run > 0.05:  # far: the berm in the hill's slope
-        return [(fw + Sweep.chan_ext(r, h), y + h, t_),
-                (rim, 0.0, hm if run > 0.05 else t_),
-                (rim + CHAN_SKIRT, -0.03, sw['hillmat'])]
     return [(fw + Sweep.chan_ext(r, h), y + h, t_), (wb, y + h, sw['bermmat']),
             (rim, 0.0, hm if run > 0.05 else t_),
             (rim + CHAN_SKIRT, -0.03, sw['hillmat'])]
@@ -3343,50 +3342,74 @@ def strip_mesh(S, rings, top, side, walls, tall=0.0, batter=0.0):
 
 def chan_mesh(S, sw, rings, step_s, part, coarse):
     """A channel's mesh between rings (s along it; a step's s: two rings,
-    before and after the drop) for one part (chan_section)."""
+    before and after the drop) for one part (chan_section). A coarser
+    piece takes the full section at its two end rings (where it meets a
+    finer neighbour: no gap between them, whatever their levels), zipped
+    to its coarse rings by triangles."""
     m = Mesh()
     secs = []
-    for s in rings:
+    for k, s in enumerate(rings):
+        # (the full section at the piece's ends, not the channel's own)
+        lvl = 0 if k in (0, len(rings) - 1) and 1e-3 < s < S.length - 1e-3 else coarse
         for after in ((False, True) if s in step_s else (True,)):
             pr = S.prof(s if after else s - 1e-4)
             (cx, cz), (tx, tz) = S.place(s)
             lx, lz = tz, -tx
             sg = -1.0 if part == 1 else 1.0
             paved = s < sw['pave'] - 1e-6
-            sec = chan_section(S, pr, sw, part, coarse, paved=paved)
+            sec = chan_section(S, pr, sw, part, lvl, paved=paved)
             secs.append((s, (tx, tz), [((cx + lx * sg * u, yy, cz + lz * sg * u), u, yy, mt)
                                        for u, yy, mt in sec], sg, None))
+
+    def emit(quad, mt, sa, sb, ta):
+        pts = []
+        for q in quad:
+            if not pts or max(abs(q[k] - pts[-1][k]) for k in range(3)) > 1e-4:
+                pts.append(q)
+        if len(pts) > 2 and max(abs(pts[0][k] - pts[-1][k]) for k in range(3)) <= 1e-4:
+            pts.pop()
+        if len(pts) < 3:
+            return
+        if abs(sb - sa) < 1e-6:
+            n = (ta[0], 0.0, ta[1])  # a step's face: faces downstream
+        else:
+            n = poly_normal(pts)
+            # toward the open air, high over the path
+            (cx, cz), _ = S.place((sa + sb) / 2)
+            mid = [sum(q[k] for q in pts) / len(pts) for k in range(3)]
+            if (n[0] * (cx - mid[0]) + n[1] * (60.0 - mid[1]) + n[2] * (cz - mid[2])) < 0:
+                n = tuple(-v for v in n)
+        m.poly(pts, n, mt)
+
+    def fractions(sec):  # how far along the section each point is, 0 .. 1
+        d = [0.0]
+        for p, q in zip(sec, sec[1:]):
+            d.append(d[-1] + math.hypot(q[1] - p[1], q[2] - p[2]))
+        return [v / d[-1] if d[-1] > 0 else 0.0 for v in d]
     for (sa, ta, A, _, _), (sb, tb, B, _, _) in zip(secs, secs[1:]):
-        for i in range(len(A) - 1):
-            pts = []
-            for q in (A[i][0], A[i + 1][0], B[i + 1][0], B[i][0]):
-                if not pts or max(abs(q[k] - pts[-1][k]) for k in range(3)) > 1e-4:
-                    pts.append(q)
-            if len(pts) > 2 and max(abs(pts[0][k] - pts[-1][k]) for k in range(3)) <= 1e-4:
-                pts.pop()
-            if len(pts) < 3:
-                continue
-            mt = A[i + 1][3]
-            if abs(sb - sa) < 1e-6:
-                n = (ta[0], 0.0, ta[1])  # a step's face: faces downstream
+        if len(A) == len(B):
+            for i in range(len(A) - 1):
+                emit((A[i][0], A[i + 1][0], B[i + 1][0], B[i][0]), A[i + 1][3], sa, sb, ta)
+            continue
+        # a full ring next to a coarse one: triangles, each side stepping
+        # on by how far along its section it is
+        fa, fb = fractions(A), fractions(B)
+        i = j = 0
+        while i < len(A) - 1 or j < len(B) - 1:
+            if j == len(B) - 1 or (i < len(A) - 1 and fa[i + 1] <= fb[j + 1]):
+                emit((A[i][0], A[i + 1][0], B[j][0]), A[i + 1][3], sa, sb, ta)
+                i += 1
             else:
-                n = poly_normal(pts)
-                # toward the open air, high over the path
-                (cx, cz), _ = S.place((sa + sb) / 2)
-                mid = [sum(q[k] for q in pts) / len(pts) for k in range(3)]
-                if (n[0] * (cx - mid[0]) + n[1] * (60.0 - mid[1]) + n[2] * (cz - mid[2])) < 0:
-                    n = tuple(-v for v in n)
-            m.poly(pts, n, mt)
-    if coarse and part == 'floor':
-        chan_caps(m, S, sw, rings[0], rings[-1], part, coarse)
+                emit((A[i][0], B[j + 1][0], B[j][0]), B[j + 1][3], sa, sb, ta)
+                j += 1
     return m
 
 
 def chan_rings(S, span, keep, level):
     """A coarser channel piece's rings: of the full one's (span), those in
     keep and enough others that the path turns (in plan plus in grade) at
-    most CHAN_RING_DEG[level] and runs at most CHAN_RING_MAX[level] m
-    between two kept."""
+    most CHAN_RING_DEG[level], runs at most CHAN_RING_MAX[level] m and a
+    hill's reach changes at most CHAN_RING_SEC[level] m between two kept."""
     def dirn(s):
         (_, _), (tx, tz) = S.place(s)
         h = 0.05
@@ -3398,45 +3421,18 @@ def chan_rings(S, span, keep, level):
         (ha, ga), (hb, gb) = dirn(a), dirn(b)
         dh = abs((hb - ha + math.pi) % (2 * math.pi) - math.pi)
         return math.degrees(dh + abs(gb - ga))
+    def changed(a, b):
+        pa, pb = S.prof(a), S.prof(b)
+        return max(abs(pa['run'][j] - pb['run'][j]) for j in (0, 1))
     out = [span[0]]
     for i in range(1, len(span) - 1):
         r, nxt = span[i], span[i + 1]
         if r in keep or turned(out[-1], nxt) > CHAN_RING_DEG[level] or \
-                nxt - out[-1] > CHAN_RING_MAX[level] + 1e-6:
+                nxt - out[-1] > CHAN_RING_MAX[level] + 1e-6 or \
+                (CHAN_RING_SEC[level] and changed(out[-1], nxt) > CHAN_RING_SEC[level]):
             out.append(r)
     out.append(span[-1])
     return sorted(set(out))
-
-
-def chan_caps(m, S, sw, s0, s1, part, coarse):
-    """A coarser channel piece's chords stand above the true section, so
-    next to a finer piece the gap between them shows at its ends: close
-    each end, facing out of it, down from the chord to under the true
-    section (a triangle a side, in the ring's plane; under the ground
-    from everywhere else)."""
-    t_, _ = sw['mat']
-    for s, out in ((s0, -1.0), (s1 - 1e-4, 1.0)):
-        if s < 1e-3 or s > S.length - 1e-3:
-            continue  # (the channel's own ends: nothing next to them)
-        pr = S.prof(s)
-        (cx, cz), (tx, tz) = S.place(s)
-        lx, lz = tz, -tx
-        y = pr['y']
-        tris = []  # (u signed + left, as chan_mesh's floor part) ...
-        if part == 'floor':
-            if coarse:
-                for j, sg in ((0, 1.0), (1, -1.0)):
-                    fw, r, h = pr['w'][j], pr['r'][j], pr['h'][j]
-                    if r <= 0.0:
-                        continue
-                    thm = math.pi / 2 if h >= r else math.acos(max(-1.0, min(1.0, (r - h) / r)))
-                    u1, y1 = fw + r * math.sin(thm), y + r * (1 - math.cos(thm))
-                    tris.append([(sg * fw, y), (sg * u1, y), (sg * u1, y1)])
-        mt = sw['hillmat'] if part != 'floor' and pr['run'][part] > 0.05 and \
-            s1 >= sw['pave'] else t_
-        for tri in tris:
-            pts = [(cx + lx * u, yy, cz + lz * u) for u, yy in tri]
-            m.poly(pts, (out * tx, 0.0, out * tz), mt)
 
 
 def sweep_tube_mesh(S, sides, inner, rings, span, water=False, grates=()):

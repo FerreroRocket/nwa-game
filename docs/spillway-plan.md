@@ -105,7 +105,9 @@ phase 4 (valley area, estimated N0120): draw distance 219 m on average,
 frame average 23.6 ms, worst 28.2 ms (camcorder 31.0), by stage UP 0.19
 XF 6.39 RA 10.24 DE 0.32 FX 0.78 PU 5.70; queue peak 981 (limit 1056);
 0 pops. Whole fly-through worst 32.1 ms. RAM 130,230 B; flash 2,245,800
-B binary (one 64 KiB sector left).
+B binary (one 64 KiB sector left). Then (owner) the coarse channel
+pieces' dark end caps replaced by full-section end rings: valley 211 m,
+23.6 ms average, worst 28.4 ms, queue peak 980; flash 2,257,004 B.
 
 ## Decisions so far, and why
 

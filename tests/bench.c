@@ -7,7 +7,7 @@
  *                    [--area X0,Z0,X1,Z1]
  *                    [--no-tex] [--tex-far K] [--slab R] [--mip BIAS DITHER]
  *   build/test/bench [LEVEL] --shimmer [--dump DIR] [--mip BIAS DITHER]
- *   build/test/bench [LEVEL] --shot EX,EY,EZ LX,LY,LZ OUT.ppm [--camcorder] [--night] [--reach K]
+ *   build/test/bench [LEVEL] --shot EX,EY,EZ LX,LY,LZ OUT.ppm [--camcorder] [--night] [--reach K] [--lod K]
  *
  * --area flies the whole path but draws and measures only the frames whose
  * eye is in that rectangle (make area: one part of the level; the first
@@ -639,6 +639,7 @@ static void write_ppm(const char *path, color_t fb[FB_H][FB_W]) {
   fclose(o);
 }
 static float s_shot_reach = 1.0f; /* --reach */
+static float s_shot_lod = 1.0f;   /* --lod */
 static double s_shot_scale;        /* the device scale, for its estimate */
 static work_t work_of(uint32_t tests);
 static double device_ms(const model_t *m, const work_t *w, double scale);
@@ -654,6 +655,7 @@ static int shot(const char *level, const char *eye, const char *look,
   game_set_night(s_night);
   game_debug_fly(level);
   game_debug_textures(s_shim_tex);
+  game_debug_lod_scale(s_shot_lod);
   game_debug_frame_time(0);
   game_debug_view(e, l);
   /* --reach auto (0): as the game would settle, each frame's estimate fed
@@ -804,6 +806,7 @@ int main(int argc, char **argv) {
   double scale = LAB_REN_MS * 1e6 / lab_cycles; /* ns per cycle */
   if (shot_args) {
     s_shot_scale = scale;
+    s_shot_lod = lod_k;
     return shot(level, shot_args[0], shot_args[1], shot_args[2]);
   }
 

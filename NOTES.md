@@ -2086,9 +2086,15 @@ popping in). Done:
   CHAN_RING_*): transition arcs 5 -> 3 -> 2 segments; rings kept where
   the path has turned 4 / 8 / 20 deg (plan + grade) or every 8 / 16 / 24
   m (the full level's old 3 m rings on bends were ~2.5 deg apart);
-  berm, hill and skirt at every level (far: the berm merged into the
-  hill's slope where there's a hill); caps at both coarse levels' ends.
-  Never the old floor quad + one slope a side. CHAN_LOD_R 9 -> 12 m
+  berm, hill and skirt at every level; the far level also keeps a ring
+  per 8 m change in a hill's reach (CHAN_RING_SEC: a hill easing into a
+  wall in one twisted quad baked dark). Never the old floor quad + one
+  slope a side.
+  A coarse piece's two end rings take the full section, zipped to its
+  coarse rings by triangles (chan_mesh), so it meets a finer neighbour
+  with no gap at any levels. (Until 2026-12-10, later: caps in the ring
+  plane, a triangle a side; buried in the ground and facing along the
+  channel they baked near-black, an obvious dark edge: owner.) CHAN_LOD_R 9 -> 12 m
   (full within ~31 m, middle to ~104 m), so props and rails go coarse
   before the walls.
 - **Valley visibility**: rows for eyes deep in a channel (level.h
@@ -2101,7 +2107,9 @@ popping in). Done:
   (keys from DEEP_KEY; 482 chunks): from afar the floor is under the
   ground, culled whole.
 - **Draw distance**: zones take `below=Y` (only for an eye below Y and
-  over a hole, blended over `blend` m): valley fog 100..300 m below -4 m;
+  over a hole, blended over `blend` m): valley fog 100..300 m below -8 m
+  (blending in from -4, below the valley rows' -2 m ceiling: higher, the
+  ordinary rows with the long fog overfilled the queue on the hill);
   its rim (rect z >= 90, below 3 m) 60..200. Two skyline panoramas down
   in the valley (SKY_MAX 8 -> 10): from its floor the street-level ones
   showed the city's buildings at the run's end.
@@ -2110,13 +2118,17 @@ popping in). Done:
   (camcorder 66 -> 152), average 24.0 -> 23.6 ms, worst 29.7 -> 28.2
   (camcorder 30.5 -> 31.0), by stage UP 0.19 XF 7.04 -> 6.39 RA 10.00 ->
   10.24 DE 0.25 -> 0.32 FX 0.78 PU 5.70, queue peak 850 -> 981, groups
-  fading per frame 3.7 -> 0.5, pops 0 -> 0. Whole fly-through: day worst
+  fading per frame 3.7 -> 0.5, pops 0 -> 0. (After the end-ring fix:
+  211 m, 23.6 ms average, worst 28.4, XF 6.46 RA 10.18, queue 980;
+  camcorder 143 m, 24.9 / 31.1 ms.) Whole fly-through: day worst
   31.8 -> 32.1, average 24.4 -> 24.2, draw distance 123 -> 152 m, queue
   961 -> 982; camcorder 31.6 / 25.2 -> 31.2 / 25.1; night 29.5 / 23.2 ->
   29.0 / 22.7; night + camcorder 30.9 / 24.8 -> 30.7 / 24.6; fading 5.5
   -> 0.8 a frame; pops 0. Play test queue peak 1055 of 1056 (plaza west
   platform, as before). RAM 130,854 -> 130,230 B; flash 2,257,352 ->
-  2,245,800 B binary (35 of 36 budgeted sectors).
+  2,245,800 B binary (35 of 36 budgeted sectors; 2,257,004 after the
+  end-ring fix).
+- bench --shot takes --lod K (look at the coarse levels up close).
 - Bake: ~3 min cold here (was ~2.5); the ordinary PVS now solves to the
   valley fog's 450 m.
 - Known: views from the rim and the tower tops are still hazy (128-200

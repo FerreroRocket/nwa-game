@@ -261,7 +261,7 @@ zone rect=-300,-60,-112,60 fog=76,215 blend=25
 # (deep_pvs), so the view runs on down the valley
 # on its rim: longer than the city's (the valley's own rows: deep_pvs)
 zone rect=-300,90,100,222 fog=60,200 blend=6 below=3
-zone rect=-300,84,100,222 fog=100,300 blend=6 below=-4
+zone rect=-300,84,100,222 fog=100,300 blend=4 below=-8
 floor rect=-292,-50,-112,58 mat=parkconcrete
 # The way back to the lift: a yellow line from the run-out (south off
 # the ramp, then west) to the lift's yellow pad.
