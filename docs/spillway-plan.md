@@ -63,7 +63,7 @@ differs where noted under Decisions.)
 | 0 | Remove the basin; find and fix the black lines, with a test; the plan pictures, approved | done (60fa799, b2ddaac; plan v6 fa942df) |
 | 1 | The tunnel: drain yard funnel -> storm drain -> the valley's top | done (8ee4ca0) |
 | 2 | The valley's shape and slopes, nothing on it, ridden top to bottom by a scripted rider | done (ee1b5b0, b9eb9dc, eae2f15) |
-| 3 | The features: teleport, drop-ins D1-D5, car park and lift pads, the channel's features (spill steps' rails, V5 kickers/boxes/ledges, the gated spillway, drain gaps), valley challenges | done (57cc9f7, 29a2eda, 128934e, this commit) |
+| 3 | The features: teleport, drop-ins D1-D5, car park and lift pads, the channel's features (spill steps' rails, V5 kickers/boxes/ledges, the gated spillway, drain gaps), valley challenges | done (57cc9f7, 29a2eda, 128934e, d1f4168) |
 | 4 | Dressing and lighting: walls' look, lamps, the skyline, LOD, zones, the rim road | to do |
 
 Phase 3 in detail:
