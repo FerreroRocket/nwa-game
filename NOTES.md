@@ -2027,3 +2027,14 @@ aa23188 + ef695a1, C 656c931). What's there now:
   `make area AREA=spillway` 12 s cold, 7 s warm.
 - Still failing, as at HEAD: 13 replays' goldens (not re-recorded since
   the car park and D3-D5) and the play queue headroom (1092 of 1056).
+- Slowest now (`make profile`, a level touched, warm cache): the bake
+  44 s (5% re-check: tunnel visibility above 12 + 13 s), unit tests 37 s
+  (one process: the floor of every tier), converter tests 31 s (235 s
+  with a cold cache: hence check-bake first in CI), bench 19 + 14 s,
+  device link 12 s, device level_data.c compile 12 s.
+- Known: `make quick` saves its snapshot only after a pass, so while the
+  goldens above fail it diffs against git HEAD each time (and fails on
+  them). Re-record the goldens (`make golden`, look first) to fix both.
+- CI timeout 20 -> 30 min (check-bake is a clean bake, ~4 min on 4 cores).
+- Next: chunk PVS per chunk (it's the bulk of a small edit's re-bake);
+  unit tests split where they don't share state.
