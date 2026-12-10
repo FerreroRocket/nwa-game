@@ -1032,6 +1032,7 @@ void game_debug_fly_view(float eye[3], float look[3]) {
   look[0] = s.fly_look.x, look[1] = s.fly_look.y, look[2] = s.fly_look.z;
 }
 bool game_debug_fly_done(void) { return s.fly_done; }
+void game_debug_skip_frame(void) { s.frame_open = false; }
 int game_debug_fly_page(void) { return s.fly_page; }
 void game_debug_chunk_filter(const uint8_t *bits) { s_chunk_filter = bits; }
 void game_debug_pvs(bool on) { s_no_pvs = !on; }

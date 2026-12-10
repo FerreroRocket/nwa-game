@@ -4,10 +4,14 @@
  *
  *   build/test/bench [LEVEL] [--csv FILE] [--camcorder] [--night] [--around FRAME]...
  *                    [--no-adapt] [--oracle FRAME]... [--no-pvs] [--lod K]
+ *                    [--area X0,Z0,X1,Z1]
  *                    [--no-tex] [--tex-far K] [--slab R] [--mip BIAS DITHER]
  *   build/test/bench [LEVEL] --shimmer [--dump DIR] [--mip BIAS DITHER]
  *   build/test/bench [LEVEL] --shot EX,EY,EZ LX,LY,LZ OUT.ppm [--camcorder] [--night] [--reach K]
  *
+ * --area flies the whole path but draws and measures only the frames whose
+ * eye is in that rectangle (make area: one part of the level; the first
+ * frames in it start with whatever LOD fades were left, an estimate).
  * --no-pvs draws every chunk the frustum lets through; --lod K scales
  * every LOD distance; --no-tex draws every surface flat, --tex-far K
  * scales TEX_FAR, --slab R sets the textured cut planes' depth ratio,
@@ -739,6 +743,8 @@ int main(int argc, char **argv) {
   const char *dump = NULL;
   char **shot_args = NULL;
   float lod_k = 1.0f;
+  float area[4];
+  bool have_area = false;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--csv") && i + 1 < argc) csv = argv[++i];
     else if (!strcmp(argv[i], "--around") && i + 1 < argc && n_around < 8)
@@ -760,6 +766,11 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump = argv[++i];
     else if (!strcmp(argv[i], "--no-adapt")) adapt = false;
     else if (!strcmp(argv[i], "--no-pvs")) pvs = false;
+    else if (!strcmp(argv[i], "--area") && i + 1 < argc) {
+      if (sscanf(argv[++i], "%f,%f,%f,%f", &area[0], &area[1], &area[2], &area[3]) != 4)
+        return 2;
+      have_area = true;
+    }
     else if (!strcmp(argv[i], "--reach") && i + 1 < argc)
       s_shot_reach = !strcmp(argv[i + 1], "auto") ? 0.0f : (float)atof(argv[i + 1]), i++;
     else if (!strcmp(argv[i], "--no-tex")) tex = false;
@@ -835,6 +846,15 @@ int main(int argc, char **argv) {
   long worst_q_tris[4] = {0};
   uint32_t worst_q = 0;
   while (!game_debug_fly_done() && n < MAXF) {
+    if (have_area) {
+      float e[3], l[3];
+      game_debug_fly_view(e, l);
+      if (e[0] < area[0] || e[0] > area[2] || e[2] < area[1] || e[2] > area[3]) {
+        for (int t = 0; t < TICKS_PER_FRAME; t++) game_update(0);
+        game_debug_skip_frame();
+        continue;
+      }
+    }
     game_debug_lod_trace(trace[n & 1], n_groups);
     /* The adaptive draw distance reads the last frame's time: here, its
      * estimate (the calculator: its clock). */
@@ -929,8 +949,9 @@ int main(int argc, char **argv) {
     n++;
   }
   if (out) fclose(out);
-  printf("bench %s%s: %d frames along the fly path\n", level,
-         s_camcorder ? " (camcorder filter on)" : "", n);
+  printf("bench %s%s: %d frames along the fly path%s\n", level,
+         s_camcorder ? " (camcorder filter on)" : "", n,
+         have_area ? " (those in --area)" : "");
   printf("  estimated N0120 frame: worst %.1f ms (frame %d), average %.1f ms"
          " (limit %.0f)\n", worst, worst_f, n ? sum / n : 0, BENCH_LIMIT_MS);
   printf("  (cycle model, before the fit to the calculator: worst %.1f, "

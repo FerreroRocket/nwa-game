@@ -14,13 +14,25 @@ SDL2 into `third_party/` (checksum-pinned).
 |----------------|--------|
 | `make device`  | `build/device/app.nwa`; also links `.elf`/`.bin` with nwlink's device linker script and enforces the RAM/flash budgets |
 | `make desktop` | `build/desktop/game(.exe)` |
-| `make test`    | layering checks, unit tests (`tests/`), replay determinism + golden screenshots |
+| `make test`    | layering checks, converter tests, unit tests (`tests/`), bench, replay determinism + golden screenshots, all at once (`tools/run-tests.py`) |
 | `make golden`  | re-record `tests/golden/` after an intended rendering change |
-| `make all`     | all of the above. **Run before calling any change done.** |
+| `make all`     | all of the above. **Run before calling any change done** (and before commits and merges). |
+| `make quick`   | while iterating: both builds, the unit tests, and only the replays (and converter tests) that the files changed since the last passing `quick`/`all` can affect (`tests/areas.txt`) |
+| `make area AREA=spillway` | one area of `tests/areas.txt` on a preview bake (no shadows, occlusion, skylines or visibility; `build/area/`): its riders (unit tests), replays, the fly path's frames in it, its views and a top-down picture, PNGs in `build/area/out/`. Nothing compared to goldens |
+| `make check-bake` | bake again from an emptied cache and compare with `game/level_data.c` (CI runs it first) |
+| `make profile` | `make all` with every step timed; the slowest 10 (`build/profile.txt`) |
 | `make run`     | install the `.nwa` on a calculator connected over USB |
 | `make ram-report` | device RAM layout and the biggest RAM users, from the linker map (`build/device/app.map`) |
 | `make bench` | frame-time benchmark: flies through the city, estimated worst N0120 frame, plus device RAM/flash |
 | `make charsheet` | `docs/characters.png`: every character from the front, side and back, close up and at in-game size |
+
+Everything runs on every core by default (`make` adds `-j$(nproc)`; the
+bake and the test runner use them all: `BAKE_JOBS`, `TEST_JOBS`). The
+level bake keeps its dear results in `build/bake-cache/`, each under a
+hash of exactly what it read (`tools/gen-level.py`, "the bake cache"), so
+an edit re-bakes only round it; `make all` re-bakes a random 5% of what
+came from the cache and fails on any difference. `BAKE_CACHE=off` bakes
+without it; deleting the directory is always safe.
 
 Toolchain on this machine (scoop): `arm-none-eabi-gcc` 15.2, MinGW-w64 `gcc`
 16.2, Node 26, GNU make 4.4.
@@ -135,6 +147,8 @@ levels/          level sources (format: levels/README.md): lab.lvl (the
                  the spillway valley: a channel sweep, 320 m down to
                  a bowl)
 tests/           host unit tests, replays/*.txt, golden/ screenshots,
+                 areas.txt (the level's areas: rect, unit tests,
+                 replays, views; make quick and make area read it),
                  bench.c (frame-time estimate, fitted to the calculator),
                  charsheet.c (the character sheet)
 tools/           build helper scripts, gen-level.py (+ its tests;
@@ -144,7 +158,9 @@ tools/           build helper scripts, gen-level.py (+ its tests;
                  gen-textures.py (surface textures; --preview OUT.png),
                  gen-characters.py (the riders: a data table; --preview
                  OUT.png for their textures),
-                 montage.py (tile screenshots into one sheet)
+                 montage.py (tile screenshots into one sheet),
+                 run-tests.py (make test/quick/golden/area),
+                 profile-report.py + time-shell.sh (make profile)
 assets/          icon.png (55×56) and other original assets
 ```
 
@@ -230,11 +246,15 @@ desktop) and `<frame> end`. A frame is a rendered frame (2 physics
 ticks, 1/30 s). An event at frame N affects that frame's updates, so it
 first shows in screenshot N+1. A replay always runs identically (default
 seed 0). `--window` watches a replay instead. Commit replays that test
-something to `tests/replays/`.
+something to `tests/replays/`, add them to `REPLAYS` (Makefile) and to the
+area they ride in (`tests/areas.txt`; a replay in no area runs in every
+`make quick`), and likewise name a new level-specific unit test there.
 
 `make test` runs each replay in `REPLAYS` (Makefile; `name:N` = a shot every
-N frames) twice (it must give identical frames) and byte-compares the shots
-against `tests/golden/<name>/`. After an **intended** rendering change, run
+N frames) twice (it must give identical frames) and compares the shots
+with `tests/golden/<name>/` by CRC (the game's `--hash`: no PNG is
+written unless a replay differs; then its frames go to
+`build/test/<name>/`). After an **intended** rendering change, run
 `make golden`, look at the new PNGs, and commit them. Headless runs read a
 zero clock, so the debug readout always shows `0.0` times in shots, and no
 RAM line (desktop reports no RAM figures).

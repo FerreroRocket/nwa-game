@@ -26,6 +26,9 @@ int game_marker(void);
 void game_sun_camera(r_camera_t *cam);
 void game_debug_fly(const char *level);
 bool game_debug_fly_done(void);
+/* Ends the frame without drawing it (the bench's --area: the fly path
+ * moves on as if it had been). */
+void game_debug_skip_frame(void);
 /* The fly-through report card's page (0-based). */
 int game_debug_fly_page(void);
 /* The fly-through camera's eye and look-at point now. */

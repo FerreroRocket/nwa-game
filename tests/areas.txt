@@ -1,0 +1,75 @@
+# Test areas: parts of the levels, and what tests them. Read by
+# tools/run-tests.py (make quick, make area AREA=NAME; see CLAUDE.md).
+#
+#   level     the level it's in
+#   rect      x0,z0,x1,z1 (m): an edit to a level item with any point in it
+#             (or no point at all: a `level`/`leg` line) counts as an edit
+#             to the area (areas may overlap)
+#   tests     unit tests (tests/test_main.c) that ride it: the scripted
+#             riders make area runs (make quick and make all run them all)
+#   replays   replays that ride it (tests/replays/NAME.txt)
+#   views     screenshots for make area: eye>look (x,y,z m) ...
+#   top       make area's top-down picture: its rect, from above (m per
+#             pixel; default 0.25)
+#
+# A replay or test in no area runs whenever anything changes (make quick).
+
+[lab]
+level = lab
+rect = -30,-30,30,90
+tests = test_tubes test_lab_loops
+replays = ramp carve slide slide90 ollie kickflip ollie_indy kickflip_grab push3
+  ramp_grab grind_rail kickflip_boardslide manual_link bail_grab pump ali_strike
+  loop pipe loop_slow
+views = 0,3,12>0,0,0 -12,5,30>0,0,50
+top = 0.125
+
+[plaza]
+level = city
+rect = -46,-60,46,26
+tests = test_plaza_challenges
+replays = camcorder night challenge_stairs characters
+views = 0,3,24>0,1,4 -30,4.5,-18>-31,2,-34 20,5,-38>27,1.5,-16
+
+[eastroad]
+level = city
+rect = 46,-60,112,60
+tests = test_city_roads test_road_drops
+replays = park_drop
+views = 36,3,0>60,1,0 79,5.5,-46>104,3,-46
+
+[park]
+level = city
+rect = 112,-60,320,60
+tests = test_park_challenges test_sunken_bowls test_bowl_airs
+replays = challenge_bowl bowl_airout vert_air spin360 backflip flip_bail
+views = 118,8,-16>150,1,-17 150,5,28>160,0,35 184,4,-12>170,1,-10
+
+[westroad]
+level = city
+rect = -112,-60,-46,60
+tests = test_city_roads test_road_drops
+replays = mega_drop
+views = -40,3,0>-77,1,0 -80,7,46>-104,5,46
+
+[mega]
+level = city
+rect = -300,-60,-112,60
+tests = test_mega_challenges test_big_ramps_session test_mega_rollback test_lift_and_teleport
+replays = challenge_mega double_backflip triple_backflip backwall_qp
+views = -268,24,-30>-200,4,-30 -190,10,-10>-215,0,30 -150,10,39>-185,3,39
+
+[drain]
+level = city
+rect = -40,24,100,80
+tests = test_storm_drain test_drain_challenges test_ground_over_drain
+replays = drain drain_night valley
+views = 6,4,10>3,-1,28 0,1.2,32>0,-3,50 23.08,-6.02,73.81>35.08,-8.68,73.81
+
+[spillway]
+level = city
+rect = -130,55,110,222
+tests = test_valley test_drop_ins test_ground_over_drain test_lift_and_teleport
+replays = valley
+views = -20,10,185>-70,-25,140 10,0,100>-40,-20,145
+  -43.5,19,86>-50,-8,125 25,-12,128>58,-19,135

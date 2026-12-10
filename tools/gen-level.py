@@ -36,7 +36,11 @@ import struct
 import sys
 import zlib
 import functools
+import hashlib
 import importlib.util
+import pickle
+import time
+import traceback
 
 _spec = importlib.util.spec_from_file_location(
     'gen_decals', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gen-decals.py'))
@@ -169,6 +173,9 @@ class TexCol(tuple):
         o = super().__new__(cls, col)
         o.tex = tex
         return o
+
+    def __getnewargs__(self):  # (pickled: the bake's workers and cache)
+        return (tuple(self), self.tex)
 
 
 # Textures by material: (top, sides). A collider type gets its texture
@@ -581,6 +588,330 @@ def night(root):
 
 def root_dir():
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+# ----------------------------------------------- the bake: parallel, cached
+#
+# The bake's dear stages run in worker processes (pmap: fork, BAKE_JOBS of
+# them, default every CPU; serial where there's no fork) and keep their
+# results in a cache on disk (BAKE_CACHE, default build/bake-cache; off:
+# BAKE_CACHE=off), each under a hash of exactly what it reads: the
+# converter itself and what it includes (CONVERTER_FILES), and the inputs
+# near the piece of work (a chunk's meshes and the casters, colliders,
+# segments and lamps round them; a PVS cell's eyes and the tunnels). So
+# an edit to one area re-bakes that area and what's round it; an edit to
+# the converter re-bakes everything. The output is the same byte for byte
+# whatever is cached and however many workers: make check-bake bakes
+# again without the cache and compares (make all runs it).
+# BAKE_PREVIEW=1: a quick look, never committed (make area): no shadows,
+# occlusion, skylines or visibility (every chunk visible), lamps unblocked.
+CONVERTER_FILES = ('tools/gen-level.py', 'tools/gen-decals.py', 'tools/gen-textures.py',
+                   'tools/pvs.c', 'game/tuning.h', 'game/tricks.h', 'game/meshes.h')
+BAKE_PREVIEW = os.environ.get('BAKE_PREVIEW', '') not in ('', '0')
+BAKE_STATS = {}   # cache kind -> [hits, misses]
+BAKE_TIMES = []   # (stage, seconds), for BAKE_TIMES=1 / make profile
+
+
+def bake_jobs():
+    v = os.environ.get('BAKE_JOBS', '')
+    n = int(v) if v.strip() else (os.cpu_count() or 1)
+    return max(1, n) if hasattr(os, 'fork') else 1
+
+
+PMAP_MIN = 16  # fewer items than this: worked out here, not in workers
+
+
+def pmap(fn, items, jobs=None, isolate=False):
+    """[fn(x) for x in items], in forked workers, each taking the next
+    item as it's free (a queue: item numbers in a pipe). fn and items
+    need no pickling (the workers are forks); the results come back
+    pickled. An exception in a worker is raised here (a LevelError as
+    itself). isolate: in a fork even with one worker (fn may change
+    what it reads; needs fork)."""
+    items = list(items)
+    jobs = max(1, min(jobs or bake_jobs(), len(items)))
+    if not items:
+        return []
+    if len(items) < PMAP_MIN and not isolate:
+        jobs = 1  # (a few: not worth the forks; the converter's tests are many small bakes)
+    if jobs <= 1 and not (isolate and hasattr(os, 'fork')):
+        return [fn(x) for x in items]
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # the queue: 4-byte item numbers, all written before the workers start
+    # (a pipe holds 64 KiB: 16384 items; more go in rounds)
+    if len(items) > 16000:
+        out = []
+        for i in range(0, len(items), 16000):
+            out += pmap(fn, items[i:i + 16000], jobs)
+        return out
+    qr, qw = os.pipe()
+    os.write(qw, b''.join(struct.pack('<I', i) for i in range(len(items))))
+    os.close(qw)
+    procs = []
+    for w in range(jobs):
+        rfd, wfd = os.pipe()
+        pid = os.fork()
+        if pid == 0:  # the worker
+            code = 0
+            try:
+                os.close(rfd)
+                res = []
+                try:
+                    while True:
+                        b = os.read(qr, 4)  # (a pipe read this small is atomic)
+                        if len(b) < 4:
+                            break
+                        i = struct.unpack('<I', b)[0]
+                        res.append((i, fn(items[i])))
+                    data = ('ok', res)
+                except LevelError as e:
+                    data = ('level', str(e))
+                except BaseException:
+                    data = ('error', traceback.format_exc())
+                try:
+                    raw = pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL)
+                except BaseException:
+                    raw = pickle.dumps(('error', traceback.format_exc()))
+                with os.fdopen(wfd, 'wb') as f:
+                    f.write(raw)
+            except BaseException:
+                code = 1
+            finally:
+                os._exit(code)
+        os.close(wfd)
+        procs.append((pid, rfd))
+    os.close(qr)
+    out = [None] * len(items)
+    failed = None
+    for pid, rfd in procs:
+        with os.fdopen(rfd, 'rb') as f:
+            raw = f.read()
+        _, status = os.waitpid(pid, 0)
+        if failed is not None:
+            continue
+        if not raw or status != 0:
+            failed = RuntimeError(f"bake worker {pid} died (status {status})")
+            continue
+        kind, res = pickle.loads(raw)
+        if kind == 'level':
+            failed = LevelError(res)
+        elif kind == 'error':
+            failed = RuntimeError("in a bake worker:\n" + res)
+        else:
+            for i, v in res:
+                out[i] = v
+    if failed is not None:
+        raise failed
+    return out
+
+
+CANON_FROZEN = ('Sweep',)  # classes whose objects are hashed once each (_CANON_MEMO)
+_CANON_MEMO = {}            # id -> (the object, kept alive so the id isn't reused; hash)
+
+
+def _canon(x, out, seen):
+    """Appends a canonical text of x to out: plain data (numbers exact,
+    dicts and sets in sorted order) and objects (their class and every
+    attribute not starting with '_', which are caches). Raises on what it
+    can't describe, so nothing is hashed by accident as its address.
+    CANON: an item's `line` (dict key or attribute) is left out, so an
+    edit higher up the file doesn't re-bake everything below it: no
+    cached stage may read it (it's only in error messages, never cached)."""
+    t = type(x)
+    if x is None or t is bool or t is int or t is float or t is str:
+        out.append(repr(x))
+    elif t is tuple or t is list:
+        if all(type(v) is float or type(v) is int for v in x):
+            out.append(repr(x))  # (fast: points, colours)
+            return
+        out.append('(' if t is tuple else '[')
+        for v in x:
+            _canon(v, out, seen)
+            out.append(',')
+        out.append(')' if t is tuple else ']')
+    elif t is dict:
+        out.append('{')
+        for k in sorted(x, key=repr):
+            if k == 'line':
+                continue  # (an item's line: only for messages, CANON)
+            _canon(k, out, seen)
+            out.append(':')
+            _canon(x[k], out, seen)
+            out.append(',')
+        out.append('}')
+    elif t is set or t is frozenset:
+        parts = []
+        for v in x:
+            o = []
+            _canon(v, o, seen)
+            parts.append(''.join(o))
+        out.append('set(' + ','.join(sorted(parts)) + ')')
+    elif t is bytes or t is bytearray:
+        out.append('b' + bytes(x).hex())
+    elif t.__name__ in CANON_FROZEN:
+        # (big, and never changed once built: its own hash, worked out once)
+        got = _CANON_MEMO.get(id(x))
+        if got is None or got[0] is not x:
+            sub, sub_seen = [], {}
+            _canon(vars(x) and {k: v for k, v in vars(x).items()
+                                if not k.startswith('_') and k != 'line'}, sub, sub_seen)
+            got = _CANON_MEMO[id(x)] = (x, hashlib.sha256(''.join(sub).encode()).hexdigest())
+        out.append(f'{t.__name__}#{got[1]}')
+    elif isinstance(x, (tuple, list)) or hasattr(x, '__dict__') and not callable(x):
+        # an object (a TexCol: a tuple with its texture; a Mesh, a Sweep):
+        # each once per hash (then by its number in this hash)
+        if id(x) in seen:
+            out.append(f'@{seen[id(x)]}')
+            return
+        seen[id(x)] = len(seen)
+        out.append(t.__name__ + '<')
+        if isinstance(x, (tuple, list)):
+            _canon(t.__base__(x) if t.__base__ in (tuple, list) else list(x), out, seen)
+        _canon({k: v for k, v in vars(x).items() if not k.startswith('_') and k != 'line'},
+               out, seen)
+        out.append('>')
+    else:
+        raise TypeError(f"bake cache: can't hash a {t.__name__}")
+
+
+def canon(*parts):
+    out, seen = [], {}
+    for p in parts:
+        _canon(p, out, seen)
+        out.append('|')
+    return ''.join(out)
+
+
+@functools.lru_cache(maxsize=None)
+def converter_digest():
+    """What every cached result depends on: the converter, what it reads
+    besides the levels, and the Python running it."""
+    h = hashlib.sha256()
+    h.update(sys.version.encode())
+    for name in CONVERTER_FILES:
+        h.update(name.encode())
+        with open(os.path.join(root_dir(), name), 'rb') as f:
+            h.update(f.read())
+    h.update(b'preview' if BAKE_PREVIEW else b'full')
+    return h.hexdigest()
+
+
+def cache_dir():
+    d = os.environ.get('BAKE_CACHE', '')
+    if d.lower() in ('off', '0', 'no', 'none'):
+        return None
+    return d or os.path.join(root_dir(), 'build', 'bake-cache')
+
+
+def cache_key(kind, text):
+    h = hashlib.sha256(converter_digest().encode())
+    h.update(kind.encode())
+    h.update(text.encode())
+    return h.hexdigest()
+
+
+def cache_get(kind, key):
+    """The value cached under key, or None (counted as a miss)."""
+    st = BAKE_STATS.setdefault(kind, [0, 0])
+    d = cache_dir()
+    if d is not None:
+        try:
+            with open(os.path.join(d, kind, key[:2], key), 'rb') as f:
+                v = pickle.load(f)
+            st[0] += 1
+            return v
+        except Exception:  # (unreadable: a miss, made again)
+            pass
+    st[1] += 1
+    return None
+
+
+def cache_put(kind, key, value):
+    d = cache_dir()
+    if d is None:
+        return
+    sub = os.path.join(d, kind, key[:2])
+    os.makedirs(sub, exist_ok=True)
+    tmp = os.path.join(sub, f".{key}.{os.getpid()}.tmp")
+    with open(tmp, 'wb') as f:
+        pickle.dump(value, f, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(tmp, os.path.join(sub, key))  # (atomic: parallel makes)
+
+
+def verify_hits(kind, keys, out, hits, fresh):
+    """BAKE_VERIFY=F: works out again (isolated, so nothing changes here)
+    a random share F of the cache's hits and fails if any differs: a key
+    that misses an input. fresh(i) is item i's value from scratch."""
+    try:
+        share = float(os.environ.get('BAKE_VERIFY', '') or 0.0)
+    except ValueError:
+        share = 0.0
+    only = os.environ.get('BAKE_VERIFY_KINDS', '')
+    if share <= 0.0 or not hits or not hasattr(os, 'fork') or (only and kind not in only.split(',')):
+        return
+    rnd = random.Random(os.urandom(8))
+    pick = [i for i in hits if rnd.random() < share] or [rnd.choice(hits)]
+    st = BAKE_STATS.setdefault(kind + ' verified', [0, 0])
+    for i, v in zip(pick, pmap(fresh, pick, isolate=True)):
+        st[0] += 1
+        if v != out[i]:
+            st[1] += 1
+            if os.environ.get('BAKE_VERIFY_DUMP'):
+                with open(os.environ['BAKE_VERIFY_DUMP'], 'wb') as f:
+                    pickle.dump((out[i], v), f)
+            raise LevelError(
+                f"bake cache: a cached {kind} result differs from a fresh bake (key "
+                f"{keys[i][:12]}): its key misses an input it reads. Fix the key in "
+                f"tools/gen-level.py; meanwhile bake with BAKE_CACHE=off")
+
+
+def cached_map(kind, fn, items, keys):
+    """[fn(x) for x in items], each from the cache under its key (keys[i]:
+    the canonical text of all fn reads for items[i]) or worked out in
+    parallel and cached."""
+    keys = [cache_key(kind, k) for k in keys]
+    out = [cache_get(kind, k) for k in keys]
+    todo = [i for i, v in enumerate(out) if v is None]
+    verify_hits(kind, keys, out, [i for i, v in enumerate(out) if v is not None],
+                lambda i: fn(items[i]))
+    for i, v in zip(todo, pmap(lambda i: fn(items[i]), todo)):
+        out[i] = v
+        cache_put(kind, keys[i], v)
+    return out
+
+
+def cached_split_map(kind, parts, run, join, items, keys):
+    """cached_map, for items whose work is uneven: parts(item) is a list
+    of pieces of its work, run(item, piece) does one (all of every
+    missing item's pieces share the workers), join(item, results)
+    makes the item's value."""
+    keys = [cache_key(kind, k) for k in keys]
+    out = [cache_get(kind, k) for k in keys]
+    todo = [i for i, v in enumerate(out) if v is None]
+    verify_hits(kind, keys, out, [i for i, v in enumerate(out) if v is not None],
+                lambda i: join(items[i], [run(items[i], pc) for pc in parts(items[i])]))
+    tasks = [(i, pc) for i in todo for pc in parts(items[i])]
+    res = pmap(lambda t: run(items[t[0]], t[1]), tasks)
+    got = {}
+    for (i, _), r in zip(tasks, res):
+        got.setdefault(i, []).append(r)
+    for i in todo:
+        out[i] = join(items[i], got.get(i, []))
+        cache_put(kind, keys[i], out[i])
+    return out
+
+
+class stage_timer:
+    """with stage_timer('name'): ... adds (name, seconds) to BAKE_TIMES."""
+    def __init__(self, name):
+        self.name = name
+
+    def __enter__(self):
+        self.t = time.perf_counter()
+
+    def __exit__(self, *exc):
+        BAKE_TIMES.append((self.name, time.perf_counter() - self.t))
 
 
 def light_factor(l, vis):
@@ -3902,6 +4233,8 @@ AO_DIRS.append(((0.0, 0.0, 1.0), 1.0))
 def occlusion(solids, p, n):
     """0 (open) .. 1 (enclosed): the weighted share of AO_DIRS blocked
     within AO_DIST of p (the near sample counts fully, the far one half)."""
+    if BAKE_PREVIEW:
+        return 0.0
     t, b = basis(n)
     tot = hit = 0.0
     for (u, v, w), wt in AO_DIRS:
@@ -4245,7 +4578,10 @@ class NightLight:
     def lamp_vis(self, i, p, n):
         """Whether point p (normal n) sees lamp i: nothing solid on the
         way (but the lamp's own pole)."""
-        key = (i, p)
+        key = (i, p, n)  # (n too: it moves the ray's start; by p alone the
+        # first normal seen there won, so the result hung on the order)
+        if BAKE_PREVIEW:
+            return True
         if key in self.cache:
             return self.cache[key]
         x, z = self.lamps[i]
@@ -4408,7 +4744,7 @@ class Shadows:
 
     def __init__(self, lv):
         self.to_sun = sun(root_dir())[0]
-        self.casters = lv.casters
+        self.casters = [] if BAKE_PREVIEW else lv.casters
         self.grid = {}
         L = self.to_sun
         for k, (pts, *_) in enumerate(self.casters):
@@ -4426,7 +4762,7 @@ class Shadows:
         # (ground_shadow_decals): the ground's overlays and dark tiles
         # leave them out
         self.ground_skip = set()
-        self.stats = dict(receivers=0, split=0, pieces=0, shadowed=0)
+        self.stats = dict(receivers=0, split=0, pieces=0, shadowed=0, overlays=0)
 
     def near(self, pts):
         i0 = int(math.floor(min(q[0] for q in pts) / SHADOW_CELL))
@@ -4694,7 +5030,7 @@ def shadow_split(mesh, shadows, soft=False):
             per = sum(math.dist(q[i], q[(i + 1) % len(q)]) for i in range(len(q)))
             if area2 >= 2e-4 * per:  # not a sliver (under 0.1 mm across)
                 mesh.overlays.append((q, poly[4] * v, n))
-    shadows.stats['overlays'] = shadows.stats.get('overlays', 0) + len(mesh.overlays)
+    shadows.stats['overlays'] += len(mesh.overlays)
 
 
 def subtract2d(A, P):
@@ -5094,9 +5430,8 @@ def chunk_pvs(lv, chunk_keys):
                 if cx0 <= f[0] <= cx1 and cz0 <= f[2] <= cz1:
                     top = max(top, f[1])
             ceils.append(min(255, int(math.ceil(top + PVS_AIR))))
-    rows = pvs_solve(cw, chh, size, x0, z0, fog_max, occ, ceils, chunk_keys)
-    rows_hi = pvs_solve(cw, chh, size, x0, z0, fog_max, occ,
-                        [c + PVS_HI for c in ceils], chunk_keys)
+    rows, rows_hi = pvs_solve(cw, chh, size, x0, z0, fog_max, occ,
+                              [ceils, [c + PVS_HI for c in ceils]], chunk_keys)
     return rows, rows_hi, ceils, cw, chh
 
 
@@ -5118,7 +5453,23 @@ def under_open(lv, tubes, p):
         x0, z0, x1, z1 = pit['rect']
         if x0 < p[0] < x1 and z0 < p[2] < z1 and p[1] > pit['floor']:
             return True
-    return chan_air(lv, p) or in_tube(tubes, p)
+    return chan_air(lv, p) or in_tube(tubes.near(p), p)
+
+
+class TubeGrid:
+    """The tunnels' colliders by 4 m cell (as Solids: a collider's box
+    holds all of it), for under_open's rays."""
+    CELL = 4.0
+
+    def __init__(self, tubes):
+        self.grid = {}
+        for c in tubes:
+            for j in range(int(math.floor(c['z0'] / self.CELL)), int(math.floor(c['z1'] / self.CELL)) + 1):
+                for i in range(int(math.floor(c['x0'] / self.CELL)), int(math.floor(c['x1'] / self.CELL)) + 1):
+                    self.grid.setdefault((i, j), []).append(c)
+
+    def near(self, p):
+        return self.grid.get((int(math.floor(p[0] / self.CELL)), int(math.floor(p[2] / self.CELL))), ())
 
 
 CHAN_AIR_CELL = 0.5  # m: chan_air's cells
@@ -5130,8 +5481,10 @@ def chan_air(lv, p):
     cell's corners within the rim: a little more open, never less)."""
     if not lv.channels:
         return False
-    cache = lv.__dict__.setdefault('_chan_air', {})
-    key = (int(math.floor(p[0] / CHAN_AIR_CELL)), int(math.floor(p[2] / CHAN_AIR_CELL)))
+    cache = lv.__dict__.get('_chan_air')
+    if cache is None:
+        cache = lv._chan_air = {}
+    key = (math.floor(p[0] / CHAN_AIR_CELL), math.floor(p[2] / CHAN_AIR_CELL))
     low = cache.get(key, False)
     if low is False:
         low = None
@@ -5162,9 +5515,14 @@ def under_ray(lv, tubes, a, b, fog):
     if d > fog:
         return True  # too far to see: left in (the fog culls it)
     n = max(1, int(math.ceil(d / PVS_UNDER_STEP)))
+    a0, a1, a2 = a
+    e0, e1, e2 = b[0] - a0, b[1] - a1, b[2] - a2
     for k in range(1, n):
         f = k / n
-        if not under_open(lv, tubes, tuple(a[i] + (b[i] - a[i]) * f for i in range(3))):
+        y = a1 + e1 * f
+        if y >= 0.0:
+            continue  # (above the ground: open, under_open)
+        if not under_open(lv, tubes, (a0 + e0 * f, y, a2 + e2 * f)):
             return False
     return True
 
@@ -5206,6 +5564,7 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
              (c['kind'] == COL_SWEEP and c['sweep'].flags & SWEEP_UNDER)]
     fog = max([lv.fog[1]] + [z[5] for z in lv.zones]) * PVS_FOV_K
     x0, z0, size = lv.bounds[0], lv.bounds[1], PVS_CELL
+    tube_list, tubes = tubes, TubeGrid(tubes)
     # each tunnel chunk: points just inside its wall (rings every 2 m)
     targets, pieces = {}, {}
     for ci in under:
@@ -5233,10 +5592,32 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
         pieces.setdefault(key, []).append((ci, t0, t1))
     sphere = {ci: (chunks[ci][0], chunks[ci][1]) for ci in range(len(chunks))}
     mouths = [(E, D, r, pit, mouth_disc(E, D, r), pp, tm) for E, D, r, pit, pp, tm in lv.mouths]
+    # The cache's key for all below (with each cell's eyes): what the rays
+    # read. Tunnel chunks by their grid keys (their numbers move when a
+    # chunk is added above ground).
+    key_ci = {chunk_keys[ci][0]: ci for ci in under}
+
+    def plain(d):  # (a pipe's, a pit's dict without its meshes, at any depth)
+        return {k: plain(v) if type(v) is dict else v for k, v in d.items()
+                if k not in ('mesh', 'meshes')}
+    td = hashlib.sha256(canon(
+        'under', x0, z0, size, pw, ph, fog, tube_list, lv.pits and [plain(pt) for pt in lv.pits],
+        lv.channels, lv.holes, [plain(pp) for pp in lv.pipes], [plain(t) for t in lv.tunnels],
+        [(E, D, r, plain(pit), plain(pp), tm) for E, D, r, pit, pp, tm in lv.mouths],
+        sorted((chunk_keys[ci][0], targets[ci]) for ci in under),
+        [(chunk_keys[ci][0], by_chunk[chunk_keys[ci][0]][0][0].span) for ci in under],
+        [(i, end, next((k for k, q in enumerate(lv.pipes) if q is lv.joints[(id(pp), end)][0]), -1),
+          lv.joints[(id(pp), end)][1])
+         for i, pp in enumerate(lv.pipes) for end in (0, 1) if (id(pp), end) in lv.joints]
+    ).encode()).hexdigest()
+
     # what each mouth sees of the tunnels
-    from_mouth = [{ci for ci in under if any(under_ray(lv, tubes, d, q, fog)
-                                             for d in mo[4] for q in targets[ci])}
-                  for mo in mouths]
+    def mouth_sees(mo):
+        return sorted(chunk_keys[ci][0] for ci in under
+                      if any(under_ray(lv, tubes, d, q, fog) for d in mo[4] for q in targets[ci]))
+    with stage_timer('under pvs: mouths'):
+        from_mouth = [{key_ci[k] for k in ks} for ks in cached_map(
+            'under-mouth', mouth_sees, mouths, [f"{td}|{mi}" for mi in range(len(mouths))])]
     # Each mouth's tunnel: its pipes from the mouth on, joined end to end
     # (lined up: one axis), as (pipe, start along the tunnel, reversed);
     # its length; and the mouth at its other end (None: capped).
@@ -5293,15 +5674,19 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
             if nb < 1e-9:
                 return 0.0
             B = [x / nb for x in B]
-            vox = S.tube_voxels()
+            get, fl = S.tube_voxels().get, math.floor
             best, k, st = 0.0, 1, 0.2
+            # (the hot loop: dp + B * st * k as written out before, step by step)
+            d0, d1, d2 = dp
+            b0, b1, b2 = B[0] * st, B[1] * st, B[2] * st
             while k * st < fog:
-                q = (dp[0] + B[0] * st * k, dp[1] + B[1] * st * k, dp[2] + B[2] * st * k)
-                sq = vox.get((int(math.floor(q[0] * 4.0)), int(math.floor(q[1] * 4.0)),
-                              int(math.floor(q[2] * 4.0))))
+                sq = get((fl((d0 + b0 * k) * 4.0), fl((d1 + b1 * k) * 4.0), fl((d2 + b2 * k) * 4.0)))
                 if sq is None:
                     break
-                best = max(best, total - sq if flip else sq)
+                if flip:
+                    sq = total - sq
+                if sq > best:
+                    best = sq
                 k += 1
             return best
         A = [e[i] - E[i] for i in range(3)]
@@ -5367,47 +5752,60 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
             chan_ok[key] = math.dist(e, mo[0]) <= fog and any(ray(d) for d in mo[4])
         return chan_ok[key]
 
-    def seen_by(eyes, cx0, cz0):
-        """The tunnel chunks eyes (above the ground, down in a pit or in a
-        channel) see through the mouths."""
-        seen = set()
+    def mouth_reach(eyes, cx0, cz0, mi):
+        """How far along mouth mi's tunnel eyes (above the ground, down in
+        a pit or in a channel) see through it (with a margin), or None.
+        (The dear part of seen_by: cached.)"""
+        E, D, r, pit, _, pp, tm = mouths[mi]
         if not eyes:
-            return seen
-        for mi, (E, D, r, pit, _, pp, tm) in enumerate(mouths):
-            via = chan_mouth[mi]
-            corners = [(cx0, cz0), (cx0 + size, cz0), (cx0, cz0 + size), (cx0 + size, cz0 + size)]
-            if all((x - E[0]) * D[0] + (z - E[2]) * D[2] >= 0.0 for x, z in corners) and \
-                    not any(e[1] < 0 for e in eyes):
-                continue  # behind the mouth: it faces away
-            px0, pz0, px1, pz1 = pit['rect']
-            pad = PVS_UNDER_PAD
-            total = chains[mi][1]
-            best = None  # the furthest reached along the tunnel
-            chan_seen = False  # (any of it through a channel: sampled coarser)
-            for e in eyes:
-                if math.dist(e, E) > fog:
-                    best = total
-                    break
-                if (e[0] - E[0]) * D[0] + (e[2] - E[2]) * D[2] + (e[1] - E[1]) * D[1] >= 0.0:
-                    continue
-                for dp in grids[mi]:
-                    if e[1] >= 0.0:
-                        f = e[1] / (e[1] - dp[1])
-                        x, z = e[0] + (dp[0] - e[0]) * f, e[2] + (dp[2] - e[2]) * f
-                        if not (px0 - pad < x < px1 + pad and pz0 - pad < z < pz1 + pad):
-                            if not (via and chan_air(lv, (x, -0.01, z)) and through_channel(e, mi)):
-                                continue
-                            chan_seen = True
-                    elif not (px0 < e[0] < px1 and pz0 < e[2] < pz1):
-                        if not (via and through_channel(e, mi)):
+            return None
+        via = chan_mouth[mi]
+        corners = [(cx0, cz0), (cx0 + size, cz0), (cx0, cz0 + size), (cx0 + size, cz0 + size)]
+        if all((x - E[0]) * D[0] + (z - E[2]) * D[2] >= 0.0 for x, z in corners) and \
+                not any(e[1] < 0 for e in eyes):
+            return None  # behind the mouth: it faces away
+        px0, pz0, px1, pz1 = pit['rect']
+        pad = PVS_UNDER_PAD
+        total = chains[mi][1]
+        best = None  # the furthest reached along the tunnel
+        chan_seen = False  # (any of it through a channel: sampled coarser)
+        for e in eyes:
+            if math.dist(e, E) > fog:
+                best = total
+                break
+            if (e[0] - E[0]) * D[0] + (e[2] - E[2]) * D[2] + (e[1] - E[1]) * D[1] >= 0.0:
+                continue
+            for dp in grids[mi]:
+                if e[1] >= 0.0:
+                    f = e[1] / (e[1] - dp[1])
+                    x, z = e[0] + (dp[0] - e[0]) * f, e[2] + (dp[2] - e[2]) * f
+                    if not (px0 - pad < x < px1 + pad and pz0 - pad < z < pz1 + pad):
+                        if not (via and chan_air(lv, (x, -0.01, z)) and through_channel(e, mi)):
                             continue
                         chan_seen = True
-                    got = reach(e, mi, dp)
-                    if best is None or got > best:
-                        best = got
+                elif not (px0 < e[0] < px1 and pz0 < e[2] < pz1):
+                    if not (via and through_channel(e, mi)):
+                        continue
+                    chan_seen = True
+                got = reach(e, mi, dp)
+                if best is None or got > best:
+                    best = got
+                    if best >= total:
+                        break
+            if best is not None and best >= total:
+                break  # (the whole tunnel: no ray sees further)
+        if best is None:
+            return None
+        return min(total, best + (CHAN_REACH_PAD if chan_seen else 1.0))  # a margin
+
+    def seen_by(reached):
+        """The tunnel chunks seen as far along each mouth's tunnel as
+        mouth_reach found, and beyond its far end."""
+        seen = set()
+        for mi, best in enumerate(reached):
             if best is None:
                 continue
-            best = min(total, best + (CHAN_REACH_PAD if chan_seen else 1.0))  # a margin
+            total = chains[mi][1]
             for spp, off, flip in chains[mi][0]:
                 if 'sweep' in spp:
                     L, key = spp['sweep'].length, id(spp['sweep'])
@@ -5424,47 +5822,61 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
 
     pit_rows = {}  # cell -> the row for an eye down in a pit there
 
+    def cell_eyes(cell, hi):
+        """An above-ground cell's eyes, and those down in a pit there."""
+        i, j = cell % pw, cell // pw
+        cx0, cz0 = x0 + i * size, z0 + j * size
+        lo, top = (ceils[cell], ceils[cell] + PVS_HI) if hi else (0.3, ceils[cell])
+        nh = max(1, int(math.ceil((top - lo) / 1.5)))
+        hs = [lo + (top - lo) * k / nh for k in range(nh + 1)]
+        eyes = [(cx0 + size * a / 4, y, cz0 + size * b / 4)
+                for a in range(5) for b in range(5) for y in hs]
+        pit_eyes = []
+        if not hi:
+            for pit in lv.pits:  # eyes down in a pit (not in what lines it)
+                px0, pz0, px1, pz1 = pit['rect']
+                ax0, ax1 = max(px0, cx0), min(px1, cx0 + size)
+                az0, az1 = max(pz0, cz0), min(pz1, cz0 + size)
+                if ax0 < ax1 and az0 < az1:
+                    fl = pit['floor']
+                    pit_eyes += [q for q in
+                                 ((ax0 + (ax1 - ax0) * a / 4, y, az0 + (az1 - az0) * b / 4)
+                                  for a in range(5) for b in range(5)
+                                  for y in (fl + 0.3, fl + 1.5, fl * 0.6, fl * 0.3, -0.3, -0.02))
+                                 if not solids.solid(*q)]
+        if lv.channels and not hi:
+            # eyes down in a channel (its air, over its surface)
+            for a in range(5):
+                for b in range(5):
+                    x, z = cx0 + size * a / 4, cz0 + size * b / 4
+                    for S in lv.channels:
+                        fr = S.frame(x, z) if S.hole(x, z) else None
+                        if fr is None:
+                            continue
+                        pr = S.prof(fr[0])
+                        k = 0 if fr[1] >= 0 else 1
+                        g = S.chan_height(pr, k, abs(fr[1]))
+                        for f in (0.0, 0.25, 0.5, 0.75, 1.0):
+                            y = g + 0.3 + (-0.02 - g - 0.3) * f
+                            if y < 0.0 and not S.solid((x, y, z)):
+                                eyes.append((x, y, z))
+        return cx0, cz0, eyes, pit_eyes
+
     def above_rows(src, hi):
+        cells = [cell_eyes(cell, hi) for cell in range(len(src))]
+        with stage_timer('under pvs: cells above' + (' (high)' if hi else '')):
+            nm = len(mouths)
+            reached = cached_split_map(
+                'under-above',
+                lambda c: [(2, mi) for mi in range(nm)] + ([(3, mi) for mi in range(nm)] if c[3] else []),
+                lambda c, part: mouth_reach(c[part[0]], c[0], c[1], part[1]),
+                lambda c, res: (res[:nm], res[nm:] if c[3] else None),
+                cells, [f"{td}|{canon(c)}" for c in cells])
         out = []
         for cell, row in enumerate(src):
             row = bytearray(row)
-            i, j = cell % pw, cell // pw
-            cx0, cz0 = x0 + i * size, z0 + j * size
-            lo, top = (ceils[cell], ceils[cell] + PVS_HI) if hi else (0.3, ceils[cell])
-            nh = max(1, int(math.ceil((top - lo) / 1.5)))
-            hs = [lo + (top - lo) * k / nh for k in range(nh + 1)]
-            eyes = [(cx0 + size * a / 4, y, cz0 + size * b / 4)
-                    for a in range(5) for b in range(5) for y in hs]
-            pit_eyes = []
-            if not hi:
-                for pit in lv.pits:  # eyes down in a pit (not in what lines it)
-                    px0, pz0, px1, pz1 = pit['rect']
-                    ax0, ax1 = max(px0, cx0), min(px1, cx0 + size)
-                    az0, az1 = max(pz0, cz0), min(pz1, cz0 + size)
-                    if ax0 < ax1 and az0 < az1:
-                        fl = pit['floor']
-                        pit_eyes += [q for q in
-                                     ((ax0 + (ax1 - ax0) * a / 4, y, az0 + (az1 - az0) * b / 4)
-                                      for a in range(5) for b in range(5)
-                                      for y in (fl + 0.3, fl + 1.5, fl * 0.6, fl * 0.3, -0.3, -0.02))
-                                     if not solids.solid(*q)]
-            if lv.channels and not hi:
-                # eyes down in a channel (its air, over its surface)
-                for a in range(5):
-                    for b in range(5):
-                        x, z = cx0 + size * a / 4, cz0 + size * b / 4
-                        for S in lv.channels:
-                            fr = S.frame(x, z) if S.hole(x, z) else None
-                            if fr is None:
-                                continue
-                            pr = S.prof(fr[0])
-                            k = 0 if fr[1] >= 0 else 1
-                            g = S.chan_height(pr, k, abs(fr[1]))
-                            for f in (0.0, 0.25, 0.5, 0.75, 1.0):
-                                y = g + 0.3 + (-0.02 - g - 0.3) * f
-                                if y < 0.0 and not S.solid((x, y, z)):
-                                    eyes.append((x, y, z))
-            seen = seen_by(eyes, cx0, cz0)
+            r_eyes, r_pit = reached[cell]
+            seen = seen_by(r_eyes)
             # (beyond a tunnel's far end: what's seen from there, any chunk)
             extra = {ci for ci in seen if ci not in under}
             seen = {ci for ci in seen if ci in under}
@@ -5472,8 +5884,8 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
                 set_bit(row, ci, ci in seen)
             for ci in extra:
                 set_bit(row, ci, True)
-            if pit_eyes:
-                pseen = seen_by(pit_eyes, cx0, cz0) | seen | extra
+            if r_pit is not None:
+                pseen = seen_by(r_pit) | seen | extra
                 prow = bytearray(row)
                 for ci in pseen:
                     set_bit(prow, ci, True)
@@ -5499,14 +5911,33 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
     index = [255] * (pw * ph)
     under_rows = []
     stride = (len(chunks) + 7) // 8
-    for cell in sorted(eyes_at):
+    def under_sees(eyes, part):
+        """Underground eyes: whether they see tunnel chunk ci ('ci', ci),
+        or those of them that see out of mouth mi ('mo', mi)."""
+        kind, n = part
+        if kind == 'ci':
+            return any(under_ray(lv, tubes, e, q, fog) for e in eyes for q in targets[n])
+        return [k for k, e in enumerate(eyes)
+                if any(under_ray(lv, tubes, e, d, fog) for d in mouths[n][4])]
+
+    def under_join(eyes, res):
+        """(the tunnel chunks seen (grid keys), per mouth the eyes seeing out)"""
+        return (sorted(chunk_keys[ci][0] for ci, r in zip(under, res) if r),
+                res[len(under):])
+    under_cells = sorted(eyes_at)
+    with stage_timer('under pvs: cells below'):
+        below = cached_split_map(
+            'under-below', lambda eyes: [('ci', ci) for ci in under] +
+            [('mo', mi) for mi in range(len(mouths))], under_sees, under_join,
+            [eyes_at[c] for c in under_cells],
+            [f"{td}|{c}|{canon(eyes_at[c])}" for c in under_cells])
+    for cell, (sees, outs) in zip(under_cells, below):
         eyes = eyes_at[cell]
         row = bytearray(stride)
-        for ci in under:
-            if any(under_ray(lv, tubes, e, q, fog) for e in eyes for q in targets[ci]):
-                set_bit(row, ci, True)
+        for k in sees:
+            set_bit(row, key_ci[k], True)
         for mi, (E, D, r, pit, disc, _, _) in enumerate(mouths):
-            through = [e for e in eyes if any(under_ray(lv, tubes, e, d, fog) for d in disc)]
+            through = [eyes[k] for k in outs[mi]]
             if not through:
                 continue
             # what's beyond: what the pit's cell sees, in the cone
@@ -5557,30 +5988,64 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
     return rows, rows_hi, under_rows, index, pit_index
 
 
-def pvs_solve(cw, chh, size, x0, z0, fog_max, occ, ceils, chunk_keys):
-    """tools/pvs.c on one set of ceilings: a row of chunk bits per cell."""
-    lines = [f"{cw} {chh} {size!r} {x0!r} {z0!r} {PVS_STEP!r} {fog_max * PVS_FOV_K!r}",
-             str(len(occ))]
-    lines += [" ".join(repr(float(v)) for v in o) for o in occ]
-    lines.append(" ".join(repr(float(c)) for c in ceils))
-    lines.append(str(len(chunk_keys)))
+def pvs_solve(cw, chh, size, x0, z0, fog_max, occ, ceil_sets, chunk_keys):
+    """tools/pvs.c on each set of ceilings: per set, a row of chunk bits
+    per cell. Cached under its input; the grid cut in bands of rows,
+    solved BAKE_JOBS at a time."""
+    head = [f"{cw} {chh} {size!r} {x0!r} {z0!r} {PVS_STEP!r} {fog_max * PVS_FOV_K!r}",
+            str(len(occ))]
+    head += [" ".join(repr(float(v)) for v in o) for o in occ]
+    tail = [str(len(chunk_keys))]
     for _, boxes in chunk_keys:
-        lines.append(str(len(boxes)))
-        lines += [" ".join(repr(float(v)) for v in b) for b in boxes]
+        tail.append(str(len(boxes)))
+        tail += [" ".join(repr(float(v)) for v in b) for b in boxes]
+    texts = ["\n".join(head + [" ".join(repr(float(c)) for c in ceils)] + tail) + "\n"
+             for ceils in ceil_sets]
+    keys = [cache_key('pvs', t) for t in texts]
+    out = [cache_get('pvs', k) for k in keys]
+    todo = [i for i, v in enumerate(out) if v is None]
+    if not todo:
+        return out
     tool = os.environ.get('PVS_TOOL') or os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'build', 'tools', 'pvs')
     if not os.path.exists(tool) and os.path.exists(tool + '.exe'):
         tool += '.exe'
     if not os.path.exists(tool):
         raise LevelError(f"no PVS solver at {tool}: build it with make (tools/pvs.c)")
-    res = subprocess.run([tool], input="\n".join(lines) + "\n", capture_output=True,
-                         text=True, check=False)
-    if res.returncode != 0:
-        raise LevelError(f"PVS solver failed: {res.stderr.strip()}")
-    rows = [bytes.fromhex(r) for r in res.stdout.split()]
-    if len(rows) != cw * chh:
-        raise LevelError("PVS solver: wrong output")
-    return rows
+    import concurrent.futures
+    import tempfile
+    jobs = bake_jobs()
+    n = max(1, min(chh, 3 * jobs if jobs > 1 else 1))  # (bands: rows cost unevenly)
+    bounds = [chh * k // n for k in range(n + 1)]
+    paths = {}
+    try:
+        for i in todo:
+            fd, paths[i] = tempfile.mkstemp(suffix='.pvs')
+            with os.fdopen(fd, 'w') as f:
+                f.write(texts[i])
+
+        def solve(task):  # (pvs J0 J1: the rows of cells J0..J1-1)
+            i, k = task
+            with open(paths[i]) as fin:
+                return subprocess.run([tool, str(bounds[k]), str(bounds[k + 1])], stdin=fin,
+                                      capture_output=True, text=True, check=False)
+        tasks = [(i, k) for i in todo for k in range(n)]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
+            res = list(ex.map(solve, tasks))
+    finally:
+        for path in paths.values():
+            os.remove(path)
+    for i in todo:
+        out[i] = []
+    for (i, _), r in zip(tasks, res):
+        if r.returncode != 0:
+            raise LevelError(f"PVS solver failed: {r.stderr.strip()}")
+        out[i] += [bytes.fromhex(x) for x in r.stdout.split()]
+    for i in todo:
+        if len(out[i]) != cw * chh:
+            raise LevelError("PVS solver: wrong output")
+        cache_put('pvs', keys[i], out[i])
+    return out
 
 
 
@@ -5946,6 +6411,219 @@ def backdrop_colours(lv):
     return day, nig
 
 
+def write_png(path, w, h, rows):
+    """An 8-bit RGB PNG: rows of w (r, g, b)."""
+    raw = b''.join(b'\0' + bytes(v for px in row for v in px) for row in rows)
+
+    def chunk(t, d):
+        return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    with open(path, 'wb') as f:
+        f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) +
+                chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
+
+
+def topdown_png(tris, rect, mpp, path):
+    """The level from straight above, orthographic: rect (x0, z0, x1, z1)
+    at mpp m a pixel, north up, each pixel the highest upward-facing
+    triangle's baked day colour there (its corners' mean)."""
+    x0, z0, x1, z1 = rect
+    w, h = max(1, int(round((x1 - x0) / mpp))), max(1, int(round((z1 - z0) / mpp)))
+    top = [-1e30] * (w * h)
+    img = [(40, 44, 52)] * (w * h)
+    for t in tris:
+        (a, b, c), col = t[0], t[1]
+        if t[2] is not None:
+            col = tuple(sum(v[i] for v in t[2]) // 3 for i in range(3))
+        if len(t) > 3 and t[3] is not None:  # textured: the palette, shaded (tri_texture)
+            base = TEXINFO[t[3]][3]
+            k = lum(col) / max(1e-6, lum(base))
+            col = tuple(v * k for v in base)
+        # upward-facing only (x east, z south: seen from +y)
+        nx = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1])
+        ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])
+        nz = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        if ny <= 1e-9:
+            continue
+        # pixel coordinates
+        P = [((q[0] - x0) / mpp, (q[2] - z0) / mpp, q[1]) for q in (a, b, c)]
+        i0 = max(0, int(math.floor(min(p[0] for p in P))))
+        i1 = min(w - 1, int(math.ceil(max(p[0] for p in P))))
+        j0 = max(0, int(math.floor(min(p[1] for p in P))))
+        j1 = min(h - 1, int(math.ceil(max(p[1] for p in P))))
+        if i0 > i1 or j0 > j1:
+            continue
+        (ax, az, ay), (bx, bz, by), (cx, cz, cy) = P
+        den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+        if abs(den) < 1e-12:
+            continue
+        shade = 0.75 + 0.25 * ny / math.sqrt(nx * nx + ny * ny + nz * nz)
+        rgb = tuple(min(255, int(v * shade)) for v in col)
+        for j in range(j0, j1 + 1):
+            pz = j + 0.5
+            for i in range(i0, i1 + 1):
+                px = i + 0.5
+                l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / den
+                l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / den
+                l3 = 1.0 - l1 - l2
+                if l1 < -1e-6 or l2 < -1e-6 or l3 < -1e-6:
+                    continue
+                y = l1 * ay + l2 * by + l3 * cy
+                k = j * w + i
+                if y > top[k]:
+                    top[k] = y
+                    img[k] = rgb
+    write_png(path, w, h, [img[j * w:(j + 1) * w] for j in range(h)])
+
+
+MESH_BAKED = ('polys', 'overlays', 'soft_shadow', 'shadowed', 'baked', 'lit', 'night')
+
+
+def bake_meshes(lv, by_chunk, shadows, ao_solids, nlight):
+    """For every chunk's meshes (and far versions, and the ground): the
+    sun's shadows (shadow_split; a tunnel's own light instead,
+    under_bake), then bake (occlusion, tint, wear), then night_mesh and
+    light_mesh, in that order over the chunks as one pass each would.
+    Done in jobs, a chunk each (chunks sharing a mesh: one job), in
+    parallel and cached: a job's key is its meshes as they are now and
+    everything round them those stages read (casters whose shadows reach
+    them, colliders, holes, channels, segments and lamps within a lamp's
+    range and a solids cell, the tunnels' lights). Each mesh gets the
+    attributes MESH_BAKED; the shadows their dark ground tiles (in the
+    same order as one pass) and stats."""
+    entries = [(key, k, m, far) for key in sorted(by_chunk)
+               for k, (m, far) in enumerate(by_chunk[key])]
+
+    def meshes_of(e):
+        _, _, m, far = e
+        out = [m]
+        if far is not None:
+            out.append(far)
+        if getattr(m, 'far2', None) is not None:
+            out.append(m.far2)
+        return out
+    # jobs: a chunk's entries, joined with any other sharing a mesh
+    parent = list(range(len(entries)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    owner, first_of_key = {}, {}
+    for ei, e in enumerate(entries):
+        if e[0] in first_of_key:
+            parent[find(ei)] = find(first_of_key[e[0]])
+        else:
+            first_of_key[e[0]] = ei
+        for mm in meshes_of(e):
+            if id(mm) in owner:
+                parent[find(ei)] = find(owner[id(mm)])
+            else:
+                owner[id(mm)] = ei
+    jobs = {}
+    for ei in range(len(entries)):
+        jobs.setdefault(find(ei), []).append(ei)
+    jobs = sorted(jobs.values())
+
+    def distinct(job):
+        seen, out = set(), []
+        for ei in job:
+            for mm in meshes_of(entries[ei]):
+                if id(mm) not in seen:
+                    seen.add(id(mm))
+                    out.append(mm)
+        return out
+
+    def run(job):
+        st0 = dict(shadows.stats)
+        meshes = distinct(job)
+        before = [set(vars(mm)) for mm in meshes]
+        dark = []
+        for ei in job:
+            key, _, m, far = entries[ei]
+            n0 = len(shadows.dark_tiles)
+            if getattr(m, 'under', False):
+                under_bake(lv, m, key)  # its light, not the sun's
+                if far is not None and far is not m:
+                    under_bake(lv, far, key)
+                continue
+            shadow_split(m, shadows)
+            if far is not None:
+                shadow_split(far, shadows, soft=far is not m)
+            if getattr(m, 'far2', None) is not None:
+                shadow_split(m.far2, shadows, soft=True)
+            dark += [(ei, t) for t in shadows.dark_tiles[n0:]]
+        for ei in job:
+            key, k, m, far = entries[ei]
+            if getattr(m, 'floor', False):
+                continue  # ground tiles stay as they are
+            if far is not None and far is not m:
+                bake(lv, far, (key, k), ao_solids, detail=0.0, band=False)  # far: flat
+            if getattr(m, 'far2', None) is not None:
+                bake(lv, m.far2, (key, k), ao_solids, detail=0.0, band=False)
+            bake(lv, m, (key, k), ao_solids)
+        # Chunk meshes (and their far versions, and the ground) are drawn
+        # prelit; shared props are turned per instance, so lit at run time.
+        for ei in job:
+            _, _, m, far = entries[ei]
+            night_mesh(m, nlight)
+            light_mesh(m, shadows)
+            if far is not None:
+                night_mesh(far, nlight)
+                light_mesh(far, shadows)
+            if getattr(m, 'far2', None) is not None:
+                night_mesh(m.far2, nlight)
+                light_mesh(m.far2, shadows)
+        for mm, b in zip(meshes, before):
+            new = set(vars(mm)) - b - set(MESH_BAKED)
+            if new:
+                raise RuntimeError(f"bake_meshes: a stage set {sorted(new)}: add it to MESH_BAKED")
+        return ([{a: getattr(mm, a) for a in MESH_BAKED if hasattr(mm, a)} for mm in meshes],
+                dark, {k: v - st0.get(k, 0) for k, v in shadows.stats.items()
+                       if v != st0.get(k, 0)})  # (only what this job added)
+
+    M = nlight.nt['lamp_range'] + 2 * Solids.CELL  # reach of what a stage reads
+    if BAKE_PREVIEW:
+        M = 2 * Solids.CELL
+
+    def key_of(job):
+        meshes = distinct(job)
+        pts = [q for mm in meshes for poly in mm.polys for q in poly[0]] or [(0.0, 0.0, 0.0)]
+        x0, x1 = min(q[0] for q in pts), max(q[0] for q in pts)
+        z0, z1 = min(q[2] for q in pts), max(q[2] for q in pts)
+
+        def near(bx0, bz0, bx1, bz1, m):
+            return bx0 < x1 + m and x0 - m < bx1 and bz0 < z1 + m and z0 - m < bz1
+        lay = [(entries[ei][0], entries[ei][1],
+                [next(i for i, mm in enumerate(meshes) if mm is x) for x in meshes_of(entries[ei])],
+                entries[ei][3] is None, entries[ei][3] is entries[ei][2]) for ei in job]
+        cols = [c for c in lv.cols if near(c['x0'], c['z0'], c['x1'], c['z1'], M)]
+        segs = [sg[:3] for sg in lv.segs if near(min(sg[0][0], sg[1][0]), min(sg[0][2], sg[1][2]),
+                                                 max(sg[0][0], sg[1][0]), max(sg[0][2], sg[1][2]), M)]
+        holes = [h for h in lv.holes if near(*h[:4], M)]
+        chans = [S for S in lv.channels if near(*S.bbox, M)]
+        lamps = [lp for lp in lv.lamps if near(lp[0], lp[1], lp[0], lp[1], M)]
+        casters = [(shadows.casters[k][:2], k in shadows.ground_skip)
+                   for k in shadows.near([(x0 - 0.1, 0, z0 - 0.1), (x1 + 0.1, 0, z1 + 0.1)])]
+        under = any(getattr(mm, 'under', False) for mm in meshes)
+        return canon(lay, meshes, cols, segs, holes, chans, lamps, casters,
+                     lv.glows if under else None)
+    with stage_timer('meshes: keys'):
+        keys = [key_of(job) for job in jobs]
+    with stage_timer('meshes: shadows, AO, light'):
+        res = cached_map('meshes', run, jobs, keys)
+    dark = []
+    for job, (attrs, dk, stats) in zip(jobs, res):
+        for mm, a in zip(distinct(job), attrs):
+            for k, v in a.items():
+                setattr(mm, k, v)
+        dark += dk
+        for k, v in stats.items():
+            shadows.stats[k] = shadows.stats.get(k, 0) + v
+    dark.sort(key=lambda d: d[0])  # (stable: in each entry's own order)
+    shadows.dark_tiles += [t for _, t in dark]
+
+
 def emit_level(lv, out, mesh_names):
     p = 'k_' + ident(lv.name)
     x0, z0, x1, z1 = lv.bounds
@@ -6124,44 +6802,14 @@ def emit_level(lv, out, mesh_names):
             q = tuple(top[i] + (bottom[i] - top[i]) * f for i in range(3))
             if point_vis(shadows, q, shadows.to_sun) < 0.5:
                 raise LevelError(f"line {line}: shaft: no sun at {tuple(round(v, 1) for v in q)}")
-    for key in sorted(by_chunk):
-        for m, far in by_chunk[key]:
-            if getattr(m, 'under', False):
-                under_bake(lv, m, key)  # its light, not the sun's
-                if far is not None and far is not m:
-                    under_bake(lv, far, key)
-                continue
-            shadow_split(m, shadows)
-            if far is not None:
-                shadow_split(far, shadows, soft=far is not m)
-            if getattr(m, 'far2', None) is not None:
-                shadow_split(m.far2, shadows, soft=True)
-    lv.stats.update({'shadow_' + k: v for k, v in shadows.stats.items()})
-    # Bake vertex colours into every level mesh (near and far versions).
+    # Each chunk's meshes, in jobs (parallel, cached: bake_meshes): their
+    # shadows, then their colours (occlusion, tint, wear; a tunnel's
+    # own), then the night and the sun.
     lv.near_index()
-    for key in sorted(by_chunk):
-        for k, (m, far) in enumerate(by_chunk[key]):
-            if getattr(m, 'floor', False):
-                continue  # ground tiles stay as they are
-            if far is not None and far is not m:
-                bake(lv, far, (key, k), ao_solids, detail=0.0, band=False)  # far: flat
-            if getattr(m, 'far2', None) is not None:
-                bake(lv, m.far2, (key, k), ao_solids, detail=0.0, band=False)
-            bake(lv, m, (key, k), ao_solids)
+    bake_meshes(lv, by_chunk, shadows, ao_solids, nlight)
+    lv.stats.update({'shadow_' + k: v for k, v in shadows.stats.items()})
     for name, m in sorted(lv.shared.items()):
         bake(lv, m, name, solids, prop=True)
-    # Chunk meshes (and their far versions, and the ground) are drawn
-    # prelit; shared props are turned per instance, so lit at run time.
-    for key in sorted(by_chunk):
-        for m, far in by_chunk[key]:
-            night_mesh(m, nlight)
-            light_mesh(m, shadows)
-            if far is not None:
-                night_mesh(far, nlight)
-                light_mesh(far, shadows)
-            if getattr(m, 'far2', None) is not None:
-                night_mesh(m.far2, nlight)
-                light_mesh(m.far2, shadows)
     decal_rows = []
     for d in lv.decals:
         c, u, v, n = d['c'], d['u'], d['v'], d['n']
@@ -6235,6 +6883,7 @@ def emit_level(lv, out, mesh_names):
 
     class _Over:
         pass
+    top_tris = []     # every level-0 triangle and placed prop (BAKE_TOPDOWN)
     sky_objects = []  # what the skylines look at: (triangles, lit)
     ground_acc = [0.0, [0.0] * 3, [0.0] * 3]  # the ground's mean colour
     lod_tris = [0, 0, 0]  # triangles at each level, over the level
@@ -6305,6 +6954,7 @@ def emit_level(lv, out, mesh_names):
                            for q in t[0])
                 placed.append((q3,) + tuple(t[1:]))
             sky_objects.append((placed, (prop_vis.get(id(pr), 1.0), prop_lamp.get(id(pr), 0.0))))
+            top_tris += placed
         allpts = []
         drawn = []  # every level's triangles (chunk_pvs boxes)
         group_first = len(groups)
@@ -6335,6 +6985,7 @@ def emit_level(lv, out, mesh_names):
                             lod_tris[lvl] += len(piece)
                     if lods & 1:
                         n_tris += len(piece)
+                        top_tris += piece
             for _, parts in members:
                 for part in parts:
                     if not isinstance(part[1], tuple):
@@ -6388,10 +7039,17 @@ def emit_level(lv, out, mesh_names):
             tuple(max(b[i] for b in boxes) for i in range(3, 6))
         chunk_keys.append((key, [whole] + boxes))
     lv.stats.update(lod_tris='/'.join(str(v) for v in lod_tris), groups=len(groups))
+    for spec in os.environ.get('BAKE_TOPDOWN', '').split(';'):
+        # LEVEL:x0,z0,x1,z1:m per pixel:OUT.png (make area)
+        parts = spec.split(':', 3)
+        if len(parts) == 4 and parts[0] == lv.name:
+            with stage_timer('top-down picture'):
+                topdown_png(top_tris, [float(v) for v in parts[1].split(',')],
+                            float(parts[2]), parts[3])
     # Skylines: the distant scene round each one.
     sky_rows = []
     ground = ((0, 0, 0), (0, 0, 0))
-    if lv.skylines:
+    if lv.skylines and not BAKE_PREVIEW:
         w = max(ground_acc[0], 1e-9)
         ground = (tuple(int(round(v / w)) for v in ground_acc[1]),
                   tuple(int(round(v / w)) for v in ground_acc[2]))
@@ -6399,8 +7057,13 @@ def emit_level(lv, out, mesh_names):
             g = MATS['grass'][0]
             ground = (tuple(g), tuple(int(v * 0.2) for v in g))
         ridge = backdrop_ridge(lv) if lv.backdrop else None
-        for sky in lv.skylines:
-            sky_rows.append(skyline_bake(lv, sky, sky_objects, ground, ridge, shadows))
+        # (in parallel, cached: each reads only these; the objects' repr is
+        # exact, and their texture isn't looked at)
+        seen = hashlib.sha256(repr(sky_objects).encode()).hexdigest()
+        with stage_timer('skylines'):
+            sky_rows = cached_map('skyline', lambda sky: skyline_bake(
+                lv, sky, sky_objects, ground, ridge, shadows), lv.skylines,
+                [f"{seen}|{canon(sky, ground, ridge)}" for sky in lv.skylines])
         lv.stats['skylines'] = len(sky_rows)
     if len(chunks) > MAX_CHUNKS:
         raise LevelError(f"{len(chunks)} render chunks, more than game.c's "
@@ -6408,8 +7071,9 @@ def emit_level(lv, out, mesh_names):
     lv.stats.update(chunks=len(chunks), pieces=len(mesh_defs), tris=n_tris,
                     shadow_tris=n_over)
     pvs_rows, pvs_hi, pvs_ceil, pvs_under, pvs_index, pit_index = [], [], [], [], [], []
-    if chunk_keys and len(chunk_keys) == len(chunks):
-        pvs_rows, pvs_hi, pvs_ceil, pw, ph = chunk_pvs(lv, chunk_keys)
+    if chunk_keys and len(chunk_keys) == len(chunks) and not BAKE_PREVIEW:
+        with stage_timer('chunk pvs'):
+            pvs_rows, pvs_hi, pvs_ceil, pw, ph = chunk_pvs(lv, chunk_keys)
         pvs_rows, pvs_hi, pvs_under, pvs_index, pit_index = under_pvs(
             lv, by_chunk, chunks, chunk_keys, pvs_rows, pvs_hi, pvs_ceil, pw, ph, cw * chh)
         lv.stats['pvs_under_rows'] = len(pvs_under)
@@ -6769,11 +7433,16 @@ def convert(paths, root):
            '#include "decals.h"', '#include "level.h"', '#include "meshes.h"', '#include "tricks.h"', ""]
     levels = []
     for path in paths:
+        n0 = len(BAKE_TIMES)
         try:
-            lv = Level(parse(read(path)), tricks)
-            emit_level(lv, out, mesh_names)
+            with stage_timer('build'):
+                lv = Level(parse(read(path)), tricks)
+            with stage_timer('emit (all of it)'):
+                emit_level(lv, out, mesh_names)
         except LevelError as e:
             raise LevelError(f"{path}: {e}")
+        name = os.path.splitext(os.path.basename(path))[0]
+        BAKE_TIMES[n0:] = [(f"{name}: {k}", v) for k, v in BAKE_TIMES[n0:]]
         levels.append(lv)
         out.append("")
     return "\n".join(out) + "\n", levels
@@ -6790,7 +7459,27 @@ def main():
     for lv in levels:
         sys.stderr.write("gen-level: %s: %s\n" % (lv.name, ", ".join(
             f"{k} {v}" for k, v in lv.stats.items())))
+    if BAKE_STATS:
+        sys.stderr.write("gen-level: cache (hits/all): %s%s\n" % (", ".join(
+            f"{k} {h}/{h + m}" for k, (h, m) in sorted(BAKE_STATS.items())),
+            "" if cache_dir() else " (off)"))
+    where = os.environ.get('BAKE_TIMES', '')
+    if where:  # 1: printed; else a file they're added to (make profile)
+        lines = [f"gen-level: time {v:8.2f} s  {k}\n" for k, v in BAKE_TIMES]
+        if where == '1':
+            sys.stderr.write(''.join(lines))
+        else:
+            with open(where, 'a') as f:
+                f.write(''.join(lines))
 
+
+# The cache's pickles name this module's classes gen_level.X, whether it
+# runs as a script or is imported (the converter's tests): either reads
+# what the other wrote.
+sys.modules.setdefault('gen_level', sys.modules[__name__])
+for _v in list(globals().values()):
+    if isinstance(_v, type) and _v.__module__ == __name__:
+        _v.__module__ = 'gen_level'
 
 if __name__ == '__main__':
     main()

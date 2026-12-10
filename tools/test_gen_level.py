@@ -1,21 +1,35 @@
 #!/usr/bin/env python3
 """Tests for tools/gen-level.py (the level converter). Run: make test, or
 python3 tools/test_gen_level.py."""
+import functools
 import importlib.util
 import math
 import os
 import re
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _spec = importlib.util.spec_from_file_location(
     'gen_level', os.path.join(ROOT, 'tools', 'gen-level.py'))
 gl = importlib.util.module_from_spec(_spec)
+sys.modules['gen_level'] = gl  # (the bake's workers pickle its classes)
 _spec.loader.exec_module(gl)
 TRICKS = gl.trick_names(ROOT)
 MESHES = gl.mesh_names_from_header(ROOT)
 
 HEAD = "level name=t bounds=-20,-20,20,20\nspawn name=s at=0,0,0\n"
+
+
+@functools.lru_cache(maxsize=None)
+def real_levels():
+    """The real levels converted once for every test that reads them (as
+    make does: levels/*.lvl in order; the bake's cache makes it quick
+    after make): (the C text, {name: Level})."""
+    text, levels = gl.convert([os.path.join(ROOT, 'levels', n) for n in
+                               sorted(os.listdir(os.path.join(ROOT, 'levels')))
+                               if n.endswith('.lvl')], ROOT)
+    return text, {lv.name: lv for lv in levels}
 
 
 def level(body, head=HEAD):
@@ -139,12 +153,9 @@ class Colliders(unittest.TestCase):
 
 
 class Output(unittest.TestCase):
-    def city(self):
-        return gl.Level(gl.parse(gl.read(os.path.join(ROOT, 'levels', 'city.lvl'))), TRICKS)
-
     def test_grid_lists_everything_near(self):
-        lv = self.city()
-        emit(lv)
+        text, levels = real_levels()
+        lv = levels['city']
         x0, z0, x1, z1 = lv.bounds
         cell = lv.cell
         gw = int(math.ceil((x1 - x0) / cell))
@@ -152,8 +163,6 @@ class Output(unittest.TestCase):
         # lists by re-running the cover logic on random points
         import random
         rnd = random.Random(1)
-        out = emit(lv)
-        text = "\n".join(out)
         self.assertIn("k_city_col_start", text)
         for _ in range(500):
             px, pz = rnd.uniform(x0, x1), rnd.uniform(z0, z1)
@@ -168,9 +177,7 @@ class Output(unittest.TestCase):
         self.assertLessEqual(lv.stats['max_cell_cols'], 24)
 
     def test_pieces_fit_the_renderer(self):
-        lv = self.city()
-        out = emit(lv)
-        for line in out:
+        for line in real_levels()[0].split("\n"):
             if line.startswith("static const mesh_t k_city_m"):
                 n_verts = int(line.split(',')[2])
                 self.assertLessEqual(n_verts, gl.MAX_VERTS)
@@ -214,11 +221,10 @@ class Output(unittest.TestCase):
         self.assertEqual(len(cells), 40 * 40 - 8 * 8)
 
     def test_real_levels_convert(self):
-        text, levels = gl.convert([os.path.join(ROOT, 'levels', 'lab.lvl'),
-                                   os.path.join(ROOT, 'levels', 'city.lvl')], ROOT)
+        text, levels = real_levels()
         self.assertIn("const level_t k_level_lab", text)
         self.assertIn("const level_t k_level_city", text)
-        lab = levels[0]
+        lab = levels['lab']
         # The lab reproduces the original hand-written colliders, then
         # its south strip: loops (each with a roll-in and a catch quarter
         # pipe), a full pipe, a lofted quarter pipe, a mini ramp.
@@ -232,9 +238,7 @@ class Output(unittest.TestCase):
         self.assertEqual(rail['y1'], gl.f32(0.7))
 
     def test_generated_file_is_current(self):
-        text, _ = gl.convert([os.path.join(ROOT, 'levels', n) for n in
-                              sorted(os.listdir(os.path.join(ROOT, 'levels')))
-                              if n.endswith('.lvl')], ROOT)
+        text, _ = real_levels()
         cur = gl.read(os.path.join(ROOT, 'game', 'level_data.c'))
         self.assertEqual(text, cur, "game/level_data.c is stale: run make")
 

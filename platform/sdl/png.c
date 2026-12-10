@@ -29,33 +29,25 @@ static void put_be32(uint8_t *p, uint32_t v) {
   p[3] = (uint8_t)v;
 }
 
-static bool write_chunk(FILE *f, const char type[4], const uint8_t *data,
-                        size_t len) {
-  uint8_t hdr[8];
-  put_be32(hdr, (uint32_t)len);
-  memcpy(hdr + 4, type, 4);
+static uint8_t *put_chunk(uint8_t *out, const char type[4], const uint8_t *data,
+                          size_t len) {
+  put_be32(out, (uint32_t)len);
+  memcpy(out + 4, type, 4);
+  if (len) memcpy(out + 8, data, len);
   /* CRC covers type + data. */
-  uint8_t *buf = malloc(len + 4);
-  if (!buf) return false;
-  memcpy(buf, type, 4);
-  if (len) memcpy(buf + 4, data, len);
-  uint8_t crc[4];
-  put_be32(crc, png_crc32(buf, len + 4));
-  free(buf);
-  return fwrite(hdr, 1, 8, f) == 8 &&
-         (len == 0 || fwrite(data, 1, len, f) == len) &&
-         fwrite(crc, 1, 4, f) == 4;
+  put_be32(out + 8 + len, png_crc32(out + 4, len + 4));
+  return out + 12 + len;
 }
 
-bool png_write_rgb565(const char *path, const color_t *pixels, int w, int h,
-                      int scale) {
+uint8_t *png_encode_rgb565(const color_t *pixels, int w, int h, int scale,
+                           size_t *out_len) {
   if (scale < 1) scale = 1;
   const size_t ow = (size_t)w * scale, oh = (size_t)h * scale;
   const size_t stride = 1 + ow * 3; /* filter byte + RGB */
   const size_t raw_len = stride * oh;
 
   uint8_t *raw = malloc(raw_len);
-  if (!raw) return false;
+  if (!raw) return NULL;
   for (size_t y = 0; y < oh; y++) {
     uint8_t *row = raw + y * stride;
     *row++ = 0; /* filter: none */
@@ -72,10 +64,15 @@ bool png_write_rgb565(const char *path, const color_t *pixels, int w, int h,
   /* zlib stream made of stored (uncompressed) deflate blocks. */
   const size_t nblocks = raw_len / 65535 + 1;
   const size_t z_len = 2 + raw_len + nblocks * 5 + 4;
+  static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+  /* the file: signature, IHDR (13), IDAT (the zlib stream), IEND */
+  uint8_t *file = malloc(8 + (12 + 13) + (12 + z_len) + 12);
   uint8_t *z = malloc(z_len);
-  if (!z) {
+  if (!file || !z) {
     free(raw);
-    return false;
+    free(file);
+    free(z);
+    return NULL;
   }
   uint8_t *p = z;
   *p++ = 0x78;
@@ -106,13 +103,24 @@ bool png_write_rgb565(const char *path, const color_t *pixels, int w, int h,
   ihdr[11] = 0; /* filter */
   ihdr[12] = 0; /* interlace */
 
-  static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-  FILE *f = fopen(path, "wb");
-  bool ok = f && fwrite(sig, 1, 8, f) == 8 &&
-            write_chunk(f, "IHDR", ihdr, sizeof ihdr) &&
-            write_chunk(f, "IDAT", z, (size_t)(p - z)) &&
-            write_chunk(f, "IEND", NULL, 0);
-  if (f && fclose(f) != 0) ok = false;
+  uint8_t *q = file;
+  memcpy(q, sig, 8);
+  q = put_chunk(q + 8, "IHDR", ihdr, sizeof ihdr);
+  q = put_chunk(q, "IDAT", z, (size_t)(p - z));
+  q = put_chunk(q, "IEND", NULL, 0);
   free(z);
+  *out_len = (size_t)(q - file);
+  return file;
+}
+
+bool png_write_rgb565(const char *path, const color_t *pixels, int w, int h,
+                      int scale) {
+  size_t len;
+  uint8_t *file = png_encode_rgb565(pixels, w, h, scale, &len);
+  if (!file) return false;
+  FILE *f = fopen(path, "wb");
+  bool ok = f && fwrite(file, 1, len, f) == len;
+  if (f && fclose(f) != 0) ok = false;
+  free(file);
   return ok;
 }

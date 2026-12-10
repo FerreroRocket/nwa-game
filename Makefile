@@ -4,14 +4,27 @@
 #   make test      unit tests, replay determinism + golden screenshots, layering
 #   make golden    re-record tests/golden/ after an intended rendering change
 #   make all       all three (do this before calling any change done)
+#   make quick     both builds, the unit tests, and the replays (and converter
+#                  tests) that what changed since the last pass can affect
+#   make area AREA=NAME  one area of tests/areas.txt on a preview bake: its
+#                  riders, replays, fly-through, views and a top-down picture
+#   make check-bake  bake again from an emptied cache and compare (CI does this)
+#   make profile   make all, timing every step; the slowest listed
 #   make run       install the .nwa on a calculator connected over USB
 #   make ram-report  RAM layout and the biggest RAM users (device build)
 #   make clean
 # Run from a POSIX shell (Git Bash on Windows). Q= for verbose output.
+# Runs on every core unless given -j (it's -j safe throughout); the bake
+# and the tests use them all too (BAKE_JOBS, TEST_JOBS).
 
 Q ?= @
 BUILD := build
 APP := app
+
+NPROC := $(shell nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
+ifeq ($(filter -j%,$(MAKEFLAGS)),)
+  MAKEFLAGS += -j$(NPROC)
+endif
 
 # Budgets in KiB, enforced by `make device`. See CLAUDE.md for the reasoning.
 RAM_BUDGET_KB ?= 128
@@ -32,7 +45,8 @@ SDL_SRC := $(wildcard platform/sdl/*.c)
 TEST_SRC := $(filter-out tests/bench.c tests/charsheet.c,$(wildcard tests/*.c))
 
 .DEFAULT_GOAL := device
-.PHONY: all device desktop test golden run clean check-layering ram-report bench charsheet
+.PHONY: all device desktop test golden run clean check-layering ram-report bench charsheet \
+  quick area check-bake profile FORCE
 
 all: device desktop test
 
@@ -181,11 +195,32 @@ DESKTOP_BIN := $(DESKTOP_DIR)/game$(EXE)
 
 # game/level_data.c is generated from levels/*.lvl (and committed, like
 # game/meshes.c). It's remade whenever a level or the converter changes.
-# The converter runs tools/pvs.c (chunk visibility) as a host tool.
+# The converter runs tools/pvs.c (chunk visibility) as a host tool, its
+# dear stages on every core, and keeps their results in BAKE_CACHE under
+# a hash of what each read (tools/gen-level.py, "the bake"): an edit to
+# one area re-bakes only round it. make all re-bakes a random BAKE_VERIFY
+# share of what came from the cache and fails if any differs;
+# make check-bake bakes it all again from an emptied cache.
 PVS_BIN := $(BUILD)/tools/pvs$(EXE)
-game/level_data.c: tools/gen-level.py tools/gen-decals.py tools/gen-textures.py $(LEVELS) game/tricks.h game/meshes.h game/tuning.h $(PVS_BIN)
+BAKE_CACHE ?= $(BUILD)/bake-cache
+BAKE_VERIFY ?= $(if $(filter all profile,$(MAKECMDGOALS)),0.05,0)
+BAKE_ENV = PVS_TOOL=$(PVS_BIN) BAKE_CACHE=$(BAKE_CACHE) BAKE_VERIFY=$(BAKE_VERIFY)
+LEVEL_DEPS := tools/gen-level.py tools/gen-decals.py tools/gen-textures.py $(LEVELS) \
+  game/tricks.h game/meshes.h game/tuning.h $(PVS_BIN)
+game/level_data.c: $(LEVEL_DEPS)
 	@echo "LEVEL   $@"
-	$(Q)PVS_TOOL=$(PVS_BIN) python3 tools/gen-level.py $(LEVELS) > $@.tmp && mv $@.tmp $@
+	$(Q)$(BAKE_ENV) python3 tools/gen-level.py $(LEVELS) > $@.tmp && mv $@.tmp $@ \
+	  || { rm -f $@.tmp; exit 1; }
+
+# The bake again from scratch (an emptied cache, which it fills again),
+# compared with game/level_data.c.
+check-bake: $(LEVEL_DEPS) game/level_data.c
+	@echo "BAKE    from scratch, compared with game/level_data.c"
+	$(Q)rm -rf $(BAKE_CACHE)
+	$(Q)PVS_TOOL=$(PVS_BIN) BAKE_CACHE=$(BAKE_CACHE) python3 tools/gen-level.py $(LEVELS) \
+	  > $(BUILD)/check-bake.c
+	$(Q)cmp -s game/level_data.c $(BUILD)/check-bake.c || { echo "the cached bake \
+	  differs from a clean one ($(BUILD)/check-bake.c): a cache key misses an input" >&2; exit 1; }
 
 $(PVS_BIN): tools/pvs.c
 	@mkdir -p $(@D)
@@ -257,50 +292,72 @@ charsheet: $(CHARSHEET_BIN)
 	$(Q)mkdir -p docs captures
 	$(Q)$(CHARSHEET_BIN) docs/characters.png captures/characters_2x.png
 
-test: check-layering $(TEST_BIN) $(BENCH_BIN) desktop $(PVS_BIN)
-	@echo "TEST    level converter"
-	$(Q)PVS_TOOL=$(PVS_BIN) python3 tools/test_gen_level.py -q 2>&1 | tail -n 1
-	@echo "TEST    unit"
-	$(Q)$(TEST_BIN)
-	@echo "TEST    frame time (estimated N0120, city fly-through)"
-	$(Q)$(BENCH_BIN) city
-	@echo "TEST    frame time with the camcorder filter on"
-	$(Q)$(BENCH_BIN) city --camcorder
-	$(Q)for spec in $(REPLAYS); do \
-	  r=$${spec%%:*}; n=$${spec##*:}; \
-	  echo "TEST    replay $$r: deterministic, matches $(GOLDEN_ROOT)/$$r"; \
-	  rm -rf $(TEST_DIR)/$$r $(TEST_DIR)/$$r.b; \
-	  $(call SHOTS,$$r,$$n,$(TEST_DIR)/$$r) || exit 1; \
-	  $(call SHOTS,$$r,$$n,$(TEST_DIR)/$$r.b) || exit 1; \
-	  diff -r $(TEST_DIR)/$$r $(TEST_DIR)/$$r.b >/dev/null || \
-	    { echo "two runs of replay $$r gave different frames" >&2; exit 1; }; \
-	  fail=0; found=0; \
-	  for g in $(GOLDEN_ROOT)/$$r/*.png; do \
-	    [ -f "$$g" ] || continue; found=1; \
-	    f=$(TEST_DIR)/$$r/$${g##*/}; \
-	    cmp -s "$$g" "$$f" || { echo "differs: $$f vs $$g" >&2; fail=1; }; \
-	  done; \
-	  [ $$found = 1 ] || { echo "no goldens in $(GOLDEN_ROOT)/$$r" >&2; fail=1; }; \
-	  for f in $(TEST_DIR)/$$r/*.png; do \
-	    case $$f in *_2x.png) continue;; esac; \
-	    [ -f $(GOLDEN_ROOT)/$$r/$${f##*/} ] || \
-	      { echo "missing golden for $$f" >&2; fail=1; }; \
-	  done; \
-	  [ $$fail = 0 ] || { echo "if the change is intended: make golden" >&2; exit 1; }; \
-	done
-	@echo "TEST    ok"
+# The tests (tools/run-tests.py): every group at once on every core; the
+# replays' screenshots compared by CRC with the goldens (PNGs written only
+# for a replay that differs, to build/test/NAME/).
+RUN_TESTS = python3 tools/run-tests.py --bin $(BUILD) --replays "$(REPLAYS)" \
+  --env PVS_TOOL=$(PVS_BIN) --env BAKE_CACHE=$(BAKE_CACHE)
+test: check-layering $(TEST_BIN) $(BENCH_BIN) desktop $(PVS_BIN) game/level_data.c
+	@echo "TEST    converter, unit, bench, replays ($(words $(REPLAYS)), twice each)"
+	$(Q)$(RUN_TESTS) all
+
+# The fast check: both builds, the unit tests, and only the replays (and
+# the converter's tests) that the files changed since the last passing
+# quick or all can affect (tests/areas.txt says which replays ride where).
+quick: device desktop check-layering $(TEST_BIN) $(PVS_BIN) game/level_data.c
+	$(Q)$(RUN_TESTS) quick
 
 # Re-record the golden screenshots. Look at them before committing.
 golden: desktop
-	$(Q)for spec in $(REPLAYS); do \
-	  r=$${spec%%:*}; n=$${spec##*:}; \
-	  echo "GOLDEN  $(GOLDEN_ROOT)/$$r"; \
-	  rm -rf $(TEST_DIR)/golden/$$r $(GOLDEN_ROOT)/$$r; \
-	  mkdir -p $(GOLDEN_ROOT)/$$r; \
-	  $(call SHOTS,$$r,$$n,$(TEST_DIR)/golden/$$r) || exit 1; \
-	  cp $$(ls $(TEST_DIR)/golden/$$r/*.png | grep -v _2x) $(GOLDEN_ROOT)/$$r/; \
-	  cp $$(ls $(TEST_DIR)/golden/$$r/*_2x.png | sort | tail -n 1) $(GOLDEN_ROOT)/$$r/; \
-	done
+	$(Q)$(RUN_TESTS) golden
+
+# One area (tests/areas.txt) on a preview bake (no shadows, occlusion,
+# skylines or visibility: quick, never committed) built on its own in
+# $(BUILD)/area: its riders, replays, the fly path's frames in it, its
+# views and a top-down picture (in $(BUILD)/area/out/).
+AREA_DIR := $(BUILD)/area
+AREA_COMMON = $(filter-out %/game/level_data.o,$(1)) $(AREA_DIR)/level_data.o
+area: $(AREA_DIR)/desktop/game$(EXE) $(AREA_DIR)/test/run_tests$(EXE) \
+    $(AREA_DIR)/test/bench$(EXE)
+	$(Q)$(RUN_TESTS) --bin $(AREA_DIR) area $(AREA)
+
+$(AREA_DIR)/level_data.c: FORCE $(LEVEL_DEPS)
+	@test -n "$(AREA)" || { echo "make area AREA=NAME, one of:" \
+	  $$(sed -n 's/^\[\(.*\)\]$$/\1/p' tests/areas.txt) >&2; exit 2; }
+	@mkdir -p $(@D)/out
+	@echo "LEVEL   $@ (preview; top-down of $(AREA))"
+	$(Q)BAKE_PREVIEW=1 BAKE_TOPDOWN="$$(python3 tools/run-tests.py topdown $(AREA) \
+	  --bin $(AREA_DIR))" $(BAKE_ENV) python3 tools/gen-level.py $(LEVELS) > $@.tmp \
+	  || { rm -f $@.tmp; exit 1; }
+	$(Q)if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
+
+$(AREA_DIR)/level_data.o: $(AREA_DIR)/level_data.c
+	@echo "CC      $< (preview)"
+	$(Q)$(HOST_CC) $(HOST_CFLAGS) -O0 -Igame -c $< -o $@
+
+$(AREA_DIR)/desktop/game$(EXE): $(call AREA_COMMON,$(DESKTOP_OBJ))
+	@mkdir -p $(@D)
+	@echo "LD      $@"
+	$(Q)$(HOST_CC) $^ $(SDL_LIBS) -lm -o $@
+
+$(AREA_DIR)/test/run_tests$(EXE): $(call AREA_COMMON,$(TEST_OBJ))
+	@mkdir -p $(@D)
+	@echo "LD      $@"
+	$(Q)$(HOST_CC) $^ -lm -o $@
+
+$(AREA_DIR)/test/bench$(EXE): $(call AREA_COMMON,$(BENCH_OBJ))
+	@mkdir -p $(@D)
+	@echo "LD      $@"
+	$(Q)$(HOST_CC) $^ -lm -o $@
+
+# make all with every recipe line timed, and the bake's stages and the
+# tests' groups: the slowest steps ($(BUILD)/profile.txt).
+profile:
+	@rm -f $(BUILD)/profile.log $(BUILD)/bake-times.log
+	@mkdir -p $(BUILD)
+	$(Q)$(MAKE) --no-print-directory all SHELL="$(CURDIR)/tools/time-shell.sh" \
+	  TIMELOG="$(CURDIR)/$(BUILD)/profile.log" BAKE_TIMES="$(CURDIR)/$(BUILD)/bake-times.log"; \
+	  st=$$?; python3 tools/profile-report.py $(BUILD) | tee $(BUILD)/profile.txt; exit $$st
 
 $(TEST_BIN): $(TEST_OBJ)
 	@mkdir -p $(@D)

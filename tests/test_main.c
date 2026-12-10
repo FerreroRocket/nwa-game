@@ -6205,12 +6205,26 @@ static void test_newer_save_kept(void) {
   park_set_level(&k_level_lab);
 }
 
-/* Runs every test, or (with an argument) only those whose name contains
- * it. */
-static const char *s_only;
+/* Runs every test, or (with arguments) only those whose name contains
+ * one of them (=NAME: exactly that one); --list prints their names
+ * instead (tools/run-tests.py runs them on every core). */
+static char **s_only;
+static int s_n_only;
+static bool s_list;
+static bool selected(const char *name) {
+  if (!s_n_only) return true;
+  for (int i = 0; i < s_n_only; i++) {
+    const char *a = s_only[i];
+    if (a[0] == '=' ? !strcmp(name, a + 1) : strstr(name, a) != NULL) return true;
+  }
+  return false;
+}
 #define RUN(t) \
   do { \
-    if (!s_only || strstr(#t, s_only)) t(); \
+    if (s_list) \
+      puts(#t); \
+    else if (selected(#t)) \
+      t(); \
   } while (0)
 
 /* `run_tests --trace FILE`: plays a replay and prints the skater each
@@ -7428,7 +7442,9 @@ static void test_replay_strike_lines(void) {
 
 int main(int argc, char **argv) {
   if (argc > 2 && !strcmp(argv[1], "--trace")) return trace_replay(argv[2]);
-  s_only = argc > 1 ? argv[1] : NULL;
+  s_list = argc > 1 && !strcmp(argv[1], "--list");
+  s_only = argv + 1;
+  s_n_only = s_list ? 0 : argc - 1;
   RUN(test_upscale);
   RUN(test_tubes);
   RUN(test_lab_loops);
@@ -7544,6 +7560,7 @@ int main(int argc, char **argv) {
   RUN(test_strike_excluded);
   RUN(test_strike_spots);
   RUN(test_strike_sequence);
+  if (s_list) return 0;
   printf("%d checks, %d failed\n", s_checks, s_failures);
   return s_failures ? 1 : 0;
 }

@@ -25,6 +25,7 @@ typedef struct {
   const char *replay_path;
   const char *record_path;
   const char *out_dir;
+  bool hash; /* --hash: print each screenshot's CRC-32, don't write it */
   const char *start;     /* --start LEVEL */
   const char *save_path; /* --save FILE */
   uint32_t shot_every;
@@ -131,6 +132,9 @@ static void usage(const char *argv0) {
           "                     (160x120) and DIR/frame_NNNNNN_2x.png (320x240)\n"
           "  --shot-every N     screenshot every Nth frame (default 1); frame 0\n"
           "                     and the final frame are always saved\n"
+          "  --hash             print each screenshot's name and the CRC-32 of\n"
+          "                     its PNG file (as --out would write it) instead\n"
+          "                     of writing it (with --out: both)\n"
           "  --headless         no window; needs --replay or --frames\n"
           "  --window           show a window even with --replay\n"
           "  --fast             don't wait 1/RENDER_HZ s between frames\n"
@@ -188,6 +192,8 @@ static bool parse_args(int argc, char **argv, options_t *o) {
       o->has_seed = true;
     } else if (!strcmp(a, "--window-scale")) {
       NEED_UINT o->window_scale = n ? (int)n : 1;
+    } else if (!strcmp(a, "--hash")) {
+      o->hash = true;
     } else if (!strcmp(a, "--headless")) {
       o->headless = true;
     } else if (!strcmp(a, "--window")) {
@@ -274,19 +280,34 @@ static void make_dirs(const char *path) {
   make_dir(buf);
 }
 
+/* One screenshot: written to DIR/NAME (--out) and/or its PNG file's
+ * CRC-32 printed (--hash: the golden check compares it with the file's). */
+static bool shot_file(const options_t *o, const char *name, const color_t *px,
+                      int w, int h) {
+  size_t len;
+  uint8_t *file = png_encode_rgb565(px, w, h, 1, &len);
+  if (!file) return false;
+  bool ok = true;
+  if (o->hash) printf("%s %08lx\n", name, (unsigned long)png_crc32(file, len));
+  if (o->out_dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", o->out_dir, name);
+    FILE *f = fopen(path, "wb");
+    ok = f && fwrite(file, 1, len, f) == len;
+    if (f && fclose(f) != 0) ok = false;
+    if (!ok) fprintf(stderr, "failed to write %s\n", path);
+  }
+  free(file);
+  return ok;
+}
+
 /* Saves the frame at 1x, and at 2x as pushed (what the panel shows). */
 static bool save_shot(const options_t *o, uint32_t frame) {
-  char path[1024];
-  snprintf(path, sizeof path, "%s/frame_%06lu.png", o->out_dir,
-           (unsigned long)frame);
-  bool ok = png_write_rgb565(path, &s_fb[0][0], FB_W, FB_H, 1);
-  if (ok) {
-    snprintf(path, sizeof path, "%s/frame_%06lu_2x.png", o->out_dir,
-             (unsigned long)frame);
-    ok = png_write_rgb565(path, s_screen, SCREEN_W, SCREEN_H, 1);
-  }
-  if (!ok) fprintf(stderr, "failed to write %s\n", path);
-  return ok;
+  char name[64];
+  snprintf(name, sizeof name, "frame_%06lu.png", (unsigned long)frame);
+  if (!shot_file(o, name, &s_fb[0][0], FB_W, FB_H)) return false;
+  snprintf(name, sizeof name, "frame_%06lu_2x.png", (unsigned long)frame);
+  return shot_file(o, name, s_screen, SCREEN_W, SCREEN_H);
 }
 
 int main(int argc, char **argv) {
@@ -374,7 +395,8 @@ int main(int argc, char **argv) {
   int status = 0;
   uint32_t frame = 0;
   /* Frame 0: the state before any input. */
-  if (o.out_dir) {
+  const bool shots = o.out_dir || o.hash;
+  if (shots) {
     game_render();
     if (!save_shot(&o, 0)) status = 1;
   }
@@ -414,7 +436,7 @@ int main(int argc, char **argv) {
     frame++;
 
     bool last = !keep || (limit >= 0 && frame >= (uint32_t)limit);
-    if (o.out_dir && (frame % o.shot_every == 0 || last)) {
+    if (shots && (frame % o.shot_every == 0 || last)) {
       if (!save_shot(&o, frame)) {
         status = 1;
         break;

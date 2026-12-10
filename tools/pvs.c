@@ -8,6 +8,8 @@
  *        N_CHUNKS, then per chunk: N_BOXES, then N_BOXES lines
  *        x0 y0 z0 x1 y1 z1 (box 0 is the whole chunk's)
  *   out: CW*CH lines, each the chunk bits as hex bytes (bit c of byte c/8)
+ *   (pvs J0 J1: only the rows of cells J0..J1-1, so several can share
+ *   the grid)
  *
  * Eyes at the cell's ceiling and targets on each box's top are sampled
  * every STEP m (edges included). A chunk is visible from a cell if any
@@ -126,7 +128,7 @@ static int box_visible(const box_t *b, float cx0, float cz0, float cx1,
   return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   const int cw = read_int(), ch = read_int();
   const float size = read_float(), x0 = read_float(), z0 = read_float(),
               step = read_float(), far = read_float();
@@ -156,7 +158,11 @@ int main(void) {
   int *cand = malloc(sizeof *cand * (size_t)(s_n_occ + 1));
   const int stride = (n_chunks + 7) / 8;
   unsigned char *bits = malloc((size_t)stride);
-  for (int j = 0; j < ch; j++)
+  /* pvs J0 J1: only the cells in rows J0..J1-1 (gen-level.py runs
+   * several at once, each a band of rows). */
+  const int j0 = argc > 2 ? atoi(argv[1]) : 0;
+  const int j1 = argc > 2 ? atoi(argv[2]) : ch;
+  for (int j = j0 < 0 ? 0 : j0; j < j1 && j < ch; j++)
     for (int i = 0; i < cw; i++) {
       const float cx0 = x0 + (float)i * size, cz0 = z0 + (float)j * size;
       const float cx1 = cx0 + size, cz1 = cz0 + size;

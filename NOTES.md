@@ -1960,8 +1960,7 @@ aa23188 + ef695a1, C 656c931). What's there now:
   bench worst 31.8 / average 24.5 ms (camcorder 32.4 / 25.3), average by
   stage UP 0.18 XF 6.99 RA 9.48 DE 1.34 FX 0.78 PU 5.70; play queue peak
   1055 of 1056 (D1, D2 aren't in the plaza view's count).
-- Known: `make test` pipes the converter's tests through `tail -n 1`, so
-  their failure doesn't fail the build: read its line.
+- (Fixed 2026-12-10: the converter's tests now fail `make test`.)
 - (2026-12-09, owner) Fall-through over the drain fixed: by the drain
   yard its top is 0.5-1 m under the ground, and a tube's wall (and its
   1 m shell, sweep_wall) took hold of a rider on the ground over it and
@@ -1989,3 +1988,42 @@ aa23188 + ef695a1, C 656c931). What's there now:
   flight, as D2's would be: check the hill along each line first),
   valley challenges, a fly path down the valley for the bench. Queue:
   the plaza view is at 1055 of 1056; the towers need room found.
+
+## Fast builds and tests (2026-12-10)
+
+- Measured first (`make all`, serial, this WSL machine, 4 cores/8
+  threads): 76 min. Top: converter tests 61 min (they converted the city
+  ~5 times), level bake 13 min (under_pvs 90%, chunk PVS 1 min), nwlink
+  calls 31 s, replays 2 x 13 s, unit tests 21 s, device LTO link 12 s.
+- The bake (gen-level.py) now runs its dear stages on every core (forked
+  workers; serial without fork) and caches them in `build/bake-cache/`,
+  each under a sha256 of what it read plus the converter's own files:
+  mesh baking (shadows, occlusion, sun, night light) per group of chunks
+  sharing meshes, the tunnel visibility per cell and per mouth, chunk PVS
+  (pvs.c now takes a row range, run in bands), skylines. Output is
+  byte-identical (checked: cold, warm, every hit re-baked with
+  BAKE_VERIFY=1, and after an edit and its revert). `make all` re-checks
+  a random 5% of hits; CI first runs `make check-bake` (an emptied cache).
+  `make profile`: make all with each step timed (`build/profile.txt`).
+  Fixed on the way: NightLight.lamp_vis's memo ignored the normal (an
+  order dependence, no output change); shadow stats are a fixed set.
+- Limit: chunk PVS is keyed per level, so an edit that moves an occluder
+  (a lamp counts) re-runs all of it (~45 s here); skylines likewise (~5 s).
+- `tools/run-tests.py` runs every test group at once; the unit tests stay
+  one process in order (some read what earlier ones left: the play
+  queue peak, the challenge proofs). Replays compare CRCs (`--hash`);
+  PNGs only for a mismatch (`build/test/NAME/`) or `make golden`.
+  Converter tests now fail the build (they were piped through tail).
+- `make quick` diffs the tree against the last passing quick/all
+  (`build/test/quick-state/`, else git HEAD): level edits pick replays by
+  area (tests/areas.txt rects, 10 m margin), other code means all.
+  `make area` builds a preview bake (BAKE_PREVIEW: no shadows, occlusion,
+  skylines, PVS) into `build/area/`; bench `--area` measures only the fly
+  path's frames in the area (new `game_debug_skip_frame`); gen-level's
+  BAKE_TOPDOWN draws the top-down.
+- After (same machine): `make all` cold 4.5 min, a level touched 1.6 min
+  (its 44 s bake is mostly the 5% re-check), nothing changed 40 s;
+  `make quick` nothing changed 23 s, one lamp moved 1 min 18 s;
+  `make area AREA=spillway` 12 s cold, 7 s warm.
+- Still failing, as at HEAD: 13 replays' goldens (not re-recorded since
+  the car park and D3-D5) and the play queue headroom (1092 of 1056).
