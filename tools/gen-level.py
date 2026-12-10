@@ -82,7 +82,6 @@ CONTACT_W = (1.2, 0.6)    # m: their width out from the wall: tall, low walls
 CONTACT_H = (0.8, 0.3)    # m: a wall this tall gets the strong (soft) one
 DECAL_LIFT = 0.01     # m: decals sit this far off their surface
 DECAL_CHECK = 0.03    # m: solid this far behind a decal, open in front
-DECAL_FACE = {'n': 'DIR_N', 'e': 'DIR_E', 's': 'DIR_S', 'w': 'DIR_W', 'up': 'DECAL_UP'}
 
 DIRS = {'n': 0, 'e': 1, 's': 2, 'w': 3}
 # push_out side bits in park.c: 0 -x (w), 1 +x (e), 2 -z (n), 3 +z (s)
@@ -971,7 +970,7 @@ class Level:
         self.signs = []       # (label, x, y, z): sign labels
         self.decals = []      # dicts (k_decal), checked and baked in emit
         self.shafts = []      # (line, top, bottom, half width)
-        self.lamps = []       # (x, z): street lamps (night light)
+        self.lamps = []       # (x, y, z, range, aim): street lamps' lights (night light)
         self.pits = []        # dicts (k_pit): tunnel mouths are cut in their walls
         self.pipes = []       # dicts (k_pipe)
         self.sweeps = []      # dicts (k_sweep, its legs: k_leg), built by finish_sweeps
@@ -1168,8 +1167,10 @@ class Level:
                     self.casters.append((list(pts) + [(q[0], bottom, q[2]) for q in pts], 1.0, k, it.line))
         elif k == 'lamp':
             x, z = it.nums('at', 2)
-            box(x - 0.07, x + 0.07, 0.0, 4.2, z - 0.07, z + 0.07)
-            box(x - 0.25, x + 0.25, 4.2, 4.4, z - 0.25, z + 0.25)
+            b, top = lamp_dims(it)
+            box(x - 0.07, x + 0.07, b, top, z - 0.07, z + 0.07)
+            hh = 0.2 if not it.has('h') else 0.25
+            box(x - 0.25, x + 0.25, top, top + hh, z - 0.25, z + 0.25)
         elif k == 'rail':
             for m in meshes:
                 bar = [q for poly in m.polys[:6] for q in poly[0]]
@@ -2592,16 +2593,37 @@ class Level:
 
     def k_lamp(self, it):
         x, z = it.nums('at', 2, required=True)
-        self.lamps.append((f32(x), f32(z)))
+        b, top = lamp_dims(it)
+        nt = night(root_dir())
+        rng = it.num('range', nt['lamp_range'])
+        if rng <= 0:
+            raise LevelError(f"line {it.line}: lamp: range= must be > 0")
+        # the light just under the head (LAMP_H on a street lamp)
+        aim = None
+        if it.has('aim'):  # a floodlight: nothing behind it is lit (the bake)
+            ax, az = it.nums('aim', 2)
+            ln = math.hypot(ax, az)
+            if ln < 1e-6:
+                raise LevelError(f"line {it.line}: lamp: aim= needs a direction")
+            aim = (ax / ln, az / ln)
+        self.lamps.append((f32(x), f32(top + nt['lamp_h'] - 4.2), f32(z), f32(rng), aim))
         m = Mesh()
-        m.lamp_head = (x, z)  # its head lights up at night
+        m.lamp_head = (x, z, top)  # its head lights up at night
         c = MATS['lamp'][0]
-        box_mesh(m, x - 0.07, x + 0.07, 0, 4.2, z - 0.07, z + 0.07, c, c, skip=('-y', '+y'))
-        box_mesh(m, x - 0.25, x + 0.25, 4.2, 4.4, z - 0.25, z + 0.25, MATS['light'][0], c)
-        self.add_mesh(m)
+        if not it.has('h'):  # a street lamp
+            box_mesh(m, x - 0.07, x + 0.07, b, top, z - 0.07, z + 0.07, c, c, skip=('-y', '+y'))
+            box_mesh(m, x - 0.25, x + 0.25, top, top + 0.2, z - 0.25, z + 0.25, MATS['light'][0], c)
+            self.add_mesh(m)
+        else:  # a mast: few triangles (seen from afar, many at once)
+            mid, m.far2 = Mesh(), Mesh()
+            mast_mesh(m, x, z, b, top, c, MATS['light'][0])
+            mast_mesh(mid, x, z, b, top, c, MATS['light'][0], hood=False)
+            mast_mesh(m.far2, x, z, b, top, c, MATS['light'][0], hood=False, pole=False)
+            mid.lamp_head = m.far2.lamp_head = m.lamp_head
+            self.add_mesh(m, coarse=mid)
         # The pole blocks (a little wider than drawn); nothing to land on.
         self.add_col(kind=COL_BOX, dir=0, walls=15, x0=x - 0.1, z0=z - 0.1,
-                     x1=x + 0.1, z1=z + 0.1, y0=0.0, y1=4.4)
+                     x1=x + 0.1, z1=z + 0.1, y0=b, y1=top + 0.2)
 
     def k_tree(self, it):
         x, z = it.nums('at', 2, required=True)
@@ -2843,9 +2865,16 @@ class Level:
             pal = it.get('pal')
             if mode == 'darken' or pal not in gen_decals.PALETTES or pal in gen_decals.DARK_PALETTES:
                 raise LevelError(f"line {it.line}: decal {tex}: bad pal= {pal!r}")
-        face = it.get('face', 'up')
-        if face not in self.DECAL_NORMALS:
-            raise LevelError(f"line {it.line}: face= must be n, e, s, w or up")
+        if it.has('normal'):  # any surface: right is level, down along it
+            face = None
+            n = unit(it.nums('normal', 3))
+            if math.hypot(n[0], n[2]) < 1e-3:
+                raise LevelError(f"line {it.line}: decal normal= straight up: use face=up")
+        else:
+            face = it.get('face', 'up')
+            if face not in self.DECAL_NORMALS:
+                raise LevelError(f"line {it.line}: face= must be n, e, s, w or up")
+            n = self.DECAL_NORMALS[face]
         c = it.nums('at', 3, required=True)
         w, h = it.nums('size', 2, required=True)
         if w <= 0 or h <= 0:
@@ -2856,17 +2885,23 @@ class Level:
         hw, hh = round(w * 500), round(h * 500)
         if max(hw, hh) > 32767:
             raise LevelError(f"line {it.line}: decal too big")
-        n = self.DECAL_NORMALS[face]
         if face == 'up':  # texture right = east, down = south
             u, v = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
-        else:  # right as seen from in front, down = -y
+        elif face is not None:  # right as seen from in front, down = -y
             u, v = (n[2], 0.0, -n[0]), (0.0, -1.0, 0.0)
+        else:  # right level, as seen from in front; down along the surface
+            u = unit((n[2], 0.0, -n[0]))
+            v = cross(u, n)
         cr, sr = rc / 16384, rs / 16384  # turned counter-clockwise
+        # (game.c draw_decals: right and normal in Q14, down = right x normal)
+        ru = [u[i] * cr - v[i] * sr for i in range(3)]
+        q_u = tuple(round(x * 16384) for x in ru)
+        q_n = tuple(round(x * 16384) for x in n)
         u, v = ([(u[i] * cr - v[i] * sr) * hw / 1000 for i in range(3)],
                 [(u[i] * sr + v[i] * cr) * hh / 1000 for i in range(3)])
         self.decals.append(dict(
             line=it.line, tex=tex, pal=pal, n=n, w=w, h=h, face=face,
-            hw=hw, hh=hh, rc=rc, rs=rs,
+            hw=hw, hh=hh, q_n=q_n, q_u=q_u,
             c=[c[i] + n[i] * DECAL_LIFT for i in range(3)], u=u, v=v))
 
     def k_shaft(self, it):
@@ -4355,6 +4390,10 @@ def unit(v):
     return tuple(x / ln for x in v)
 
 
+def cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
 def thickness(pts, n):
     """A planar polygon's smaller extent within its plane."""
     t, b = basis(n)
@@ -4595,6 +4634,59 @@ def light_mesh(mesh, shadows=None):
 LAMP_STEP = 0.4  # m: a lamp's light is tested for blockers this often
 
 
+LAMP_AIM_SOFT = 0.25  # a floodlight's edge: lit fully from this far in front (cos)
+
+
+def lamp_aim(aim, x, z, p):
+    """How much of a lamp at (x, z) aimed `aim` (level, unit; None: all
+    round) reaches p: all in front of it and right under it, none behind,
+    eased over LAMP_AIM_SOFT round the side. (The bake only: the rider is
+    lit all round, game.c lamp_share.)"""
+    if aim is None:
+        return 1.0
+    dx, dz = p[0] - x, p[2] - z
+    d = math.hypot(dx, dz)
+    if d < 0.3:
+        return 1.0
+    c = (dx * aim[0] + dz * aim[1]) / d
+    return max(0.0, min(1.0, (c + LAMP_AIM_SOFT) / (2 * LAMP_AIM_SOFT)))
+
+
+def mast_mesh(m, x, z, b, top, c, light, hood=True, pole=True):
+    """A lamp mast: a three-sided pole from b to top, a light panel (0.6 m
+    square) facing down at the top under a four-sided hood (6 + 2 + 4
+    triangles; its far versions: without the hood, then the panel alone,
+    a light at night)."""
+    r = 0.09
+    ring = [(x + r * math.cos(a), z + r * math.sin(a))
+            for a in (math.radians(90 + 120 * k) for k in range(3))]
+    for k in range(3 if pole else 0):
+        (ax, az), (bx, bz) = ring[k], ring[(k + 1) % 3]
+        n = (az - bz, 0.0, bx - ax)  # (counter-clockwise ring: outward)
+        if sum(n[i] * ((ax + bx) / 2 - x, 0, (az + bz) / 2 - z)[i] for i in range(3)) < 0:
+            n = tuple(-v for v in n)
+        m.quad((ax, b, az), (bx, b, bz), (bx, top, bz), (ax, top, az), n, c)
+    h = 0.3
+    sq = [(x - h, z - h), (x + h, z - h), (x + h, z + h), (x - h, z + h)]
+    m.quad(*[(px, top, pz) for px, pz in sq], (0.0, -1.0, 0.0), light)
+    if hood:
+        apex = (x, top + 0.25, z)
+        for k in range(4):
+            (ax, az), (bx, bz) = sq[k], sq[(k + 1) % 4]
+            mx, mz = (ax + bx) / 2 - x, (az + bz) / 2 - z
+            m.tri((ax, top, az), (bx, top, bz), apex, (mx, 0.6, mz), c)
+
+
+def lamp_dims(it):
+    """A `lamp` item's foot (base=, y) and pole top (h= over the foot; its
+    head is the 0.2 m above, its light just under the head)."""
+    b = it.num('base', 0.0)
+    h = it.num('h', 4.2)
+    if h < 1.0:
+        raise LevelError(f"line {it.line}: lamp: h= must be >= 1")
+    return b, b + h
+
+
 class NightLight:
     """The night's light at a point (tuning.h NIGHT_*, LAMP_*): ambient,
     the moon, and each lamp in range that the point can see."""
@@ -4604,8 +4696,9 @@ class NightLight:
         self.solids = solids
         self.lamps = lv.lamps
         self.cell = {}
-        r = self.nt['lamp_range']
-        for i, (x, z) in enumerate(self.lamps):
+        # the farthest any lamp reaches (what a bake stage must read round it)
+        self.reach = max([self.nt['lamp_range']] + [lp[3] for lp in self.lamps])
+        for i, (x, _, z, r, _) in enumerate(self.lamps):
             for j in range(int(math.floor((z - r) / 8)), int(math.floor((z + r) / 8)) + 1):
                 for k in range(int(math.floor((x - r) / 8)), int(math.floor((x + r) / 8)) + 1):
                     self.cell.setdefault((k, j), []).append(i)
@@ -4620,9 +4713,9 @@ class NightLight:
             return True
         if key in self.cache:
             return self.cache[key]
-        x, z = self.lamps[i]
+        x, ly, z, _, _ = self.lamps[i]
         q0 = tuple(p[k] + n[k] * 0.05 for k in range(3))
-        q1 = (x, self.nt['lamp_h'], z)
+        q1 = (x, ly, z)
         d = math.dist(q0, q1)
         steps = int(d / LAMP_STEP)
         ok = True
@@ -4640,13 +4733,11 @@ class NightLight:
     def lamp_share(self, p):
         """The lamps' light at p (sum of w(d) of those in range), at
         most 1: what lights a prop at run time (lvl_inst_t.lamp)."""
-        nt = self.nt
-        R = nt['lamp_range']
         share = 0.0
-        for x, z in self.lamps:
-            d = math.dist(p, (x, nt['lamp_h'], z))
+        for x, ly, z, R, aim in self.lamps:
+            d = math.dist(p, (x, ly, z))
             if d < R:
-                share += (1.0 - (d / R) ** 2) ** 2
+                share += (1.0 - (d / R) ** 2) ** 2 * lamp_aim(aim, x, z, p)
         return min(1.0, share)
 
     def factor(self, p, n):
@@ -4655,18 +4746,17 @@ class NightLight:
         m = max(0.0, sum(n[k] * nt['moon'][k] for k in range(3)))
         for c in range(3):
             f[c] += nt['moon_k'] * nt['moon_rgb'][c] * m
-        R = nt['lamp_range']
         for i in self.cell.get((int(math.floor(p[0] / 8)), int(math.floor(p[2] / 8))), ()):
-            x, z = self.lamps[i]
-            l = (x - p[0], nt['lamp_h'] - p[1], z - p[2])
+            x, ly, z, R, aim = self.lamps[i]
+            l = (x - p[0], ly - p[1], z - p[2])
             d = math.sqrt(sum(v * v for v in l))
             if d >= R or d < 1e-6:
                 continue
             cos = sum(n[k] * l[k] for k in range(3)) / d
             if cos <= 0.0:
                 continue
-            w = (1.0 - (d / R) ** 2) ** 2
-            if not self.lamp_vis(i, p, n):
+            w = (1.0 - (d / R) ** 2) ** 2 * lamp_aim(aim, x, z, p)
+            if w <= 0.0 or not self.lamp_vis(i, p, n):
                 continue
             for c in range(3):
                 f[c] += nt['lamp_k'] * nt['lamp_rgb'][c] * w * cos
@@ -4689,7 +4779,7 @@ def night_mesh(mesh, light):
     head = getattr(mesh, 'lamp_head', None)
     out_all = []
     for i, poly in enumerate(mesh.polys):
-        if head is not None and min(q[1] for q in poly[0]) >= 4.19:
+        if head is not None and min(q[1] for q in poly[0]) >= head[2] - 0.01:
             out_all.append((light.nt['head'], None))
             continue
         n = normals[i]
@@ -6789,7 +6879,7 @@ def bake_meshes(lv, by_chunk, shadows, ao_solids, nlight):
                 dark, {k: v - st0.get(k, 0) for k, v in shadows.stats.items()
                        if v != st0.get(k, 0)})  # (only what this job added)
 
-    M = nlight.nt['lamp_range'] + 2 * Solids.CELL  # reach of what a stage reads
+    M = nlight.reach + 2 * Solids.CELL  # reach of what a stage reads
     if BAKE_PREVIEW:
         M = 2 * Solids.CELL
 
@@ -6809,7 +6899,7 @@ def bake_meshes(lv, by_chunk, shadows, ao_solids, nlight):
                                                  max(sg[0][0], sg[1][0]), max(sg[0][2], sg[1][2]), M)]
         holes = [h for h in lv.holes if near(*h[:4], M)]
         chans = [S for S in lv.channels if near(*S.bbox, M)]
-        lamps = [lp for lp in lv.lamps if near(lp[0], lp[1], lp[0], lp[1], M)]
+        lamps = [lp for lp in lv.lamps if near(lp[0], lp[2], lp[0], lp[2], M)]
         casters = [(shadows.casters[k][:2], k in shadows.ground_skip)
                    for k in shadows.near([(x0 - 0.1, 0, z0 - 0.1), (x1 + 0.1, 0, z1 + 0.1)])]
         under = any(getattr(mm, 'under', False) for mm in meshes)
@@ -7477,10 +7567,10 @@ def emit_level(lv, out, mesh_names):
           ["{%s, %s, %s, %s}" % (cstr(t), cfloat(x), cfloat(y), cfloat(z))
            for t, x, y, z in lv.signs])
     table(f"{p}_decals", 'lvl_decal_t',
-          ["{%s, %s, %d, %d, %d, %d, %s, DTEX_%s, DPAL_%s, %d}" % (
+          ["{%s, %s, %d, %d, {%d, %d, %d}, {%d, %d, %d}, DTEX_%s, DPAL_%s, %d}" % (
               ", ".join(cfloat(x) for x in d['c']),
               cfloat(math.hypot(d['hw'], d['hh']) / 1000), d['hw'], d['hh'],
-              d['rc'], d['rs'], DECAL_FACE[d['face']], d['tex'].upper(),
+              *d['q_n'], *d['q_u'], d['tex'].upper(),
               d['pal'].upper(), b) for d, b in decal_rows])
     table(f"{p}_contacts", 'lvl_contact_t',
           ["{%d, %d, %d, %d, %d}" % (round(x * 100), round(z * 100), round(y * 100),
@@ -7503,7 +7593,7 @@ def emit_level(lv, out, mesh_names):
             out.append("};")
     lv.stats['shadow_decal_textures'] = len(tex_sym)
     table(f"{p}_lamps", 'lvl_lamp_t',
-          ["{%s, %s}" % (cfloat(x), cfloat(z)) for x, z in lv.lamps])
+          ["{%s}" % ", ".join(cfloat(v) for v in lp[:4]) for lp in lv.lamps])
     table(f"{p}_glows", 'lvl_glow_t',
           ["{%s}" % ", ".join(cfloat(v) for v in g) for g in lv.glows])
     table(f"{p}_shadows", 'lvl_shadow_t',

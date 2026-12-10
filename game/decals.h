@@ -23,7 +23,10 @@ enum {
   DTEX_PUDDLE_B = 13, /* 32x32 reflect */
   DTEX_BAYS = 14, /* 32x16 paint */
   DTEX_BAYS_DOUBLE = 15, /* 32x32 paint */
-  DTEX_COUNT = 16
+  DTEX_STREAKS = 16, /* 16x32 darken */
+  DTEX_TAG_ZUBO = 17, /* 32x16 darken */
+  DTEX_TAG_VEXA = 18, /* 32x16 darken */
+  DTEX_COUNT = 19
 };
 enum {
   DPAL_POSTER_WARM = 0,

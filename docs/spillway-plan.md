@@ -64,7 +64,7 @@ differs where noted under Decisions.)
 | 1 | The tunnel: drain yard funnel -> storm drain -> the valley's top | done (8ee4ca0) |
 | 2 | The valley's shape and slopes, nothing on it, ridden top to bottom by a scripted rider | done (ee1b5b0, b9eb9dc, eae2f15) |
 | 3 | The features: teleport, drop-ins D1-D5, car park and lift pads, the channel's features (spill steps' rails, V5 kickers/boxes/ledges, the gated spillway, drain gaps), valley challenges | done (57cc9f7, 29a2eda, 128934e, d1f4168) |
-| 4 | Dressing and lighting: walls' look, lamps, the skyline, LOD, zones, the rim road | to do |
+| 4 | Dressing and lighting: walls' look, lamps, the skyline, LOD, zones, the rim road | done (rim road dropped: the car park covers it) |
 
 Before phase 4: rendering fix (LOD shape-preserving, dithered fades, valley
 occlusion, longer draw distance) done in a separate session; phase 4 must
@@ -108,6 +108,24 @@ XF 6.39 RA 10.24 DE 0.32 FX 0.78 PU 5.70; queue peak 981 (limit 1056);
 B binary (one 64 KiB sector left). Then (owner) the coarse channel
 pieces' dark end caps replaced by full-section end rings: valley 211 m,
 23.6 ms average, worst 28.4 ms, queue peak 980; flash 2,257,004 B.
+
+Phase 4 in detail:
+
+| Item | Status |
+|---|---|
+| Skyline, LOD, zones | done before phase 4 (rendering fix: two valley panoramas, shape-keeping channel LODs with timed fades, valley fog zones) |
+| Lamps: masts on the south berm and the bowl's deck, aimed floodlights | done (13; lamps take base=, h=, range=, aim=) |
+| Walls' look: decals on any surface (normal=); cracks, skid marks, water streaks, black tags | done (69 decals) |
+| The rim road | dropped: the car park (phase 3) covers its stretch |
+| Night replay `valley_night`; goldens re-recorded and viewed; `make all` | done |
+
+Phase 4 figures (2026-12-10): bench valley area (estimated N0120) worst
+28.7 ms, average 23.7 ms, draw distance 210 m, queue peak 961, 0 pops,
+0.5 groups fading a frame; camcorder 31.1 / 24.9; night 28.4 / 23.2.
+Whole fly-through: day 32.1 / 24.3, camcorder 31.2 / 25.1, night 29.0 /
+22.8, night + camcorder 30.7 / 24.6; queue peak 982. Play test queue
+peak 1055 of 1056 (the plaza, as before). RAM 130,230 B (unchanged);
+flash 2,290,064 B binary (35 of 36 budgeted sectors).
 
 ## Decisions so far, and why
 
@@ -189,9 +207,29 @@ pieces' dark end caps replaced by full-section end rings: valley 211 m,
     north bank can still bail (as before).
   - **The spillway dividers are 0.5 m** (1.2 m planned), so they can be
     ollied onto from the lanes, not only ridden up their noses.
+- **Phase 4, 2026-12-10**:
+  - **Lamps are masts on the south berm** (opposite the drop-ins, the
+    quarter pipe's side), every 28 m, set back from the coping so airs
+    off the quarter pipe come down in front of them; 6 m tall, their
+    light reaching 18 m: the floor, not the far hill (22 m lit it in
+    fan stripes). Street lamps (4.15 m, 11 m) couldn't reach the floor
+    from a berm 5 m above it.
+  - **Masts are floodlights** (`aim=`): lit all round, the hill behind
+    each one glowed. Only the bake knows the aim; the rider is lit
+    all round (no RAM or per-frame cost).
+  - **Masts are 12 / 8 / 2 triangles** by LOD level (the far one is the
+    light panel: a light at night): with box poles (20 triangles) the
+    play test's queue peak went to 1081 of 1056.
+  - **Decals on any surface** (`normal=`), not new wall textures: the
+    texture cache has no RAM to spare, decals live in flash; graffiti
+    can only go on walls facing n/e/s/w and the channel's walls bend.
+    Tags are darken decals (black spray), right by day and night.
+  - **No rim road**: the car park runs from the streets to the rim over
+    the stretch it was planned for.
 - **Budgets**: RAM is at its limit (~200 B free), so nothing new may take
   RAM; flash budget raised to 2304 KiB (owner: ~2.5 MiB usable); the
-  rim road is deferred for want of triangle-queue room.
+  rim road was deferred for want of triangle-queue room (then dropped in
+  phase 4).
 
 ## Acceptance checks
 

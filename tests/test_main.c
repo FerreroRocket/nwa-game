@@ -1519,7 +1519,18 @@ static void test_level_decals(void) {
   int bad = 0;
   for (int i = 0; i < lv->n_decals; i++) {
     const lvl_decal_t *d = &lv->decals[i];
-    bad += d->tex >= DTEX_COUNT || d->pal >= DPAL_COUNT || d->face > DECAL_UP;
+    bad += d->tex >= DTEX_COUNT || d->pal >= DPAL_COUNT;
+    { /* unit normal and right, at right angles (Q14) */
+      const long nn = (long)d->n[0] * d->n[0] + (long)d->n[1] * d->n[1] +
+                      (long)d->n[2] * d->n[2],
+                 uu = (long)d->u[0] * d->u[0] + (long)d->u[1] * d->u[1] +
+                      (long)d->u[2] * d->u[2],
+                 nu = (long)d->n[0] * d->u[0] + (long)d->n[1] * d->u[1] +
+                      (long)d->n[2] * d->u[2];
+      const long one = 16384L * 16384L;
+      bad += labs(nn - one) > one / 500 || labs(uu - one) > one / 500 ||
+             labs(nu) > one / 500;
+    }
     if (d->tex < DTEX_COUNT)
       bad += k_decal_tex[d->tex].darken == 2
                  ? d->pal != DPAL_PUDDLE

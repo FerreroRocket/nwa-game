@@ -454,6 +454,35 @@ def skid(seed):
     return cv
 
 
+def streaks(seed):
+    """Water stains down a wall from its top edge: uneven dark runs, darkest
+    near the top, fading and thinning out downward."""
+    rng = random.Random(seed)
+    cv = Canvas(16, 32)
+    for x in range(16):
+        if rng.random() < 0.3:
+            continue
+        top = rng.uniform(3.5, 6.0)  # how dark it starts (stain ramp 1..9)
+        ln = rng.uniform(8, 31)
+        for y in range(int(ln)):
+            v = top * (1 - y / ln) + rng.uniform(-0.6, 0.6)
+            if v > 0.8:
+                cv.set(x, y, min(9, max(1, int(round(v)))))
+    return cv
+
+
+def dark_tag(word, seed):
+    """A handstyle tag (tag()) as a darken decal: black spray, so it reads
+    on any wall by day and by night: strokes dark (12), shadow and drips
+    lighter (10, 11)."""
+    cv = tag(word, 32, 16, seed)
+    remap = {1: 10, 2: 12, 7: 11}
+    for y in range(cv.h):
+        for x in range(cv.w):
+            cv.px[y][x] = remap.get(cv.px[y][x], 0)
+    return cv
+
+
 def stencil_bot(seed):
     """A spray stencil of a made-up robot head (2): eyes and mouth cut
     out, an antenna, overspray dots (7) round it."""
@@ -645,6 +674,9 @@ TEXTURES = [
     ('puddle_b', lambda: puddle(19, 32, 32), 'reflect', 'puddle'),
     ('bays', lambda: bays(20, 16), 'paint', 'paint_white'),
     ('bays_double', lambda: bays(21, 32), 'paint', 'paint_white'),
+    ('streaks', lambda: streaks(22), 'darken', 'dark'),
+    ('tag_zubo', lambda: dark_tag('ZUBO', 23), 'darken', 'dark'),
+    ('tag_vexa', lambda: dark_tag('VEXA', 24), 'darken', 'dark'),
 ]
 PAL_NAMES = list(PALETTES)
 

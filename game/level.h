@@ -303,16 +303,14 @@ typedef struct {
 
 /* A decal (render/raster.h r_draw_decal) on a surface: its centre (just
  * off the surface), bounding radius, half width and height (mm), the
- * surface it's on (DIR_* for a wall facing that way, DECAL_UP for a flat
- * top: texture right = east, down = south) and its turn counter-clockwise
- * as seen from in front (cos and sin, 1 = 16384); texture and palette
+ * surface's normal and the texture's right (Q14, 1 = 16384; turned by
+ * the decal's rotation; its down is right x normal); texture and palette
  * (game/decals.h), and its brightness (/255) baked from the occlusion. */
-#define DECAL_UP 4
 typedef struct {
   float x, y, z, radius;
   int16_t hw, hh;
-  int16_t rc, rs;
-  uint8_t face, tex, pal, bright;
+  int16_t n[3], u[3];
+  uint8_t tex, pal, bright;
 } lvl_decal_t;
 
 /* Contact darkening along a wall's base (baked AO on the ground, drawn as
@@ -347,9 +345,11 @@ typedef struct {
   uint8_t wlog2, hlog2;
 } lvl_shadow_t;
 
-/* A street lamp (its pole's foot; the light is LAMP_H m up). */
+/* A street lamp's light (just under its head: LAMP_H m over the foot of
+ * a street lamp; higher on a mast) and how far it reaches (LAMP_RANGE on
+ * a street lamp). */
 typedef struct {
-  float x, z;
+  float x, y, z, range;
 } lvl_lamp_t;
 
 typedef struct {

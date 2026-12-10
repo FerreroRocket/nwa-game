@@ -1,0 +1,23 @@
+# The valley at night (night on through the pause menu, as
+# tests/replays/night.txt): the masts' light pools down the channel.
+# Golden: tests/golden/valley_night/.
+start city:valley
+2 BACK down
+3 BACK up
+5 UP down
+6 UP up
+8 UP down
+9 UP up
+11 UP down
+12 UP up
+14 UP down
+15 UP up
+17 UP down
+18 UP up
+20 OK down
+21 OK up
+24 BACK down
+25 BACK up
+28 OK down
+60 OK up
+420 end

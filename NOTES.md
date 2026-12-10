@@ -1426,7 +1426,8 @@ To do:
 
 - Decals (9c): affine texturing, so big ground decals near the camera
   bend a little along their diagonal; one fog level per decal; only on
-  flat faces (walls facing n/e/s/w, flat tops), not slopes or ramps. The
+  flat faces (walls facing n/e/s/w, flat tops) or, with `normal=`
+  (2026-12-10), any surface flat over the decal's size. The
   depth bias (half a pixel's depth change) can let a decal show over
   something touching its surface (wheels on a stain). Stains on the
   ground are small slivers from the chase camera unless close.
@@ -2136,3 +2137,42 @@ popping in). Done:
   frames near the bowl end run ~30 ms at full reach (the adaptive
   distance pulls in); not yet timed on the calculator (FLY-THROUGH TEST).
 - Phase 4 must keep within these figures (docs/spillway-plan.md).
+
+## Spillway valley, phase 4: dressing and lighting (2026-12-10)
+
+- Lamps take `base=` (their foot's y), `h=` (a mast that tall), `range=`
+  and `aim=x,z` (levels/README.md). lvl_lamp_t is now the light itself
+  (x, y, z, range), so game.c lamp_share lights the rider by each lamp's
+  own height and reach. A mast is 12 triangles (three-sided pole, light
+  panel, hood), 8 at LOD level 1 (no hood), 2 at level 2 (the panel: a
+  light at night); with 20-triangle boxes the play test's queue went to
+  1081. `aim`: a floodlight lights only what's in front of it, eased
+  round the side (gen-level.py lamp_aim; the bake only, the rider is lit
+  all round): unaimed, the hill behind each mast glowed in stripes.
+- Valley: 11 masts on the south berm every 28 m (6 m, reaching 18 m,
+  aimed across the channel; 22 m lit the far hill in fan stripes) and 2
+  on the bowl's deck. Night shows pools of lamp light down the channel.
+- Decals on any surface: `normal=x,y,z` (right level, down along it);
+  lvl_decal_t stores a Q14 normal and right instead of face + rotation
+  (same image for the old ones: cardinal faces give the same floats).
+  New darken decals: `streaks` (water stains), `tag_zubo`, `tag_vexa`
+  (black spray tags: right by day and night). 69 in the valley: cracks
+  and skid marks on the floor, streaks down the quarter pipe's vert and
+  the retaining walls, tags on the walls. Placed by
+  captures/valley-plan/dressing.py (gitignored), which checks each
+  against the solids as the converter does; a marked block in city.lvl.
+- The rim road is dropped: the car park (phase 3) covers its stretch.
+- Replay `valley_night` (golden every 60 frames). Goldens re-recorded:
+  valley, drain, drain_night (the dressing), challenge_stairs,
+  triple_backflip (1-4 px: masts in the skyline panoramas).
+- Figures: bench valley area (estimated N0120): worst 28.7 ms, average
+  23.7, draw distance 210 m, queue peak 961, pops 0, fading 0.5 a frame
+  (before: 28.4 / 23.6 / 211 m / 980); camcorder 31.1 / 24.9; night
+  28.4 / 23.2. Whole fly-through: day 32.1 / 24.3, camcorder 31.2 /
+  25.1, night 29.0 / 22.8, night + camcorder 30.7 / 24.6; queue 982;
+  pops 0. Play test queue peak 1055 of 1056 (the plaza, as before). RAM
+  130,230 B (unchanged); flash 2,290,064 B binary (35 of 36 sectors).
+- Known: lamp pools on textured floors step per triangle (as the
+  city's); the retaining walls past TEX_FAR are still plain; decals
+  show within ~24 m only.
+

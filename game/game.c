@@ -1356,17 +1356,12 @@ static void draw_shafts(const level_t *lv, vec3_t eye) {
 /* Decals near enough to see (DECAL_DIST, tuning.h) and facing the eye.
  * Drawn after the level: they lie on its surfaces. */
 static void draw_decals(const level_t *lv, vec3_t eye, float fog_end) {
-  /* Per face (DIR_N, E, S, W, DECAL_UP): normal, texture right, down. */
-  static const vec3_t k_n[5] = {{0, 0, -1}, {1, 0, 0}, {0, 0, 1}, {-1, 0, 0},
-                                {0, 1, 0}};
-  static const vec3_t k_u[5] = {{-1, 0, 0}, {0, 0, -1}, {1, 0, 0}, {0, 0, 1},
-                                {1, 0, 0}};
-  static const vec3_t k_v[5] = {{0, -1, 0}, {0, -1, 0}, {0, -1, 0},
-                                {0, -1, 0}, {0, 0, 1}};
   const float far = DECAL_DIST < fog_end ? DECAL_DIST : fog_end;
+  const float q14 = 1.0f / 16384.0f;
   for (int i = 0; i < lv->n_decals; i++) {
     const lvl_decal_t *d = &lv->decals[i];
-    const vec3_t n = k_n[d->face];
+    const vec3_t n = v3((float)d->n[0] * q14, (float)d->n[1] * q14,
+                        (float)d->n[2] * q14);
     const float dx = d->x - eye.x, dy = d->y - eye.y, dz = d->z - eye.z;
     float r = d->radius * DECAL_DIST_PER_M;
     if (r > far) r = far;
@@ -1374,15 +1369,12 @@ static void draw_decals(const level_t *lv, vec3_t eye, float fog_end) {
     if (dx * n.x + dy * n.y + dz * n.z >= 0.0f) continue; /* behind */
     const vec3_t c = v3(d->x, d->y, d->z);
     if (!r_sphere_visible(c, d->radius)) continue;
-    /* Right and down turned by the decal's rotation, scaled to half its
-     * size. */
-    const float rc = (float)d->rc * (1.0f / 16384.0f),
-                rs = (float)d->rs * (1.0f / 16384.0f);
-    const vec3_t u0 = k_u[d->face], v0 = k_v[d->face];
-    const vec3_t u = v3_scale(v3_sub(v3_scale(u0, rc), v3_scale(v0, rs)),
-                              (float)d->hw * 0.001f);
-    const vec3_t v = v3_scale(v3_add(v3_scale(u0, rs), v3_scale(v0, rc)),
-                              (float)d->hh * 0.001f);
+    /* Right (turned by the decal's rotation) and down (right x normal),
+     * scaled to half its size. */
+    const vec3_t u0 = v3((float)d->u[0] * q14, (float)d->u[1] * q14,
+                         (float)d->u[2] * q14);
+    const vec3_t u = v3_scale(u0, (float)d->hw * 0.001f);
+    const vec3_t v = v3_scale(v3_cross(u0, n), (float)d->hh * 0.001f);
     const vec3_t q[4] = {v3_sub(v3_sub(c, u), v), v3_sub(v3_add(c, u), v),
                          v3_add(v3_add(c, u), v), v3_add(v3_sub(c, u), v)};
     r_draw_decal(q, n, &k_decal_tex[d->tex], k_decal_pal[d->pal],
@@ -1870,14 +1862,14 @@ static void night_camera(r_camera_t *cam) {
   cam->puddle_water = RGB565_OF(NIGHT_PUDDLE_WATER_RGB);
 }
 
-/* The street lamps' light at p (lvl_lamp_t: each in LAMP_RANGE, (1 -
- * (d / LAMP_RANGE)^2)^2), at most 1: how lit the rider is at night. */
+/* The street lamps' light at p (lvl_lamp_t: each in its range r, (1 -
+ * (d / r)^2)^2), at most 1: how lit the rider is at night. */
 static float lamp_share(const level_t *lv, vec3_t p) {
   float share = 0.0f;
-  const float r2 = LAMP_RANGE * LAMP_RANGE;
   for (int i = 0; i < lv->n_lamps; i++) {
-    const float dx = lv->lamps[i].x - p.x, dy = LAMP_H - p.y,
-                dz = lv->lamps[i].z - p.z;
+    const lvl_lamp_t *l = &lv->lamps[i];
+    const float r2 = l->range * l->range;
+    const float dx = l->x - p.x, dy = l->y - p.y, dz = l->z - p.z;
     const float d2 = dx * dx + dy * dy + dz * dz;
     if (d2 >= r2) continue;
     const float w = 1.0f - d2 / r2;

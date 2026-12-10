@@ -313,6 +313,27 @@ class Scenery(unittest.TestCase):
         self.err_road("sign at=0,0 to=NOWHERE dir=n\n", "no sign colour")
         self.err_road("sign at=0,0 to=PARK dir=up\n", "dir= must be")
 
+    def test_lamps(self):
+        # a street lamp (light LAMP_H up, LAMP_RANGE) and a mast on a box:
+        # its foot, light, reach and aim; the mast's far versions
+        lv = level("box rect=8,-1,10,1 top=2\n"
+                   "lamp at=0,0\nlamp at=9,0 base=2 h=6 range=18 aim=-1,0\n")
+        nt = gl.night(ROOT)
+        self.assertEqual(lv.lamps[0], (0.0, gl.f32(nt['lamp_h']), 0.0, gl.f32(nt['lamp_range']), None))
+        self.assertEqual(lv.lamps[1], (9.0, gl.f32(7.95), 0.0, 18.0, (-1.0, 0.0)))
+        mast, mid = lv.meshes[-1]
+        self.assertEqual((len(mast.tris), len(mid.tris), len(mast.far2.tris)), (12, 8, 2))
+        self.assertEqual(lv.cols[-1]['y0'], 2.0)
+        text = "\n".join(emit(lv))
+        self.assertIn("{9.0f, 7.95f, 0.0f, 18.0f}", text)
+        # lit in front and right under it, not behind (eased round the side)
+        self.assertEqual(gl.lamp_aim((-1.0, 0.0), 9, 0, (4, 0, 0)), 1.0)
+        self.assertEqual(gl.lamp_aim((-1.0, 0.0), 9, 0, (9.1, 0, 0)), 1.0)
+        self.assertEqual(gl.lamp_aim((-1.0, 0.0), 9, 0, (14, 0, 0)), 0.0)
+        self.assertAlmostEqual(gl.lamp_aim((-1.0, 0.0), 9, 0, (9, 0, 5)), 0.5)
+        self.err_road("lamp at=0,0 h=0.5\n", "h= must be")
+        self.err_road("lamp at=0,0 aim=0,0\n", "aim= needs")
+
     def test_sag(self):
         # a coarser transition mesh, the same collider
         fine = level("qp rect=0,0,4,3 face=s r=3\n")
@@ -478,12 +499,22 @@ class Decals(unittest.TestCase):
                          "decal tex=oil_big at=0,2,0 face=up rot=90 size=1,1\n"
                          "decal tex=crack_web at=6,0,6 face=up size=2,2\n")
         self.assertEqual(len(rows), 4)
-        self.assertIn("DIR_S, DTEX_POSTER_PAIR, DPAL_POSTER_COOL", rows[0])  # its own palette
-        self.assertIn("DIR_W, DTEX_POSTER_GIG, DPAL_POSTER_COOL", rows[1])
-        self.assertIn("0, 16384, DECAL_UP, DTEX_OIL_BIG, DPAL_DARK", rows[2])  # turned 90
+        # normal, right (Q14)
+        self.assertIn("{0, 0, 16384}, {16384, 0, 0}, DTEX_POSTER_PAIR, DPAL_POSTER_COOL", rows[0])
+        self.assertIn("{-16384, 0, 0}, {0, 0, 16384}, DTEX_POSTER_GIG, DPAL_POSTER_COOL", rows[1])
+        self.assertIn("{0, 16384, 0}, {0, 0, -16384}, DTEX_OIL_BIG, DPAL_DARK", rows[2])  # turned 90
         # lifted 1 cm off the surface, sizes in half mm
         self.assertTrue(rows[0].strip().startswith("{0.0f, 1.0f, 2.01f"))
         self.assertIn("1000, 500", rows[0])
+
+    def test_any_normal(self):
+        # a wall facing south-east: right is level, along the wall
+        body = "slope rect=-4,-4,4,4 y=0,2 up=e mat=concrete\n"
+        rows = self.rows(body + "decal tex=crack_long at=0,1,0 normal=-0.24254,0.97014,0 size=1,0.5\n")
+        self.assertEqual(len(rows), 1)
+        self.assertIn("{-3974, 15895, 0}, {0, 0, 16384}, DTEX_CRACK_LONG", rows[0])
+        self.err(body + "decal tex=crack_long at=0,1,0 normal=0.24254,0.97014,0 size=1,0.5\n",
+                 "isn't on a surface")
 
     def test_corners_off_the_surface(self):
         self.err(self.BOX + "decal tex=poster_pair at=0,1,2 face=n size=2,1\n", "isn't on a surface")
