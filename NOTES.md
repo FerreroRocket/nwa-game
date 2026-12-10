@@ -2176,3 +2176,10 @@ popping in). Done:
   city's); the retaining walls past TEX_FAR are still plain; decals
   show within ~24 m only.
 
+- (Owner) Far off, a rail was the axis-aligned box round it (LOD level
+  2, box_mesh_of): the V2 step rail, on a diagonal, became a yellow
+  block across half the channel, and rails along x or z solid blocks
+  down to their posts' feet. Every rail's level 2 is now its bar alone
+  (top and sides, 6 triangles; the box was 10). Goldens re-recorded
+  (16 replays, tens to hundreds of pixels: far rails thin). Play queue
+  peak 1055 -> 1049; bench worst 32.1 / average 24.2 ms, unchanged.

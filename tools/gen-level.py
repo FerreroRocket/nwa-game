@@ -2537,8 +2537,12 @@ class Level:
             t, s = it.mat('yellow')
             posts = int(it.num('posts', 2))
             feet = [self.post_foot(x, z, y, it) for x, y, z in rail_posts(a, b, posts)]
-            self.add_mesh(rail_mesh(a, b, w, t, MATS['lamp'][0], posts, feet),
-                          lod=False)
+            m = rail_mesh(a, b, w, t, MATS['lamp'][0], posts, feet)
+            # far off: the bar alone (top and sides), not the box round it
+            # all (a rail on a diagonal: a block across a channel)
+            m.far2 = Mesh()
+            m.far2.polys = [list(p) for k, p in enumerate(m.polys[:6]) if k in (0, 2, 3)]
+            self.add_mesh(m, lod=False)
 
     def post_foot(self, x, z, top, it):
         """Where a post under a rail at (x, top, z) stands: on the ground
