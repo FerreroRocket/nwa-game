@@ -79,7 +79,7 @@ Phase 3 in detail:
 | Yellow lift pads up D2-D5 | done (test_lift_and_teleport) |
 | Triangle queue back under its limit | done: play test peak 1056 of 1056 |
 | Goldens re-recorded and viewed; `make all` | done |
-| Channel features: V2 step rail, V3/V5/V8 kickers, V5 floor ledge and funbox (rail), north-berm walkway rails, V6 gated spillway (4 dividers, gantry), V7 drain gaps (x2) and rail | done (test_valley_features) |
+| Channel features: V2 step rail, V3/V5/V8 kickers, V5 floor ledge and funbox (rail), north-berm walkway rails, V6 gated spillway (4 dividers, 0.5 m since bcb606a; gantry), V7 drain gaps (x2) and rail | done (test_valley_features) |
 | Valley challenges: VALLEY RUN (clean, to the bowl), VALLEY SESSION (1,500 points), SKY GAP, GIANT GAP, DOUBLE DROP | done (test_valley_challenges) |
 | A bench fly path down the valley | done (28 points, drain mouth to the bowl) |
 
@@ -160,6 +160,17 @@ peak 961.
     rider scored ~2,000 in 60 s.
   - **Strike spots test threshold 60% -> 55%**: a new spawn shifted the
     random sample to 59.5%, with no spot lost anywhere new.
+- **After phase 3, 2026-12-10 (owner, bcb606a)**:
+  - **The south wall is a quarter pipe** (opposite the drop-ins, so
+    riders coming off them fast can air out and land back in): r 4,
+    5.5 m (1.5 m vert) from the flare to V4's end, 4 m (up to vertical)
+    through V5. Raising it wasn't enough: in the bends, airs drifted off
+    it. Airs off any channel wall within ~10 deg of vertical now get the
+    lip assist and guide that quarter pipes and bowls have (park.c
+    chan_vert_at), turning with the bends. Open: airs off V5's shallow
+    north bank can still bail (as before).
+  - **The spillway dividers are 0.5 m** (1.2 m planned), so they can be
+    ollied onto from the lanes, not only ridden up their noses.
 - **Budgets**: RAM is at its limit (~200 B free), so nothing new may take
   RAM; flash budget raised to 2304 KiB (owner: ~2.5 MiB usable); the
   rim road is deferred for want of triangle-queue room.
