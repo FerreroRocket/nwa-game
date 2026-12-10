@@ -47,7 +47,8 @@ static const color_t k_tex_mark[16] = {
     R_TEX_MARK, R_TEX_MARK, R_TEX_MARK, R_TEX_MARK};
 
 static stri_t s_tris[R_MAX_TRIS];
-static uint8_t s_tri_y0[R_MAX_TRIS], s_tri_y1[R_MAX_TRIS]; /* pixel rows */
+/* its first pixel row (its last: tri_y1, from its corners) */
+static uint8_t s_tri_y0[R_MAX_TRIS];
 static uint16_t s_n_tris;
 /* Band sweep: triangle indices sorted by first band, and the active list
  * (triangles touching the current band, in submission order), double
@@ -338,6 +339,14 @@ static bool pixel_bounds(const int32_t X[3], const int32_t Y[3], int *px0,
   if (*px1 > FB_W - 1) *px1 = FB_W - 1;
   if (*py1 > FB_H - 1) *py1 = FB_H - 1;
   return *px0 <= *px1 && *py0 <= *py1;
+}
+
+/* A queued triangle's last pixel row (pixel_bounds' py1, unclamped:
+ * only compared with band starts). */
+static inline int tri_y1(const stri_t *t) {
+  const int32_t a = t->y[0], b = t->y[1], c = t->y[2];
+  const int32_t maxy = a > b ? (a > c ? a : c) : (b > c ? b : c);
+  return (int)((maxy - 8 + 4096 * SUBPIX) / SUBPIX) - 4096;
 }
 
 /* Narrows [*k0, *k1] to the steps k where an edge function, w at k = 0
@@ -1271,7 +1280,6 @@ static bool queue_triangle_k(const int32_t X[3], const int32_t Y[3],
     if (t->kind == TK_GOURAUD) s_stats.g_queued++;
   }
   s_tri_y0[s_n_tris] = (uint8_t)py0;
-  s_tri_y1[s_n_tris] = (uint8_t)py1;
   s_n_tris++;
   s_stats.tris_queued++;
   return true;
@@ -2517,7 +2525,7 @@ void r_render(int band_h, r_emit_fn emit, void *ctx) {
     int i = 0, j = s_band_first[b], m = 0;
     const int jend = s_band_first[b + 1];
     for (;;) {
-      while (i < n_active && s_tri_y1[old[i]] < y0) i++;
+      while (i < n_active && tri_y1(&s_tris[old[i]]) < y0) i++;
       if (i < n_active && (j >= jend || old[i] < s_order[j])) {
         act[m++] = old[i++];
       } else if (j < jend) {

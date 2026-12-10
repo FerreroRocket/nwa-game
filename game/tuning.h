@@ -683,16 +683,28 @@
  * objects of one size), each drawn at the level its objects' projected
  * radius (px, at the adaptive draw distance) picks: full down to
  * LOD_PX_1, simplified down to LOD_PX_2, a box or silhouette down to
- * LOD_PX_CULL, then nothing. Each switch cross-fades (an ordered
- * dither: raster.h r_set_dither) while the size is within +-LOD_FADE of
- * its threshold; nearer than LOD_NEAR_FULL m (where textures and
- * Gouraud show) a group stays full, fading out of it over the next
- * LOD_NEAR_FULL * 2 * LOD_FADE m. */
+ * LOD_PX_CULL, then nothing. Nearer than LOD_NEAR_FULL m (where textures
+ * and Gouraud show) a group stays full.
+ * Each group remembers its level (game.c lod_step): it leaves it only
+ * once the size is LOD_HYST past the threshold (so a size hovering at
+ * one doesn't flicker), and a change cross-fades (an ordered dither:
+ * raster.h r_set_dither) over LOD_FADE_FRAMES rendered frames, then
+ * stands: no group is left half-dithered. A group that wasn't on
+ * screen last frame starts at its level, as do all after a cut (the
+ * eye jumping LOD_CUT m: a lift, a respawn). (LOD_FADE: the half-width of
+ * the old size-driven fade band, now only the near limit's margin.) */
 #define LOD_PX_1 40.0f
 #define LOD_PX_2 12.0f
 #define LOD_PX_CULL 1.5f
 #define LOD_FADE 0.08f
 #define LOD_NEAR_FULL 20.0f
+#define LOD_HYST 0.10f
+#define LOD_FADE_FRAMES 6
+#define LOD_CUT 10.0f /* m: the eye jumping this far in a frame is a cut */
+/* A fade draws both levels: while the last frame queued more than this
+ * share of R_MAX_TRIS, a change is made at once (shed like the shadows,
+ * SHADOW_QUEUE_MAX; the bench counts it as a pop). */
+#define LOD_FADE_QUEUE_MAX 0.70f
 /* The skyline (game/skyline.c) behind everything, in levels that have
  * one: the fog then stops SKY_FOG_GAP short of the sky and the last of
  * the draw distance dithers out onto the skyline (raster.h fog_gap),

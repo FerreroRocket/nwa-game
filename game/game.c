@@ -1031,6 +1031,10 @@ void game_debug_fly_view(float eye[3], float look[3]) {
   eye[0] = s.fly_eye.x, eye[1] = s.fly_eye.y, eye[2] = s.fly_eye.z;
   look[0] = s.fly_look.x, look[1] = s.fly_look.y, look[2] = s.fly_look.z;
 }
+void game_debug_cam_view(float eye[3], float look[3]) {
+  eye[0] = s.cam.eye.x, eye[1] = s.cam.eye.y, eye[2] = s.cam.eye.z;
+  look[0] = s.cam.focus.x, look[1] = s.cam.focus.y, look[2] = s.cam.focus.z;
+}
 bool game_debug_fly_done(void) { return s.fly_done; }
 void game_debug_skip_frame(void) { s.frame_open = false; }
 int game_debug_fly_page(void) { return s.fly_page; }
@@ -1093,6 +1097,9 @@ static const uint8_t *pvs_row(const level_t *lv, vec3_t eye) {
     return lv->pvs +
            (2 * lv->pvs_w * lv->pvs_h + lv->pvs_under[cell]) * lv->pvs_stride;
   }
+  if (eye.y < 0.0f && lv->pvs_deep && lv->pvs_deep[cell] != 0xFFFF &&
+      eye.y <= (float)lv->pvs_deep_y[cell] && park_in_hole(eye))
+    return lv->pvs + (size_t)lv->pvs_deep[cell] * lv->pvs_stride; /* deep in a channel */
   if (eye.y < 0.0f && lv->pvs_pit && lv->pvs_pit[cell] != 255 &&
       park_in_hole(eye)) /* down in a pit: what's seen down its tunnels */
     return lv->pvs +
@@ -1104,39 +1111,65 @@ static const uint8_t *pvs_row(const level_t *lv, vec3_t eye) {
   return NULL;
 }
 
-/* Where a LOD group of `size` m, `dist` m away (from its sphere's
- * middle, less half its spread), draws (tuning.h LOD_*): returns the
- * level (0 full .. 3 culled) and *t16, how far into the fade to the next
- * one, 0 .. R_DITHER_ALL - 1 (0: the level alone). One continuous place,
- * 0 .. 3, from the projected size (a fade across each threshold), held
- * near the eye: within LOD_NEAR_FULL m it's 0, rising a level per fade
- * band beyond. k scales the projected size (the adaptive draw distance;
- * < 1 coarser). */
-static int lod_pick(float size, float dist, float focal, float k, int *t16) {
-  static const float k_px[3] = {LOD_PX_1, LOD_PX_2, LOD_PX_CULL};
+/* LOD state (tuning.h LOD_*): per group, where it stands, 0 .. 3 x
+ * R_DITHER_ALL (level x R_DITHER_ALL + how far into the fade to the
+ * next), in bits 0-5; bit 6: on screen this frame, bit 7: last frame. */
+#define LOD_MAX_GROUPS 768 /* (tools/gen-level.py MAX_GROUPS: no level has more) */
+static uint8_t s_lod_q[LOD_MAX_GROUPS];
+#define LOD_NOW 0x40u
+#define LOD_LAST 0x80u
+static const level_t *s_lod_lv;
+static bool s_lod_snap; /* game_debug_lod_snap */
+static uint16_t s_lod_last_queued; /* the last frame's queue */
+void game_debug_lod_snap(bool on) { s_lod_snap = on; }
+#define LOD_PLACE 63u
+#define LOD_STEP ((R_DITHER_ALL + LOD_FADE_FRAMES - 1) / LOD_FADE_FRAMES)
+
+/* The level a projected size px picks, its thresholds x f (f > 1: coarser). */
+static int lod_level_px(float px, float f) {
+  return (px < LOD_PX_1 * f) + (px < LOD_PX_2 * f) + (px < LOD_PX_CULL * f);
+}
+
+/* A LOD group of `size` m, `dist` m away (from its sphere's middle, less
+ * half its spread), on screen this frame: steps its state (s_lod_q[gi])
+ * and returns the level to draw (0 full .. 3 culled) and in *t16 how far
+ * into the fade to the next one, 0 .. R_DITHER_ALL - 1 (0: the level
+ * alone). k scales the projected size (the adaptive draw distance; < 1
+ * coarser). */
+static int lod_step(int gi, float size, float dist, float focal, float k,
+                    int *t16) {
   const float px = size * focal * k / (dist > 1.0f ? dist : 1.0f);
-  float place = 3.0f;
-  for (int lvl = 0; lvl < 3; lvl++) {
-    const float hi = k_px[lvl] * (1.0f + LOD_FADE),
-                lo = k_px[lvl] * (1.0f - LOD_FADE);
-    if (px > lo) {
-      place = (float)lvl + (px >= hi ? 0.0f : (hi - px) / (hi - lo));
-      break;
+  /* where it may stand: coarser only past LOD_HYST under a threshold,
+   * finer only past LOD_HYST over one; full near the eye */
+  int lo = lod_level_px(px, 1.0f - LOD_HYST), hi = lod_level_px(px, 1.0f + LOD_HYST);
+  if (dist <= LOD_NEAR_FULL) hi = 0;
+  if (dist <= LOD_NEAR_FULL * (1.0f + LOD_FADE)) lo = 0;
+  if (lo > hi) lo = hi;
+  int q;
+  if (gi >= LOD_MAX_GROUPS) {
+    q = lod_level_px(px, 1.0f) * R_DITHER_ALL;
+  } else {
+    const uint8_t st = s_lod_q[gi];
+    if (s_lod_snap || !(st & LOD_LAST)) {
+      /* not on screen last frame: straight to its level */
+      int l = lod_level_px(px, 1.0f);
+      q = (l < lo ? lo : l > hi ? hi : l) * R_DITHER_ALL;
+    } else {
+      q = st & LOD_PLACE;
+      /* the whole level it heads for: the nearest one, kept in [lo, hi] */
+      int l = (q + R_DITHER_ALL / 2) / R_DITHER_ALL;
+      l = l < lo ? lo : l > hi ? hi : l;
+      const int goal = l * R_DITHER_ALL;
+      /* (a full queue: no room to draw two levels) */
+      const int step = s_lod_last_queued > LOD_FADE_QUEUE_MAX * R_MAX_TRIS
+                           ? 3 * R_DITHER_ALL : LOD_STEP;
+      q = q < goal ? (q + step > goal ? goal : q + step)
+                   : (q - step < goal ? goal : q - step);
     }
+    s_lod_q[gi] = (uint8_t)((unsigned)q | LOD_NOW);
   }
-  const float near = (dist - LOD_NEAR_FULL) / (LOD_NEAR_FULL * 2.0f * LOD_FADE);
-  if (near < place) place = near < 0.0f ? 0.0f : near;
-  int lvl = (int)place;
-  int t = (int)((place - (float)lvl) * (float)R_DITHER_ALL + 0.5f);
-  if (t >= R_DITHER_ALL) { /* rounds to the next level */
-    lvl++;
-    t = 0;
-  }
-  if (lvl >= 3) {
-    lvl = 3;
-    t = 0;
-  }
-  *t16 = t;
+  const int lvl = q / R_DITHER_ALL;
+  *t16 = q % R_DITHER_ALL;
   return lvl;
 }
 
@@ -1189,6 +1222,18 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod_k,
   const float focal = 0.5f * (float)FB_H * m_cosf(half) / m_sinf(half);
   memset(s_drawn_chunks, 0, sizeof s_drawn_chunks);
   if (s_lod_trace) memset(s_lod_trace, 0xFF, (size_t)s_lod_trace_n);
+  static vec3_t s_lod_eye;
+  const vec3_t jump = v3_sub(eye, s_lod_eye);
+  s_lod_eye = eye;
+  if (s_lod_lv != lv || v3_dot(jump, jump) > LOD_CUT * LOD_CUT) {
+    /* a new level, or a cut (a lift, a respawn): every group starts at
+     * its level, as if it hadn't been on screen */
+    s_lod_lv = lv;
+    memset(s_lod_q, 0, sizeof s_lod_q);
+  } else { /* this frame's marks become last frame's */
+    for (int i = 0; i < LOD_MAX_GROUPS; i++)
+      s_lod_q[i] = (uint8_t)(((s_lod_q[i] & LOD_NOW) << 1) | (s_lod_q[i] & LOD_PLACE));
+  }
   for (int c = 0; c < lv->n_chunks; c++) {
     const lvl_chunk_t *ch = &lv->chunks[c];
     if (s_chunk_filter && !(s_chunk_filter[c >> 3] >> (c & 7) & 1)) continue;
@@ -1210,7 +1255,7 @@ static void draw_level(const level_t *lv, vec3_t eye, float lod_k,
       const float dist = m_sqrtf(dx * dx + dy * dy + dz * dz) -
                          0.5f * (g->radius - g->size);
       int t16;
-      const int lvl = lod_pick(g->size, dist, focal, lod_k, &t16);
+      const int lvl = lod_step(gi, g->size, dist, focal, lod_k, &t16);
       if (s_lod_trace && gi < s_lod_trace_n)
         s_lod_trace[gi] = (uint8_t)(lvl * R_DITHER_ALL + t16);
       if (lvl < 3) draw_group(lv, g, lvl, t16);
@@ -1674,18 +1719,26 @@ static void draw_preview(vec3_t at) {
 /* ---------------------------------------------------------------- render */
 
 /* Draw distance where the camera is: the zone it's in (blended over the
- * zone's `blend` m outside it), else the level's default. */
+ * zone's `blend` m outside it, and above its `below`: that only down in
+ * a hole), else the level's default. */
 static void zone_fog(const level_t *lv, vec3_t eye, float *fog0,
                      float *fog1) {
   *fog0 = lv->fog0;
   *fog1 = lv->fog1;
+  const bool in_hole = eye.y < 0.0f && park_in_hole(eye);
   for (int i = 0; i < lv->n_zones; i++) {
     const lvl_zone_t *z = &lv->zones[i];
     float dx = eye.x < z->x0 ? z->x0 - eye.x : eye.x > z->x1 ? eye.x - z->x1 : 0.0f;
     float dz = eye.z < z->z0 ? z->z0 - eye.z : eye.z > z->z1 ? eye.z - z->z1 : 0.0f;
     float d = dx > dz ? dx : dz;
+    if (z->below < ZONE_ANY_Y) { /* down in a hole only (the rows
+                                      * that go with it: pvs_row's deep) */
+      if (!in_hole) continue;
+      const float dy = eye.y - z->below;
+      if (dy > d) d = dy;
+    }
     if (d >= z->blend) continue;
-    float t = 1.0f - d / z->blend;
+    float t = d > 0.0f ? 1.0f - d / z->blend : 1.0f;
     *fog0 += (z->fog0 - *fog0) * t;
     *fog1 += (z->fog1 - *fog1) * t;
   }
@@ -2820,6 +2873,7 @@ void game_render(void) {
     if (s.state == ST_PLAY) camfx_glitch(strike_glitch());
     if (s.state == ST_PLAY) camfx_glitch(teleport_glitch());
   }
+  s_lod_last_queued = (uint16_t)r_stats()->tris_queued;
   r_render(s.band_h, emit_band, NULL);
   perf_add(PS_RASTER, r_stats()->us_raster);
   perf_add(PS_DECALS, r_stats()->us_decals);

@@ -66,6 +66,10 @@ differs where noted under Decisions.)
 | 3 | The features: teleport, drop-ins D1-D5, car park and lift pads, the channel's features (spill steps' rails, V5 kickers/boxes/ledges, the gated spillway, drain gaps), valley challenges | done (57cc9f7, 29a2eda, 128934e, d1f4168) |
 | 4 | Dressing and lighting: walls' look, lamps, the skyline, LOD, zones, the rim road | to do |
 
+Before phase 4: rendering fix (LOD shape-preserving, dithered fades, valley
+occlusion, longer draw distance) done in a separate session; phase 4 must
+keep within its measured budget.
+
 Phase 3 in detail:
 
 | Item | Status |
@@ -90,6 +94,18 @@ FX 0.78, HU 0.00, PU 5.70; camcorder worst 31.6, average 25.2. RAM
 2,304 KiB: one 64 KiB sector left). Triangle queue: play test peak 1056
 of 1056 (the mega tower top and the plaza's west platform, 1055); bench
 peak 961.
+
+Rendering fix (2026-12-10, before phase 4; details in NOTES.md
+"Spillway rendering fix"): channel LODs keep their shape (arcs 5 -> 3 ->
+2 segments, rings by how far the path turns, berm and hill at every
+level), LOD hysteresis with timed dithered fades, valley visibility rows
+(the ground round the rim occludes), fog 100..300 m down in the valley
+(zones' `below=`), two skyline panoramas in it. Measured budget for
+phase 4 (valley area, estimated N0120): draw distance 219 m on average,
+frame average 23.6 ms, worst 28.2 ms (camcorder 31.0), by stage UP 0.19
+XF 6.39 RA 10.24 DE 0.32 FX 0.78 PU 5.70; queue peak 981 (limit 1056);
+0 pops. Whole fly-through worst 32.1 ms. RAM 130,230 B; flash 2,245,800
+B binary (one 64 KiB sector left).
 
 ## Decisions so far, and why
 

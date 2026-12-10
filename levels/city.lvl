@@ -11,6 +11,9 @@ skyline at=-80,20
 skyline at=-190,0
 skyline at=-262,-24
 skyline at=-276,-30 y=21.6 near=60
+# down in the spillway valley: its walls hide the city
+skyline at=-10,145 y=-21 near=150
+skyline at=-170,166 y=-38 near=150
 backdrop dist=300,800 h=15,60
 
 # ------------------------------------------------------------ city plaza
@@ -254,6 +257,11 @@ tree at=-299,30 base=3
 # Seen from far away: the draw distance opens out here, and distant
 # chunks are drawn simplified (LOD), so the landing shows from the top.
 zone rect=-300,-60,-112,60 fog=76,215 blend=25
+# the spillway valley, down in it (below the rim): the walls hide the city
+# (deep_pvs), so the view runs on down the valley
+# on its rim: longer than the city's (the valley's own rows: deep_pvs)
+zone rect=-300,90,100,222 fog=60,200 blend=6 below=3
+zone rect=-300,84,100,222 fog=100,300 blend=6 below=-4
 floor rect=-292,-50,-112,58 mat=parkconcrete
 # The way back to the lift: a yellow line from the run-out (south off
 # the ramp, then west) to the lift's yellow pad.

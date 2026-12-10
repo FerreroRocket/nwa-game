@@ -266,11 +266,15 @@ typedef struct {
 } lvl_challenge_t;
 
 /* Draw distance by area: fog from fog0 to fog1 (m, view depth) while the
- * camera is inside, blended over `blend` m outside the rectangle. */
+ * camera is inside (and below `below`), blended over `blend` m outside
+ * the rectangle (and above `below`). */
 typedef struct {
   float x0, z0, x1, z1;
   float fog0, fog1, blend;
+  float below; /* only for the eye below this (m; blended over `blend` m)
+                * and in a hole; ZONE_ANY_Y: any eye */
 } lvl_zone_t;
+#define ZONE_ANY_Y 10000.0f /* tools/gen-level.py ZONE_ANY_Y */
 
 /* A lift: stop on its pad and it carries you to its top spawn; a
  * teleport (`teleport`) puts you there after a moment's warp instead. */
@@ -390,6 +394,13 @@ typedef struct {
   float pvs_hi;
   const uint8_t *pvs_under;
   const uint8_t *pvs_pit;
+  /* Deep in a channel (the eye at or below pvs_deep_y[cell] m, in a
+   * hole) where pvs_deep[cell] isn't 0xFFFF, the row is
+   * pvs[pvs_deep[cell] * pvs_stride ..]: the ground round the channel
+   * hides what isn't tall enough to be seen over its rim (gen-level.py
+   * deep_pvs). NULL: none. */
+  const uint16_t *pvs_deep;
+  const int8_t *pvs_deep_y;
   const lvl_spawn_t *spawns;
   uint8_t n_spawns;
   const lvl_area_t *areas;

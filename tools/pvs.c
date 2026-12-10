@@ -4,7 +4,7 @@
  *
  *   in:  CW CH SIZE X0 Z0 STEP FAR
  *        N_OCC, then N_OCC lines: x0 z0 x1 z1 top   (already eroded)
- *        CW*CH ceilings (m)
+ *        CW*CH ceilings (m; below -9999: not solved, every chunk)
  *        N_CHUNKS, then per chunk: N_BOXES, then N_BOXES lines
  *        x0 y0 z0 x1 y1 z1 (box 0 is the whole chunk's)
  *   out: CW*CH lines, each the chunk bits as hex bytes (bit c of byte c/8)
@@ -170,6 +170,11 @@ int main(int argc, char **argv) {
       const int nex = samples(cx0, cx1, step, ex, MAXS);
       const int nez = samples(cz0, cz1, step, ez, MAXS);
       const float cl = ceil[j * cw + i];
+      if (cl < -9999.0f) { /* not solved: every chunk */
+        for (int b = 0; b < stride; b++) printf("FF");
+        printf("\n");
+        continue;
+      }
       memset(bits, 0, (size_t)stride);
       for (int c = 0; c < n_chunks; c++) {
         int vis = nb[c] > 0 &&

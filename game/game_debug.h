@@ -31,6 +31,8 @@ bool game_debug_fly_done(void);
 void game_debug_skip_frame(void);
 /* The fly-through report card's page (0-based). */
 int game_debug_fly_page(void);
+/* The chase camera's eye and look-at point now. */
+void game_debug_cam_view(float eye[3], float look[3]);
 /* The fly-through camera's eye and look-at point now. */
 void game_debug_fly_view(float eye[3], float look[3]);
 /* Draws only the level chunks whose bit is set (bit c of bits[c / 8]);
@@ -51,6 +53,9 @@ void game_debug_lod_scale(float k);
  * R_DITHER_ALL: culled by its size), or 0xFF if it wasn't looked at
  * (frustum, chunk visibility). NULL: off. */
 void game_debug_lod_trace(uint8_t *per_group, int n);
+/* Every LOD group straight to its level each frame (no fades from the
+ * last frame's state): one view rendered alone, as tests compare. */
+void game_debug_lod_snap(bool on);
 /* Textured surfaces (tuning.h TEX_FAR) on (the default) or off: every
  * surface flat, as before milestone 10. */
 void game_debug_textures(bool on);

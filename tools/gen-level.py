@@ -94,7 +94,12 @@ SWEEP_CHANNEL, SWEEP_TUBE, SWEEP_STRIP = range(3)       # lvl_sweep_t.kind
 SWEEP_WALL0, SWEEP_WALL1, SWEEP_UNDER = 1, 2, 4         # lvl_sweep_t.flags
 SWEEP_KINDS = {'channel': SWEEP_CHANNEL, 'tube': SWEEP_TUBE, 'strip': SWEEP_STRIP}
 CHAN_PIECE = 24.0   # m: a channel's meshes in pieces this long
-CHAN_ARC = 5        # segments in a channel's transition arcs (far: 2)
+CHAN_ARC = (5, 3, 2)  # segments in a channel's transition arcs: full, middle, far
+CHAN_RING_DEG = (4.0, 8.0, 20.0)  # deg: a coarser channel piece keeps a ring
+                    # where the path (plan or grade) has turned this much
+                    # since the last (chord sag under ~half a pixel at the
+                    # nearest each level is drawn: 0.15 m at 31 m, 0.9 at 104)
+CHAN_RING_MAX = (8.0, 16.0, 24.0)  # m: ... and at least this often
 CYCLOID_TOP = 75.0  # degrees: a cycloid roll-in's slope at its top
 STRIP_RING_DEG = 8.0  # degrees of turn between a strip mesh's rings
 STRIP_RING_M = 8.0    # m between them on the straight
@@ -104,13 +109,16 @@ STRIP_LOD_R = 9.0     # m: a strip's LOD levels go as an object this big
                       # (CHAN_LOD_R: in the channel's LOD groups, whose
                       # size is their members' geometric mean, without
                       # moving where its pieces switch)
-CHAN_LOD_R = 9.0    # m: a channel piece's LOD levels go as an object this big
-                    # (its middle version near, its slimmest from ~90 m)
+CHAN_LOD_R = 12.0   # m: a channel piece's LOD levels go as an object this big
+                    # (full within ~31 m, its middle version to ~104 m)
 CHAN_CUT = 8        # m: the ground is cut round a channel in blocks this size
 CHAN_SKIRT = 13.0   # m of ground drawn past a channel's rim (under the tiles;
                     # over the gap a CHAN_CUT block's corner leaves, and the
                     # far mesh's chords on bends)
 MAX_CHUNKS = 512    # game.c DRAWN_CHUNKS_MAX: the chunks drawn, a bit each
+MAX_GROUPS = 768    # game.c LOD_MAX_GROUPS: each LOD group's state, a byte each
+ZONE_ANY_Y = 10000.0  # a zone's `below` by default: any eye height
+DEEP_KEY = 1 << 20  # render chunks of a channel's floor pieces: keys from here
 SWEEP_STATION = 1.0   # m: a sweep's stations at most this far apart
 SWEEP_VC = 2.5        # m: a change of grade is eased over this much each side
 SHAPE_CAP0, SHAPE_CAP1, SHAPE_FWD_NEG = 1, 2, 4  # lvl_shape_t.flags
@@ -2184,14 +2192,14 @@ class Level:
         for k in range(npc):
             t0, t1 = cutsp[k], cutsp[k + 1]
             span = [r for r in rings if t0 - 1e-6 <= r <= t1 + 1e-6]
-            # further off: the piece's ends, where legs start and its steps;
-            # furthest: its ends and steps only
-            mid_span = sorted(set([t0] + [r for r in span[1:-1] if r in step_s or
-                                          any(abs(r - b) < 1e-6 for b in starts)] + [t1]))
-            far_span = sorted(set([t0] + [r for r in span[1:-1] if r in step_s] + [t1]))
-            # (where the paving stops: a ring, but in the slim one: there a
-            # piece is paved if all of it is)
-            mid_span = sorted(set(mid_span) | {p for p in pave if t0 < p < t1})
+            # further off: fewer rings (CHAN_RING_*), always the piece's
+            # ends, where legs start, its steps and where the paving stops
+            keep = {t0, t1} | {r for r in span if r in step_s or
+                               any(abs(r - b) < 1e-6 for b in starts) or
+                               any(abs(r - p) < 1e-6 for p in pave)}
+            span = chan_rings(S, span, keep, 0)  # (full: 3 m rings thinned)
+            mid_span = chan_rings(S, span, keep, 1)
+            far_span = chan_rings(S, span, keep, 2)
             for part in ('floor', 0, 1):
                 near = chan_mesh(S, sw, span, step_s, part, coarse=0)
                 mid = chan_mesh(S, sw, mid_span, step_s, part, coarse=1)
@@ -2199,6 +2207,9 @@ class Level:
                 if near.polys:
                     near.no_band = True
                     near.lod_r = CHAN_LOD_R
+                    # the floor and its walls, all below the rim: a chunk
+                    # of its own (the ground hides it from afar: chunk_pvs)
+                    near.deep = part == 'floor'
                     if far.polys:
                         near.far2 = far  # (not a box: a solid block in the valley)
                     else:
@@ -2745,7 +2756,8 @@ class Level:
     def k_zone(self, it):
         x0, z0, x1, z1 = it.rect()
         f0, f1 = it.nums('fog', 2, required=True)
-        self.zones.append((x0, z0, x1, z1, f0, f1, it.num('blend', 10.0)))
+        self.zones.append((x0, z0, x1, z1, f0, f1, it.num('blend', 10.0),
+                           it.num('below', ZONE_ANY_Y)))
 
     def k_skyline(self, it):
         """A panorama of the distant scene, seen from (x, y, z): emit_level
@@ -3263,7 +3275,7 @@ def chan_section(S, pr, sw, part, coarse, paved=False):
         fw, r, h = pr['w'][j], pr['r'][j], pr['h'][j]
         ext = Sweep.chan_ext(r, h)
         pts = [(fw, y, t_)]
-        na = 1 if coarse else CHAN_ARC
+        na = CHAN_ARC[coarse]
         thm = math.pi / 2 if h >= r else math.acos(max(-1.0, min(1.0, (r - h) / r))) if r > 0 else 0.0
         for i in range(1, na + 1):
             th = thm * i / na
@@ -3271,8 +3283,6 @@ def chan_section(S, pr, sw, part, coarse, paved=False):
         pts.append((fw + ext, y + h, t_))
         return pts
 
-    if part == 'floor' and coarse == 2:  # furthest: just the floor (the sides
-        return [(pr['w'][0], y, t_), (-pr['w'][1], y, t_)]  # start at its edges)
     if part == 'floor':
         left = [(u, yy, m) for u, yy, m in side(0)]
         right = side(1)
@@ -3290,11 +3300,10 @@ def chan_section(S, pr, sw, part, coarse, paved=False):
     wb = fw + Sweep.chan_ext(r, h) + pr['berm'][j]
     run = pr['run'][j]
     rim = wb + run
-    if coarse == 2:  # furthest: the side, its berm, the hill and the skirt
-        # as one slope (under the hill's top by the rim: the ground's cut
-        # there shows a softer lip, far off)
-        return [(fw, y, t_),
-                (rim + CHAN_SKIRT, -0.03, hm if run > 0.05 else t_)]
+    if coarse == 2 and run > 0.05:  # far: the berm in the hill's slope
+        return [(fw + Sweep.chan_ext(r, h), y + h, t_),
+                (rim, 0.0, hm if run > 0.05 else t_),
+                (rim + CHAN_SKIRT, -0.03, sw['hillmat'])]
     return [(fw + Sweep.chan_ext(r, h), y + h, t_), (wb, y + h, sw['bermmat']),
             (rim, 0.0, hm if run > 0.05 else t_),
             (rim + CHAN_SKIRT, -0.03, sw['hillmat'])]
@@ -3343,7 +3352,7 @@ def chan_mesh(S, sw, rings, step_s, part, coarse):
             (cx, cz), (tx, tz) = S.place(s)
             lx, lz = tz, -tx
             sg = -1.0 if part == 1 else 1.0
-            paved = (rings[-1] if coarse == 2 else s) < sw['pave'] - 1e-6
+            paved = s < sw['pave'] - 1e-6
             sec = chan_section(S, pr, sw, part, coarse, paved=paved)
             secs.append((s, (tx, tz), [((cx + lx * sg * u, yy, cz + lz * sg * u), u, yy, mt)
                                        for u, yy, mt in sec], sg, None))
@@ -3368,9 +3377,35 @@ def chan_mesh(S, sw, rings, step_s, part, coarse):
                 if (n[0] * (cx - mid[0]) + n[1] * (60.0 - mid[1]) + n[2] * (cz - mid[2])) < 0:
                     n = tuple(-v for v in n)
             m.poly(pts, n, mt)
-    if coarse == 2:  # (the middle ones' chords sag less: not worth the triangles)
+    if coarse and part == 'floor':
         chan_caps(m, S, sw, rings[0], rings[-1], part, coarse)
     return m
+
+
+def chan_rings(S, span, keep, level):
+    """A coarser channel piece's rings: of the full one's (span), those in
+    keep and enough others that the path turns (in plan plus in grade) at
+    most CHAN_RING_DEG[level] and runs at most CHAN_RING_MAX[level] m
+    between two kept."""
+    def dirn(s):
+        (_, _), (tx, tz) = S.place(s)
+        h = 0.05
+        a, b = max(0.0, s - h), min(S.length, s + h)
+        g = (S.prof(b)['y'] - S.prof(a)['y']) / max(1e-6, b - a)
+        return math.atan2(tz, tx), math.atan(g)
+
+    def turned(a, b):
+        (ha, ga), (hb, gb) = dirn(a), dirn(b)
+        dh = abs((hb - ha + math.pi) % (2 * math.pi) - math.pi)
+        return math.degrees(dh + abs(gb - ga))
+    out = [span[0]]
+    for i in range(1, len(span) - 1):
+        r, nxt = span[i], span[i + 1]
+        if r in keep or turned(out[-1], nxt) > CHAN_RING_DEG[level] or \
+                nxt - out[-1] > CHAN_RING_MAX[level] + 1e-6:
+            out.append(r)
+    out.append(span[-1])
+    return sorted(set(out))
 
 
 def chan_caps(m, S, sw, s0, s1, part, coarse):
@@ -3389,7 +3424,7 @@ def chan_caps(m, S, sw, s0, s1, part, coarse):
         y = pr['y']
         tris = []  # (u signed + left, as chan_mesh's floor part) ...
         if part == 'floor':
-            if coarse == 1:
+            if coarse:
                 for j, sg in ((0, 1.0), (1, -1.0)):
                     fw, r, h = pr['w'][j], pr['r'][j], pr['h'][j]
                     if r <= 0.0:
@@ -3397,14 +3432,6 @@ def chan_caps(m, S, sw, s0, s1, part, coarse):
                     thm = math.pi / 2 if h >= r else math.acos(max(-1.0, min(1.0, (r - h) / r)))
                     u1, y1 = fw + r * math.sin(thm), y + r * (1 - math.cos(thm))
                     tris.append([(sg * fw, y), (sg * u1, y), (sg * u1, y1)])
-        else:
-            if coarse == 2:
-                j = part
-                fw = pr['w'][j]
-                far = fw + Sweep.chan_ext(pr['r'][j], pr['h'][j]) + pr['berm'][j] + \
-                    pr['run'][j] + CHAN_SKIRT
-                sg = -1.0 if part == 1 else 1.0
-                tris.append([(sg * fw, y), (sg * far, y), (sg * far, -0.03)])
         mt = sw['hillmat'] if part != 'floor' and pr['run'][part] > 0.05 and \
             s1 >= sw['pave'] else t_
         for tri in tris:
@@ -5425,7 +5452,8 @@ def chunk_pvs(lv, chunk_keys):
     size = PVS_CELL
     cw = int(math.ceil((lv.bounds[2] - x0) / size))
     chh = int(math.ceil((lv.bounds[3] - z0) / size))
-    occ = pvs_occluders(lv, PVS_STEP / 2 + PVS_EPS)
+    # (the ground round a channel too: from afar its floor is under it)
+    occ = pvs_occluders(lv, PVS_STEP / 2 + PVS_EPS) + rim_ground(lv)
     fog_max = max([lv.fog[1]] + [z[5] for z in lv.zones])
     ceils = []
     for j in range(chh):
@@ -5570,7 +5598,7 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
     """Fixes the tunnels' bits in the rows (eyes above the ground or in a
     pit) and solves rows for eyes underground. Returns (rows, rows_hi,
     under rows, per cell its under row or 255)."""
-    under = [i for i, (key, _) in enumerate(chunk_keys) if key >= first_under]
+    under = [i for i, (key, _) in enumerate(chunk_keys) if first_under <= key < DEEP_KEY]
     if not under:
         return rows, rows_hi, [], [], []
     tubes = [c for c in lv.cols if c['kind'] in (COL_PIPE, COL_LOOP) or
@@ -5999,6 +6027,176 @@ def under_pvs(lv, by_chunk, chunks, chunk_keys, rows, rows_hi, ceils, pw, ph, fi
         pit_index[cell] = len(under_rows)
         under_rows.append(pit_rows[cell])
     return rows, rows_hi, under_rows, index, pit_index
+
+
+# Deep in a channel (the valley): the ground outside its rim hides all
+# but what stands tall enough to be seen over it.
+PVS_DEEP_AIR = 6.0    # m: an eye counts as deep up to this over the channel's
+                      # highest surface in its cell ...
+PVS_DEEP_MAX = -2.0   # ... and never above this (the rim: 0)
+PVS_DEEP_GRID = 2.0   # m: the ground round a channel as occluder cells this big
+PVS_DEEP_BAND = 12.0  # m: ... out to this far from its rim (a ray under the
+                      # ground at the rim is under it there too)
+
+
+def rim_ground(lv):
+    """The solid ground round the channels (out to PVS_DEEP_BAND from a
+    rim) as PVS occluders (x0, z0, x1, z1, top), already eroded: grid
+    cells with no hole within the erosion margin, rows of them merged,
+    at the ground's height less PVS_EPS."""
+    if not lv.channels:
+        return []
+    if getattr(lv, '_rim_ground', None) is not None:
+        return lv._rim_ground
+
+    def hole(x, z):
+        if any(h[0] < x < h[2] and h[1] < z < h[3] for h in lv.holes):
+            return True
+        return any(S.hole(x, z) for S in lv.channels)
+    # the ground round the channels: grid cells, then rows of them merged
+    m = PVS_STEP / 2 + PVS_EPS + 0.5  # (+ 0.5: holes found by sampling)
+    G, R = PVS_DEEP_GRID, 0.5
+    bx0 = min(S.bbox[0] for S in lv.channels) - PVS_DEEP_BAND - G
+    bz0 = min(S.bbox[1] for S in lv.channels) - PVS_DEEP_BAND - G
+    bx1 = max(S.bbox[2] for S in lv.channels) + PVS_DEEP_BAND + G
+    bz1 = max(S.bbox[3] for S in lv.channels) + PVS_DEEP_BAND + G
+    pad = PVS_DEEP_BAND + G + m + 1.0  # (the raster reaches past what's tested)
+    rx0, rz0 = math.floor((bx0 - pad) / R) * R, math.floor((bz0 - pad) / R) * R
+    nx = int(math.ceil((bx1 + pad - rx0) / R)) + 1
+    nz = int(math.ceil((bz1 + pad - rz0) / R)) + 1
+    acc = [[0] * (nx + 1) for _ in range(nz + 1)]  # prefix sums of holes
+    for b in range(nz):
+        row, prev, run = acc[b + 1], acc[b], 0
+        z = rz0 + b * R
+        for a in range(nx):
+            run += hole(rx0 + a * R, z)
+            row[a + 1] = prev[a + 1] + run
+
+    def holes_in(xa, za, xb, zb):  # raster points with xa <= x <= xb ...
+        a0 = max(0, int(math.floor((xa - rx0) / R)))
+        a1 = min(nx - 1, int(math.ceil((xb - rx0) / R)))
+        b0 = max(0, int(math.floor((za - rz0) / R)))
+        b1 = min(nz - 1, int(math.ceil((zb - rz0) / R)))
+        return acc[b1 + 1][a1 + 1] - acc[b0][a1 + 1] - acc[b1 + 1][a0] + acc[b0][a0]
+    keep = set()
+    for j in range(int(math.floor(bz0 / G)), int(math.ceil(bz1 / G))):
+        for i in range(int(math.floor(bx0 / G)), int(math.ceil(bx1 / G))):
+            gx, gz = i * G, j * G
+            if holes_in(gx - m, gz - m, gx + G + m, gz + G + m):
+                continue  # (not solid all round)
+            if holes_in(gx - PVS_DEEP_BAND, gz - PVS_DEEP_BAND,
+                        gx + G + PVS_DEEP_BAND, gz + G + PVS_DEEP_BAND):
+                keep.add((i, j))  # (near a hole: within the band of one)
+    ground = []
+    by_row = {}
+    for i, j in sorted(keep):
+        by_row.setdefault(j, []).append(i)
+    runs = {}  # (i0, i1) -> [j0, j1] open rectangles
+    out_boxes = []
+    for j in sorted(by_row):
+        cur = []
+        xs = by_row[j]
+        k = 0
+        while k < len(xs):
+            e = k
+            while e + 1 < len(xs) and xs[e + 1] == xs[e] + 1:
+                e += 1
+            cur.append((xs[k], xs[e]))
+            k = e + 1
+        nruns = {}
+        for span in cur:
+            if span in runs and runs[span][1] == j - 1:
+                nruns[span] = [runs[span][0], j]
+            else:
+                nruns[span] = [j, j]
+        for span, (ja, jb) in runs.items():
+            if span not in nruns or nruns[span][0] != ja:
+                out_boxes.append((span[0], ja, span[1], jb))
+        runs = nruns
+    for span, (ja, jb) in runs.items():
+        out_boxes.append((span[0], ja, span[1], jb))
+    for i0, j0, i1, j1 in out_boxes:
+        ground.append((i0 * G, j0 * G, (i1 + 1) * G, (j1 + 1) * G, -PVS_EPS))
+    lv._rim_ground = ground
+    return ground
+
+
+def deep_pvs(lv, chunk_keys, rows, under_rows, pit_index, pw, ph, first_under):
+    """Rows for eyes down in a channel, below a cell's deep ceiling: the
+    chunks pvs.c finds visible with the ground round the channels as
+    occluders too (solid ground: no hole within the erosion margin of a
+    PVS_DEEP_GRID cell, at the ground's height less PVS_EPS), for eyes at
+    the ceiling (lower eyes see less: the ground reaches down); tunnel
+    chunks as the cell's pit row (else its row) has them. Returns (rows,
+    per cell its row or -1, per cell the ceiling in whole m; deduped)."""
+    if not lv.channels:
+        return [], [], []
+    x0, z0, size = lv.bounds[0], lv.bounds[1], PVS_CELL
+
+    def hole(x, z):
+        if any(h[0] < x < h[2] and h[1] < z < h[3] for h in lv.holes):
+            return True
+        return any(S.hole(x, z) for S in lv.channels)
+
+    def surface(x, z):  # a channel's surface here, or None
+        for S in lv.channels:
+            if not S.hole(x, z):
+                continue
+            fr = S.frame(x, z)
+            if fr is None:
+                continue
+            pr = S.prof(fr[0])
+            return S.chan_height(pr, 0 if fr[1] >= 0 else 1, abs(fr[1]))
+        return None
+    # deep ceilings: cells with any of the channel's air in them
+    ceil = []
+    for j in range(ph):
+        for i in range(pw):
+            cx0, cz0 = x0 + i * size, z0 + j * size
+            top = None
+            if not any(S.bbox[0] < cx0 + size and cx0 < S.bbox[2] and
+                       S.bbox[1] < cz0 + size and cz0 < S.bbox[3] for S in lv.channels):
+                ceil.append(None)
+                continue
+            for a in range(9):
+                for b in range(9):
+                    g = surface(cx0 + size * a / 8, cz0 + size * b / 8)
+                    if g is not None and g < PVS_DEEP_MAX - 0.5:
+                        top = g if top is None else max(top, g)
+            if top is None:
+                ceil.append(None)
+            else:
+                ceil.append(int(math.ceil(min(PVS_DEEP_MAX, top + PVS_DEEP_AIR))))
+    if all(c is None for c in ceil):
+        return [], [], []
+    ground = rim_ground(lv)
+    lv.stats['pvs_deep_ground'] = len(ground)
+    occ = pvs_occluders(lv, PVS_STEP / 2 + PVS_EPS) + ground
+    fog_max = max([lv.fog[1]] + [z[5] for z in lv.zones])
+    solved = pvs_solve(pw, ph, size, x0, z0, fog_max, occ,
+                       [[PVS_NO_CEIL if c is None else c for c in ceil]], chunk_keys)[0]
+    under = [ci for ci, (key, _) in enumerate(chunk_keys) if first_under <= key < DEEP_KEY]
+    out_rows, index, seen = [], [], {}
+    for cell, c in enumerate(ceil):
+        if c is None:
+            index.append(-1)
+            continue
+        row = bytearray(solved[cell])
+        src = under_rows[pit_index[cell]] if pit_index[cell] != 255 else rows[cell]
+        for ci in under:
+            bit = src[ci >> 3] >> (ci & 7) & 1
+            row[ci >> 3] = (row[ci >> 3] & ~(1 << (ci & 7))) | (bit << (ci & 7))
+        # (never more than the cell's own row: it's for any eye in the cell)
+        base = rows[cell] if pit_index[cell] == 255 else under_rows[pit_index[cell]]
+        row = bytes(a & b for a, b in zip(row, base))
+        if row not in seen:
+            seen[row] = len(out_rows)
+            out_rows.append(row)
+        index.append(seen[row])
+    return out_rows, index, [-128 if c is None else c for c in ceil]
+
+
+PVS_NO_CEIL = -10000.0  # pvs.c: a cell not solved (every chunk)
 
 
 def pvs_solve(cw, chh, size, x0, z0, fog_max, occ, ceil_sets, chunk_keys):
@@ -6751,12 +6949,17 @@ def emit_level(lv, out, mesh_names):
         i = min(cw - 1, max(0, int((x - x0) // chunk)))
         j = min(chh - 1, max(0, int((z - z0) // chunk)))
         return j * cw + i
-    n_under = 0
+    n_under = n_deep = 0
     for mesh, lod in lv.meshes:  # lod: the far version, or None
         if getattr(mesh, 'under', False):
             # a tunnel's piece: a chunk of its own, after the grid's
             by_chunk[cw * chh + n_under] = [(mesh, lod)]
             n_under += 1
+            continue
+        if getattr(mesh, 'deep', False):
+            # a channel's floor piece: one of its own, after the tunnels'
+            by_chunk[DEEP_KEY + n_deep] = [(mesh, lod)]
+            n_deep += 1
             continue
         pts = [q for t in mesh.tris for q in t[0]]
         cxm = sum(q[0] for q in pts) / len(pts)
@@ -7035,7 +7238,7 @@ def emit_level(lv, out, mesh_names):
         # (top: a tunnel's highest point; 0 for the rest, open to the sky:
         # game.c culls a tunnel where the fog's end dithers out)
         chunks.append((c, r, group_first, len(groups) - group_first, shade_first, shade_n,
-                       max(q[1] for q in allpts) if key >= cw * chh else 0.0))
+                       max(q[1] for q in allpts) if cw * chh <= key < DEEP_KEY else 0.0))
         # boxes round what it draws (every level, props), for chunk_pvs
         def aabb(pts):
             return tuple(min(q[i] for q in pts) for i in range(3)) + \
@@ -7081,15 +7284,23 @@ def emit_level(lv, out, mesh_names):
     if len(chunks) > MAX_CHUNKS:
         raise LevelError(f"{len(chunks)} render chunks, more than game.c's "
                          f"DRAWN_CHUNKS_MAX ({MAX_CHUNKS})")
+    if len(groups) > MAX_GROUPS:
+        raise LevelError(f"{len(groups)} LOD groups, more than game.c's "
+                         f"LOD_MAX_GROUPS ({MAX_GROUPS})")
     lv.stats.update(chunks=len(chunks), pieces=len(mesh_defs), tris=n_tris,
                     shadow_tris=n_over)
     pvs_rows, pvs_hi, pvs_ceil, pvs_under, pvs_index, pit_index = [], [], [], [], [], []
+    deep_rows, deep_index, deep_y = [], [], []
     if chunk_keys and len(chunk_keys) == len(chunks) and not BAKE_PREVIEW:
         with stage_timer('chunk pvs'):
             pvs_rows, pvs_hi, pvs_ceil, pw, ph = chunk_pvs(lv, chunk_keys)
         pvs_rows, pvs_hi, pvs_under, pvs_index, pit_index = under_pvs(
             lv, by_chunk, chunks, chunk_keys, pvs_rows, pvs_hi, pvs_ceil, pw, ph, cw * chh)
         lv.stats['pvs_under_rows'] = len(pvs_under)
+        with stage_timer('deep pvs'):
+            deep_rows, deep_index, deep_y = deep_pvs(
+                lv, chunk_keys, pvs_rows, pvs_under, pit_index, pw, ph, cw * chh)
+        lv.stats['pvs_deep_rows'] = len(deep_rows)
 
     night_syms = set()
     for sym, piece, prelit, textured in mesh_defs:
@@ -7198,7 +7409,8 @@ def emit_level(lv, out, mesh_names):
     stride = (len(chunks) + 7) // 8
     if pvs_rows:
         out.append(f"static const uint8_t {p}_pvs[] = {{")
-        for row in pvs_rows + pvs_hi + pvs_under:  # the high tier, underground after
+        # the high tier, underground, then deep in a channel
+        for row in pvs_rows + pvs_hi + pvs_under + deep_rows:
             out.append("    " + ", ".join(f"0x{b:02X}" for b in row) + ",")
         out.append("};")
         arr(f"{p}_pvs_ceil", 'uint8_t', pvs_ceil)
@@ -7209,10 +7421,16 @@ def emit_level(lv, out, mesh_names):
         if any(v != 255 for v in pit_index):
             arr(f"{p}_pvs_pit", 'uint8_t', pit_index)
             pit_c = f"{p}_pvs_pit"
+        deep_c = "NULL, NULL"
+        if deep_rows:
+            base = 2 * pw * ph + len(pvs_under)
+            arr(f"{p}_pvs_deep", 'uint16_t', [base + v if v >= 0 else 0xFFFF for v in deep_index])
+            arr(f"{p}_pvs_deep_y", 'int8_t', deep_y)
+            deep_c = f"{p}_pvs_deep, {p}_pvs_deep_y"
         pvs_c = (f"{p}_pvs, {p}_pvs_ceil, {pw}, {ph}, {cfloat(PVS_CELL)}, {stride}, "
-                 f"{cfloat(PVS_HI)}, {under_c}, {pit_c}")
+                 f"{cfloat(PVS_HI)}, {under_c}, {pit_c}, {deep_c}")
     else:
-        pvs_c = "NULL, NULL, 0, 0, 0.0f, 0, 0.0f, NULL, NULL"
+        pvs_c = "NULL, NULL, 0, 0, 0.0f, 0, 0.0f, NULL, NULL, NULL, NULL"
     out.append(f"static const lvl_spawn_t {p}_spawns[] = {{")
     for name, x, y, z, yaw in lv.spawns:
         out.append(f"    {{{cstr(name)}, {cfloat(x)}, {cfloat(y)}, {cfloat(z)}, {cfloat(yaw)}}},")

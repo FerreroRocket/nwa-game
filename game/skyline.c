@@ -4,7 +4,7 @@
 #include "tuning.h"
 
 /* Panoramas blended at most (the nearest; a level has a handful). */
-#define SKY_MAX 8
+#define SKY_MAX 10
 /* A column with no near layer: the far ground, this far off. */
 #define SKY_GROUND_D 2000.0f
 /* The nearest a panorama's top is taken to be (parallax can bring it

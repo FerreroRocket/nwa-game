@@ -3343,6 +3343,7 @@ static void test_pvs_conservative(void) {
   game_set_camcorder(false);
   game_debug_fly("city");
   game_debug_shadow_cap(false); /* else what's hidden changes it */
+  game_debug_lod_snap(true); /* each view alone, not faded from the last */
   park_set_level(lv);
   uint32_t rng = 12345u;
 #define RND() (rng = rng * 1664525u + 1013904223u, (float)(rng >> 8) / 16777216.0f)
@@ -3422,6 +3423,7 @@ static void test_pvs_conservative(void) {
 #undef RND
   game_debug_pvs(true);
   game_debug_shadow_cap(true);
+  game_debug_lod_snap(false);
   CHECK(tested >= 3000);
   CHECK(bad == 0);
   CHECK(tested - same - seams <= tested / 1000);
@@ -3921,8 +3923,11 @@ static void play_frame(buttons_t held, int f) {
     s_play_queue_peak = st->tris_queued;
     if (getenv("PEAK_TRACE")) {
       const skater_t *sk = game_skater();
-      printf("queue peak %lu: rider %.1f %.1f %.1f\n",
-             (unsigned long)st->tris_queued, sk->pos.x, sk->pos.y, sk->pos.z);
+      float e[3], l[3];
+      game_debug_cam_view(e, l);
+      printf("queue peak %lu: rider %.1f %.1f %.1f, eye %.1f,%.1f,%.1f look %.1f,%.1f,%.1f\n",
+             (unsigned long)st->tris_queued, sk->pos.x, sk->pos.y, sk->pos.z,
+             e[0], e[1], e[2], l[0], l[1], l[2]);
     }
   }
   if (st->d_queued > s_play_decal_peak) s_play_decal_peak = st->d_queued;

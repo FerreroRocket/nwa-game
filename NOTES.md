@@ -2064,3 +2064,63 @@ aa23188 + ef695a1, C 656c931). What's there now:
 - CI timeout 20 -> 30 min (check-bake is a clean bake, ~4 min on 4 cores).
 - Next: chunk PVS per chunk (it's the bulk of a small edit's re-bake);
   unit tests split where they don't share state.
+
+## Spillway rendering fix (2026-12-10, before phase 4)
+
+Owner: the valley was hard to play (short draw distance, blocky far LODs
+popping in). Done:
+
+- **LOD state with hysteresis** (game.c lod_step, tuning.h LOD_*): each
+  group keeps its level in a byte (s_lod_q, 768 groups; gen-level.py
+  MAX_GROUPS) and leaves it only LOD_HYST (10%) past a threshold; a
+  change cross-fades (4x4 dither) over LOD_FADE_FRAMES (6) frames and
+  then stands: nothing stays half-dithered while still. Groups not on
+  screen last frame, and all after a cut (eye jumps LOD_CUT 10 m: lifts,
+  respawns), start at their level. While the last frame's queue was over
+  LOD_FADE_QUEUE_MAX (70%) a change is made at once (a fade draws two
+  levels; the bench counts that as a pop: none on the fly paths).
+  game_debug_lod_snap for tests comparing single views (the PVS test).
+  RAM for it: raster.c's s_tri_y1 (1408 B) is now derived from each
+  queued triangle's corners (tri_y1).
+- **Channel LODs keep their shape** (gen-level.py chan_rings, CHAN_ARC,
+  CHAN_RING_*): transition arcs 5 -> 3 -> 2 segments; rings kept where
+  the path has turned 4 / 8 / 20 deg (plan + grade) or every 8 / 16 / 24
+  m (the full level's old 3 m rings on bends were ~2.5 deg apart);
+  berm, hill and skirt at every level (far: the berm merged into the
+  hill's slope where there's a hill); caps at both coarse levels' ends.
+  Never the old floor quad + one slope a side. CHAN_LOD_R 9 -> 12 m
+  (full within ~31 m, middle to ~104 m), so props and rails go coarse
+  before the walls.
+- **Valley visibility**: rows for eyes deep in a channel (level.h
+  pvs_deep / pvs_deep_y, gen-level.py deep_pvs; 312 rows, deduped): the
+  ground round the rim (rim_ground: 2 m cells with no hole within the
+  erosion margin, out to 12 m from a rim, merged into 120 boxes) is an
+  occluder, eyes at the cell's deep ceiling (highest channel surface + 6
+  m, at most -2 m). The same ground boxes are in the ordinary rows' solve,
+  and each channel piece's floor part is now a render chunk of its own
+  (keys from DEEP_KEY; 482 chunks): from afar the floor is under the
+  ground, culled whole.
+- **Draw distance**: zones take `below=Y` (only for an eye below Y and
+  over a hole, blended over `blend` m): valley fog 100..300 m below -4 m;
+  its rim (rect z >= 90, below 3 m) 60..200. Two skyline panoramas down
+  in the valley (SKY_MAX 8 -> 10): from its floor the street-level ones
+  showed the city's buildings at the run's end.
+- **Measured** (bench, estimated N0120; old -> new). Valley area
+  (`--area -300,55,110,222`): draw distance 108 -> 219 m on average
+  (camcorder 66 -> 152), average 24.0 -> 23.6 ms, worst 29.7 -> 28.2
+  (camcorder 30.5 -> 31.0), by stage UP 0.19 XF 7.04 -> 6.39 RA 10.00 ->
+  10.24 DE 0.25 -> 0.32 FX 0.78 PU 5.70, queue peak 850 -> 981, groups
+  fading per frame 3.7 -> 0.5, pops 0 -> 0. Whole fly-through: day worst
+  31.8 -> 32.1, average 24.4 -> 24.2, draw distance 123 -> 152 m, queue
+  961 -> 982; camcorder 31.6 / 25.2 -> 31.2 / 25.1; night 29.5 / 23.2 ->
+  29.0 / 22.7; night + camcorder 30.9 / 24.8 -> 30.7 / 24.6; fading 5.5
+  -> 0.8 a frame; pops 0. Play test queue peak 1055 of 1056 (plaza west
+  platform, as before). RAM 130,854 -> 130,230 B; flash 2,257,352 ->
+  2,245,800 B binary (35 of 36 budgeted sectors).
+- Bake: ~3 min cold here (was ~2.5); the ordinary PVS now solves to the
+  valley fog's 450 m.
+- Known: views from the rim and the tower tops are still hazy (128-200
+  m: the city behind them fills the queue); the 300 m valley fog's
+  frames near the bowl end run ~30 ms at full reach (the adaptive
+  distance pulls in); not yet timed on the calculator (FLY-THROUGH TEST).
+- Phase 4 must keep within these figures (docs/spillway-plan.md).
