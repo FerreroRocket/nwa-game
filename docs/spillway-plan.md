@@ -64,7 +64,7 @@ differs where noted under Decisions.)
 | 1 | The tunnel: drain yard funnel -> storm drain -> the valley's top | done (8ee4ca0) |
 | 2 | The valley's shape and slopes, nothing on it, ridden top to bottom by a scripted rider | done (ee1b5b0, b9eb9dc, eae2f15) |
 | 3 | The features: teleport, drop-ins D1-D5, car park and lift pads, the channel's features (spill steps' rails, V5 kickers/boxes/ledges, the gated spillway, drain gaps), valley challenges | done (57cc9f7, 29a2eda, 128934e, d1f4168) |
-| 4 | Dressing and lighting: walls' look, lamps, the skyline, LOD, zones, the rim road | done (rim road dropped: the car park covers it) |
+| 4 | Dressing and lighting: walls' look, lamps, the skyline, LOD, zones, the rim road | done (765e2ef; rim road dropped: the car park covers it) |
 
 Before phase 4: rendering fix (LOD shape-preserving, dithered fades, valley
 occlusion, longer draw distance) done in a separate session; phase 4 must
