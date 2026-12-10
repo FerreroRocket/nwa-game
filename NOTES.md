@@ -2001,6 +2001,20 @@ aa23188 + ef695a1, C 656c931). What's there now:
 - Next: phase 4 (dressing and lighting). No triangle-queue, RAM or
   flash room left: phase 4 must find its own.
 
+### After phase 3 (2026-12-10, owner)
+
+- The valley's south wall (opposite the drop-ins) is a quarter pipe from
+  the flare to V4's end: r 4, 5.5 m (1.5 m vert), coming down to 4 m (up
+  to vertical) through V5. Airs off a channel wall that reaches within
+  ~10 deg of vertical (h >= 0.83 r, park.c CHAN_LIP_MIN_H) get the lip
+  assist and guide, as quarter pipes and bowl corners do: over the wall,
+  turning with the bends, back down onto it. test_drop_ins follows each
+  drop-in on across and up it: 8 of 9 air out, all land back, no bails
+  (one 12 m up). Open: an air off V5's shallow north bank (top ~55 deg)
+  can still bail (as before).
+- V6's spillway dividers lowered from 1.2 m to 0.5 m: ollied onto from
+  the lanes (test_valley_features rides one: up 0.69 m, grinds its edge).
+
 ## Fast builds and tests (2026-12-10)
 
 - Measured first (`make all`, serial, this WSL machine, 4 cores/8

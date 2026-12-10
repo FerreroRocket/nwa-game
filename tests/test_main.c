@@ -4956,6 +4956,42 @@ static void test_drop_ins(void) {
            "top %.1f m/s, 3 s on at y %.1f, bails %d", n ? ", " : "", n + 1, s_max, L,
            w_max, half, top, sk->pos.y, sk->bails);
     CHECK(off && sk->bails == 0 && w_max < half);
+    /* on across the channel, up its south wall (the quarter pipe opposite
+     * the drop-ins): an air out of it lands back on it, and the rider rides
+     * on back down to the channel's middle (then stops: the north side's
+     * banks are another matter) */
+    const lvl_sweep_t *ch = city_channel();
+    int airs = 0, back = 0;
+    float up = 0.0f, coping = 0.0f;
+    bool was_ground = sk->grounded, south_air = false;
+    if (ch && !sk->grounded) { /* (already up off it) */
+      float tx, tz, w, s;
+      if (sweep_frame_at(ch, sk->pos, &tx, &tz, &w, &s) && w > 6.0f) {
+        south_air = true;
+        airs++;
+        coping = sk->pos.y;
+      }
+    }
+    for (int f = 0; f < 6 * RENDER_HZ && off && ch && !sk->bails; f++) {
+      float tx, tz, w, s;
+      const bool in = sweep_frame_at(ch, sk->pos, &tx, &tz, &w, &s);
+      if (back && in && sk->grounded && fabsf(w) < 2.0f) break;
+      if (was_ground && !sk->grounded && in && w > 6.0f && sk->vel.y > 1.0f) {
+        south_air = true;
+        airs++;
+        coping = sk->pos.y;
+      }
+      if (south_air && !sk->grounded && sk->pos.y - coping > up) up = sk->pos.y - coping;
+      if (south_air && sk->grounded) {
+        south_air = false;
+        back += in && w > 4.0f;
+      }
+      was_ground = sk->grounded;
+      game_frame(0);
+    }
+    printf(" (south wall: %d airs, %d back on it, %.1f m up, bails %d)", airs, back, up,
+           sk->bails);
+    CHECK(sk->bails == 0 && back == airs);
     n++;
   }
   printf("\n");
@@ -5072,8 +5108,10 @@ typedef struct {
                                  longest grind (m) */
   int seg, bails;             /* that grind's segment (-1: none) */
 } line_ride_t;
-static line_ride_t ride_valley_line(float s0, float w, float v, float s_pop,
-                                    float s_end) {
+/* ... and from s_pop - 4 m on, steering for w_pop (across onto a
+ * feature beside the line: popped at s_pop on the way over). */
+static line_ride_t ride_valley_cross(float s0, float w, float v, float s_pop,
+                                     float s_end, float w_pop) {
   const lvl_sweep_t *sw = city_channel();
   line_ride_t r = {0.0f, -10.0f, 0.0f, -1, 0};
   float x, y, z, tx, tz;
@@ -5093,7 +5131,8 @@ static line_ride_t ride_valley_line(float s0, float w, float v, float s_pop,
     buttons_t held = 0;
     if (sk->grounded && sk->grind < 0 && flick < 0) {
       if (skater_speed(sk) < v && sk->push_t < 0.0f) held |= BTN_OK;
-      sweep_point(sw, fs + 5.0f, w, &ax, &ay, &az, &atx, &atz); /* 5 m on */
+      const float wt = s_pop >= 0.0f && fs >= s_pop - 4.0f ? w_pop : w;
+      sweep_point(sw, fs + 5.0f, wt, &ax, &ay, &az, &atx, &atz); /* 5 m on */
       held |= bot_steer(sk, ax, az, 0.02f);
     }
     if (s_pop >= 0.0f && flick < 0 && fs >= s_pop && sk->grounded) flick = 0;
@@ -5115,6 +5154,10 @@ static line_ride_t ride_valley_line(float s0, float w, float v, float s_pop,
   }
   r.bails = (int)sk->bails;
   return r;
+}
+static line_ride_t ride_valley_line(float s0, float w, float v, float s_pop,
+                                    float s_end) {
+  return ride_valley_cross(s0, w, v, s_pop, s_end, w);
 }
 
 /* The valley channel's features (levels/city.lvl, phase 3), ridden on
@@ -5141,7 +5184,7 @@ static void test_valley_features(void) {
       {"step rail", 82.0f, 3.4f, 6.0f, 86.6f, 118.0f, 0.0f, {-27.6f, -24.3f, 152.9f}, 10.0f},
       {"floor ledge", 199.0f, -1.85f, 6.0f, 207.3f, 222.0f, 0.0f, {-144.7f, -38.7f, 159.4f}, 4.0f},
       {"funbox rail", 210.0f, 2.25f, 4.0f, 222.2f, 233.0f, 0.0f, {-157.2f, -39.25f, 165.2f}, 0.8f},
-      {"divider", 245.0f, 1.8f, 7.0f, 258.0f, 275.0f, 0.0f, {-192.0f, -41.4f, 179.4f}, 6.0f},
+      {"divider", 245.0f, 1.8f, 7.0f, 258.0f, 275.0f, 0.0f, {-192.0f, -42.1f, 179.4f}, 6.0f},
       {"drain rail", 268.0f, 3.95f, 7.0f, 275.2f, 292.0f, 0.0f, {-208.7f, -44.3f, 189.2f}, 8.0f},
   };
   for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++) {
@@ -5154,6 +5197,15 @@ static void test_valley_features(void) {
     CHECK(r.bails == 0 && r.s_max >= k[i].s_end - 1.0f);
     CHECK(r.lift >= k[i].lift);
     CHECK(k[i].grind <= 0.0f || (off < 0.8f && r.grind_m >= k[i].grind));
+  }
+  /* a spillway divider (0.5 m) ollied onto from the lane beside it (w
+   * 3.25, between the dividers at 4.875 and 1.625): up onto its top and
+   * along it, no bail */
+  {
+    const line_ride_t r = ride_valley_cross(245.0f, 3.25f, 6.0f, 260.0f, 271.0f, 1.625f);
+    printf(", divider from the lane: to s %.0f, up %.2f, grind %.1f m, bails %d", r.s_max,
+           r.lift, r.grind_m, r.bails);
+    CHECK(r.bails == 0 && r.s_max >= 270.0f && r.lift >= 0.45f);
   }
   printf("\n");
 }

@@ -1124,10 +1124,67 @@ bool park_surface_coping(int id, vec3_t p, float *y, float *h) {
   return true;
 }
 
+/* A channel's vertical side at p: the frame and section of channel
+ * collider ci's sweep there (from whichever of its colliders holds p),
+ * the side p is on (k) and that side's coping (wall: its plan offset).
+ * False if p isn't over that channel or that side doesn't reach (nearly)
+ * vertical: a side h >= CHAN_LIP_MIN_H r tops out within ~10 degrees of it,
+ * and an air off it comes back down onto it like one off a vert. */
+#define CHAN_LIP_MIN_H 0.83f
+static bool chan_vert_at(int ci, vec3_t p, sw_frame_t *f, sw_prof_t *pr, int *k,
+                         float *wall) {
+  const lvl_col_t *c0 = &s_lv->cols[ci];
+  if (c0->kind != COL_SWEEP || c0->sweep->kind != SWEEP_CHANNEL) return false;
+  const lvl_sweep_t *sw = c0->sweep;
+  bool found = sweep_frame(c0, p, 0.0f, f);
+  if (!found) {
+    const uint16_t *idx;
+    const int n = cols_near(p, &idx);
+    for (int i = 0; i < n && !found; i++) {
+      const lvl_col_t *c = &s_lv->cols[idx[i]];
+      found = c->kind == COL_SWEEP && c->sweep == sw && sweep_frame(c, p, 0.0f, f);
+    }
+  }
+  if (!found) return false;
+  sweep_prof(sw, f->s, pr);
+  *k = f->w >= 0.0f ? 0 : 1;
+  if (pr->h[*k] < CHAN_LIP_MIN_H * pr->r[*k]) return false;
+  *wall = pr->w[*k] + chan_ext(pr->r[*k], pr->h[*k]);
+  return true;
+}
+
+/* Keeps p and v from going out over a channel's vert (side k, at frame
+ * f): p just in front of it, no speed outward. */
+static void chan_lip_hold(const sw_frame_t *f, int k, float wall, vec3_t *p, vec3_t *v) {
+  const vec3_t lat = k == 0 ? f->l : v3_scale(f->l, -1.0f);
+  const float uw = absf(f->w), top = wall - LIP_ASSIST;
+  if (uw > top) {
+    p->x -= lat.x * (uw - top);
+    p->z -= lat.z * (uw - top);
+  }
+  const float out = v->x * lat.x + v->z * lat.z;
+  if (out > 0.0f) {
+    v->x -= lat.x * out;
+    v->z -= lat.z * out;
+  }
+}
+
 bool park_lip_assist(int id, vec3_t *p, vec3_t *v) {
   if (id < 1) return false;
   int ci = (id - 1) / PARTS, part = (id - 1) % PARTS;
   if (ci >= s_lv->n_cols || part == PART_DECK) return false;
+  if (s_lv->cols[ci].kind == COL_SWEEP) {
+    /* a channel's vert side (the valley's quarter pipe) */
+    sw_frame_t f;
+    sw_prof_t pr;
+    int k;
+    float wall;
+    if (!chan_vert_at(ci, *p, &f, &pr, &k, &wall) ||
+        p->y < pr.y + pr.h[k] - 0.05f)
+      return false;
+    chan_lip_hold(&f, k, wall, p, v);
+    return true;
+  }
   lvl_col_t tmp;
   const lvl_col_t *c = qp_at(&s_lv->cols[ci], *p, &tmp);
   if (c->h < c->r || p->y < c->y0 + c->h - 0.05f) return false;
@@ -1176,6 +1233,28 @@ void park_lip_guide(int lip_id, vec3_t *p, vec3_t *v, vec3_t prev,
   if (lip_id < 1) return;
   int li = (lip_id - 1) / PARTS;
   if (li >= s_lv->n_cols) return;
+  if (s_lv->cols[li].kind == COL_SWEEP) {
+    /* Off a channel's vert: over it while above its coping, turning with
+     * its bends (board and all) so the air comes back down onto it. */
+    sw_frame_t f, f0;
+    sw_prof_t pr, pr0;
+    int k, k0;
+    float wall, wall0;
+    if (!chan_vert_at(li, *p, &f, &pr, &k, &wall) || p->y < pr.y + pr.h[k] - 0.05f)
+      return;
+    if (chan_vert_at(li, prev, &f0, &pr0, &k0, &wall0) && k0 == k) {
+      const float a = m_atan2f(f0.t.x * f.t.z - f0.t.z * f.t.x,
+                               f0.t.x * f.t.x + f0.t.z * f.t.z);
+      /* about +y, as v3_rotate (see the corner below) */
+      const float cs = m_cosf(-a), sn = m_sinf(-a);
+      const float vx = v->x * cs + v->z * sn, vz = -v->x * sn + v->z * cs;
+      v->x = vx;
+      v->z = vz;
+      *yaw = -a;
+    }
+    chan_lip_hold(&f, k, wall, p, v);
+    return;
+  }
   lvl_col_t ltmp, tmp;
   const lvl_col_t *lip = qp_at(&s_lv->cols[li], *p, &ltmp);
   const float top = lip->y0 + lip->h;
