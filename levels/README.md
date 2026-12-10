@@ -39,7 +39,7 @@ errors.
 | `spawn` | `name at=x,y,z yaw=deg` | 0 = facing north; first spawn = start. |
 | `area` | `id name spawn` | travel menu entry. |
 | `gap` | `name from=rect to=rect hidden=0` | take off in `from`, land in `to`. List specific gaps first. `hidden=1`: a zone for challenges, no popup. |
-| `challenge` | `name area type spawn at=x,y,z intro="a|b" time=120` + `target=` (score, combo), `trick=` (+ `gap=`), `gap=`, `rail=` | types: `score`, `trick` (`KICKFLIP`, ... or `ANY_GRAB`, `ANY_FLIP`), `grind` (end to end), `combo`, `gap`, `reach` (get into the gap's `to` rect, any way), `carve` (ride a pipe or loop upside down, within 30° of its top, in the gap's `to` rect). `at` is the marker. |
+| `challenge` | `name area type spawn at=x,y,z intro="a|b" time=120` + `target=` (score, combo), `trick=` (+ `gap=`), `gap=`, `rail=` | types: `score`, `trick` (`KICKFLIP`, ... or `ANY_GRAB`, `ANY_FLIP`), `grind` (end to end), `combo`, `gap`, `reach` (get into the gap's `to` rect, any way), `carve` (ride a pipe or loop upside down, within 30° of its top, in the gap's `to` rect). `clean=1`: any bail fails it (the card says BAILED). `at` is the marker. |
 | `zone` | rect, `fog=start,end blend=10` | draw distance while the camera is inside. |
 | `skyline` | `at=x,z y=2 near=80` | a 360° panorama of the distant scene baked from (x, y, z): what's at least `near` m away (and the backdrop). Drawn behind everything as part of the sky, the nearest ones blended by distance; real geometry fades into it at the fog's end. Put a few round the map (where you ride; the tower tops). |
 | `backdrop` | `dist=d0,d1 h=h0,h1 seed=1 mat=grass` | hills round the world, `d0`..`d1` m from the middle, `h0`..`h1` m high: only in the skylines, the far layer. One per level. |

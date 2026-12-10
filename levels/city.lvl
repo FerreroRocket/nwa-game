@@ -253,7 +253,7 @@ tree at=-299,30 base=3
 # ------------------------------------------------------ mega ramp area
 # Seen from far away: the draw distance opens out here, and distant
 # chunks are drawn simplified (LOD), so the landing shows from the top.
-zone rect=-300,-60,-112,60 fog=76,265 blend=25
+zone rect=-300,-60,-112,60 fog=76,215 blend=25
 floor rect=-292,-50,-112,58 mat=parkconcrete
 # The way back to the lift: a yellow line from the run-out (south off
 # the ramp, then west) to the lift's yellow pad.
@@ -504,7 +504,7 @@ floor rect=-300,214,320,222 mat=grass big=64
 # apron open along the rim.
 floor rect=-112,60,96,140 mat=asphalt big=32
 floor rect=58,140,96,176 mat=asphalt big=32
-lamp at=-16,77
+lamp at=-4,77
 lamp at=57,77
 lamp at=81,98
 lamp at=81,172
@@ -583,6 +583,107 @@ corner at=-266.19,194.94 r0=13 r=4.5 h=4.5 quad=sw base=-46.18 deck=4 mat=concre
 box rect=-287.4,192,-285.4,198 base=-41.68 top=-41.64 walls=none mat=yellow
 lift rect=-287.4,192,-285.4,198 spawn=drain teleport=1
 
+# The channel's features, down it: V2's step rail; a kicker on V3's
+# outside; V5's kicker, floor ledge, funbox with a rail, walkway rail along
+# the north berm and a second kicker; V6's gated spillway (divider walls
+# with noses, a gantry over them); V7's two drain gaps and a rail beside
+# them; V8's last kicker. Strips follow the floor (its grade and bends);
+# made by captures/valley-plan/features.py (gitignored), whose numbers
+# these are.
+# ---- channel features (captures/valley-plan/features.py)
+# V2 STEP RAIL: down the spill steps on the left, 0.47-1.26 m over the treads
+rail name=steprail a=-25.59,-23.977,151.72 b=-46.38,-27.577,163.72 posts=3
+# V3 kicker, outside of the bend: 2.0 m arc to 22 deg, lip 0.46 m over the floor's line
+sweep kind=strip at=-59.65,-29.431,169.35 head=-0.9290,0.3701 w=1.0 base=-29.581 slope=-4.57 walls=end mat=ramp
+leg len=2.0 shape=arc slope=22 base=-29.741
+# V5 kicker, in the middle: 2.0 m arc to 22 deg, lip 0.45 m over the floor's line
+sweep kind=strip at=-131.80,-38.289,162.69 head=-0.9849,-0.1733 w=1.2 base=-38.439 slope=-4.00 walls=end mat=ramp
+leg len=2.0 shape=arc slope=22 base=-38.579
+# V5 floor ledge on the right (inside of the left bend), grindable top edges
+sweep kind=strip at=-139.60,-38.399,159.36 head=-0.9982,-0.0598 w=0.3 base=-38.999 walls=both mat=granite
+leg R=72.400 turn=4.0926 y=-38.749 base=-39.349
+leg R=72.400 turn=4.0926 y=-39.099 base=-39.699
+rail name=vledge a=-139.72,-38.406,159.65 b=-149.80,-39.092,159.77 draw=0
+rail a=-139.68,-38.406,159.06 b=-149.85,-39.092,159.17 draw=0
+# V5 funbox on the left: up 2.5 m, a 5 m deck 0.6 m up, down 2.5 m; a rail along its deck
+sweep kind=strip at=-151.96,-39.724,164.31 head=-0.9930,0.1184 w=1.2 base=-39.874 walls=none mat=parkconcrete sidemat=concrete
+leg R=67.800 turn=2.0463 y=-39.299 base=-40.049
+leg R=67.800 turn=4.0926 y=-39.649 base=-40.399
+leg R=67.800 turn=2.0463 y=-40.424 base=-40.574
+rail name=funrail a=-154.55,-39.063,164.67 b=-158.92,-39.385,165.51 posts=2
+# V5 walkway rail along the right berm (outside of the bend's ... inside: the north side)
+rail a=-135.76,-35.285,152.42 b=-145.99,-35.952,152.03 posts=2
+rail name=walkrail a=-146.01,-35.952,151.20 b=-156.30,-36.618,152.13 posts=2
+rail a=-156.43,-36.618,151.33 b=-166.62,-37.285,153.59 posts=2
+# V5 kicker 2, right of the middle: 2.0 m arc to 20 deg, lip 0.41 m over the floor's line
+sweep kind=strip at=-168.74,-40.879,164.58 head=-0.9379,0.3470 w=1.0 base=-41.029 slope=-4.00 walls=end mat=ramp
+leg len=2.0 shape=arc slope=20 base=-41.169
+# V6 GATED SPILLWAY: four divider walls (0.75 m wide, 1.2 m) between five 2.5 m lanes,
+# a 3 m nose up onto each (a hubba), yellow tops, both top edges grind; they end
+# just short of the sill. A gantry over them.
+sweep kind=strip at=-181.66,-41.957,177.37 head=-0.9063,0.4226 w=0.375 base=-42.107 walls=end mat=yellow sidemat=concrete
+leg len=3.000 y=-40.937 base=-42.287
+leg len=15.200 y=-41.849 base=-43.199
+rail a=-181.78,-41.855,177.84 b=-184.22,-40.937,178.98 draw=0
+rail a=-184.22,-40.937,178.98 b=-197.91,-41.843,185.36 draw=0
+rail a=-182.09,-41.855,177.16 b=-184.54,-40.937,178.30 draw=0
+rail a=-184.54,-40.937,178.30 b=-198.23,-41.843,184.68 draw=0
+sweep kind=strip at=-183.04,-41.957,174.42 head=-0.9063,0.4226 w=0.375 base=-42.107 walls=end mat=yellow sidemat=concrete
+leg len=3.000 y=-40.937 base=-42.287
+leg len=15.200 y=-41.849 base=-43.199
+rail a=-183.15,-41.855,174.89 b=-185.60,-40.937,176.03 draw=0
+rail name=divider a=-185.60,-40.937,176.03 b=-199.28,-41.843,182.41 draw=0
+rail a=-183.47,-41.855,174.21 b=-185.91,-40.937,175.35 draw=0
+rail a=-185.91,-40.937,175.35 b=-199.60,-41.843,181.73 draw=0
+sweep kind=strip at=-184.41,-41.957,171.48 head=-0.9063,0.4226 w=0.375 base=-42.107 walls=end mat=yellow sidemat=concrete
+leg len=3.000 y=-40.937 base=-42.287
+leg len=15.200 y=-41.849 base=-43.199
+rail a=-184.52,-41.855,171.94 b=-186.97,-40.937,173.09 draw=0
+rail a=-186.97,-40.937,173.09 b=-200.66,-41.843,179.47 draw=0
+rail a=-184.84,-41.855,171.27 b=-187.29,-40.937,172.41 draw=0
+rail a=-187.29,-40.937,172.41 b=-200.97,-41.843,178.79 draw=0
+sweep kind=strip at=-185.78,-41.957,168.53 head=-0.9063,0.4226 w=0.375 base=-42.107 walls=end mat=yellow sidemat=concrete
+leg len=3.000 y=-40.937 base=-42.287
+leg len=15.200 y=-41.849 base=-43.199
+rail a=-185.90,-41.855,169.00 b=-188.34,-40.937,170.14 draw=0
+rail a=-188.34,-40.937,170.14 b=-202.03,-41.843,176.52 draw=0
+rail a=-186.21,-41.855,168.32 b=-188.66,-40.937,169.46 draw=0
+rail a=-188.66,-40.937,169.46 b=-202.35,-41.843,175.84 draw=0
+# gantry: a beam 6.2 m over the floor on two posts on the berms
+sweep kind=strip at=-185.94,-36.853,188.78 head=-0.9063,0.4226 w=0.3 base=-39.253 walls=both mat=metal
+leg len=0.6
+sweep kind=strip at=-197.27,-36.853,164.48 head=-0.9063,0.4226 w=0.3 base=-39.253 walls=both mat=metal
+leg len=0.6
+sweep kind=strip at=-186.09,-36.253,189.18 head=-0.4226,-0.9063 w=0.3 base=-36.853 walls=both mat=metal
+leg len=27.41
+# V7 DRAIN GAPS: twice a kicker, a 2.5 m drain across the floor (a steel grate), a landing
+# drain gap kicker: 2.0 m arc to 18 deg, lip 0.37 m over the floor's line
+sweep kind=strip at=-203.66,-44.277,182.25 head=-0.9063,0.4226 w=2.5 base=-44.427 slope=-3.43 walls=end mat=ramp
+leg len=2.0 shape=arc slope=18 base=-44.547
+sweep kind=strip at=-207.74,-44.177,184.15 head=-0.9063,0.4226 w=2.5 base=-44.697 walls=start mat=ramp
+leg len=0.600 y=-44.213 base=-44.733
+leg len=2.400 y=-44.727 base=-44.877
+# the drain: a steel grate across the slot, flush with the floor
+sweep kind=strip at=-205.52,-44.380,183.12 head=-0.9063,0.4226 w=3.0 base=-44.500 walls=none mat=metal
+leg len=2.400 y=-44.524 base=-44.644
+# drain gap kicker: 2.0 m arc to 18 deg, lip 0.37 m over the floor's line
+sweep kind=strip at=-211.82,-44.817,186.05 head=-0.9063,0.4226 w=2.5 base=-44.967 slope=-3.43 walls=end mat=ramp
+leg len=2.0 shape=arc slope=18 base=-45.087
+sweep kind=strip at=-215.90,-44.717,187.95 head=-0.9063,0.4226 w=2.5 base=-45.237 walls=start mat=ramp
+leg len=0.600 y=-44.753 base=-45.273
+leg len=2.400 y=-45.251 base=-45.401
+# the drain: a steel grate across the slot, flush with the floor
+sweep kind=strip at=-213.68,-44.920,186.92 head=-0.9063,0.4226 w=3.0 base=-45.040 walls=none mat=metal
+leg len=2.400 y=-45.064 base=-45.184
+# the drain-edge rail along the left lane
+rail name=drainrail a=-201.89,-43.827,186.06 b=-215.48,-44.725,192.39 posts=3
+# V8 the last kicker, in the middle of the run-out: 2.0 m arc to 20 deg, lip 0.37 m over the floor's line
+sweep kind=strip at=-226.54,-45.529,192.29 head=-0.9558,0.2942 w=1.2 base=-45.679 slope=-1.72 walls=end mat=ramp
+leg len=2.0 shape=arc slope=20 base=-45.739
+# gaps: drain [('-206.5,180.0,-202.6,185.4', '-211.5,181.9,-206.7,187.7'), ('-214.7,183.8,-210.8,189.2', '-219.7,185.7,-214.8,191.5')]
+# spill steps from -32.0,142.4,-21.3,154.4 to -54.0,155.2,-43.4,167.1
+# ---- end of the channel features
+
 # ---------------------------------------------- the drop-ins (north rim)
 # D1 MELLOW: a concrete path from the rim road's apron diagonally down
 # the north hill (rounded over the rim), its flat top 8 cm over the hill's
@@ -658,17 +759,20 @@ leg len=2.00 y=-21.22 base=-23.87
 leg len=2.00 y=-22.23 base=-24.89
 leg len=1.10 y=-22.78 base=-24.91
 # its lift: the yellow pad behind the tower
-floor rect=-43,77,-40,80 mat=yellow
-lift rect=-43,77,-40,80 spawn=d3top
+floor rect=-48,76,-45,79 mat=yellow
+lift rect=-48,76,-45,79 spawn=d3top
 
-# D4 GIANT GAP: a 18 m tower, a curved roll-in, 3 m level to a lip 0 m past the rim
-# (valley s 122, the line 60 deg down-valley of square to it); off it at ~16.4 m/s,
-# 2.1 s in the air: a 32 m gap, landing 20 m down on a concrete strip lying on
-# the hill (falling 53 deg onto 35: 19 off), on down into the channel.
-sweep kind=strip at=-58.53,18.00,93.83 head=-0.5736,0.8191 w=1.5 base=-0.3 walls=start mat=ramp
+# D4 GIANT GAP: an 11 m tower, a curved roll-in, 6 m level to a lip 3 m past the
+# rim on stilts (valley s 122, the line 60 deg down-valley of square to it,
+# where V3's bend makes the hill fall ~34 deg along it); off it at ~14 m/s,
+# ~1.7 s in the air: a ~28 m gap, landing ~20 m down on a concrete strip lying
+# on the hill (falling 57 deg onto 34), on down into the channel. (The plan's
+# 18 m tower threw the rider at ~19 m/s clear over the hill into the channel,
+# 34 m down: nothing on this hill can land that.)
+sweep kind=strip at=-65.18,11.00,103.33 head=-0.5736,0.8191 w=1.5 base=-0.3 walls=start mat=ramp
 leg len=1.5
 leg shape=cycloid y=0.05
-leg len=3.00 base=-0.32
+leg len=6.00 base=-1.45
 sweep kind=strip at=-93.06,-15.57,143.14 head=-0.5736,0.8191 w=2.5 base=-17.23 walls=none batter=2 mat=parkconcrete sidemat=grass
 leg len=2.00 y=-16.97 base=-18.12
 leg len=2.00 y=-18.39 base=-19.47
@@ -680,8 +784,8 @@ leg len=2.00 y=-24.43 base=-26.28
 leg len=2.00 y=-26.05 base=-27.66
 leg len=1.90 y=-27.77 base=-28.98
 # its lift: the yellow pad behind the tower
-floor rect=-59,90,-56,93 mat=yellow
-lift rect=-59,90,-56,93 spawn=d4top
+floor rect=-64.8,99.2,-61.8,102.2 mat=yellow
+lift rect=-64.8,99.2,-61.8,102.2 spawn=d4top
 
 # D5 DOUBLE DROP: no roll-in: push along a 2 m deck to its edge just past
 # the rim (valley s 24, the line 35 deg down-valley), gap 1 over the hill
@@ -851,7 +955,7 @@ spawn name=pipeend at=-150,1.333,37.5 yaw=-90
 spawn name=drain at=1,0,23.5 yaw=180
 spawn name=d2top at=62.98,6.00,93.39 yaw=146
 spawn name=d3top at=-42.52,14.00,81.41 yaw=170
-spawn name=d4top at=-58.96,18.00,94.44 yaw=145
+spawn name=d4top at=-65.61,11.00,103.94 yaw=145
 spawn name=d5top at=39.48,2.00,87.48 yaw=145
 area id=plaza name="CITY PLAZA" spawn=plaza
 area id=park name="SKATEPARK" spawn=park
@@ -975,6 +1079,35 @@ fly eye=84.58,-17.78,130.92 look=73.47,-18.56,134.85
 fly eye=73.47,-18.26,134.85 look=61.48,-19.04,135
 fly eye=63.48,-18.6,135 look=57.99,-19.2,135
 fly eye=54,-18.4,135 look=42,-19.4,135
+# on down the valley, 2.2 m over its floor's middle, to the bowl
+fly eye=48.00,-18.18,135.00 look=36.00,-19.08,135.00
+fly eye=36.00,-18.28,135.00 look=24.00,-19.68,135.00
+fly eye=24.00,-18.88,135.00 look=12.01,-20.43,135.22
+fly eye=12.01,-19.63,135.22 look=0.15,-21.33,137.02
+fly eye=0.15,-20.53,137.02 look=-11.30,-22.23,140.56
+fly eye=-11.30,-21.43,140.56 look=-22.10,-23.11,145.77
+fly eye=-22.10,-22.31,145.77 look=-32.49,-24.53,151.77
+fly eye=-32.49,-23.73,151.77 look=-42.88,-25.93,157.77
+fly eye=-42.88,-25.13,157.77 look=-53.29,-27.39,163.75
+fly eye=-53.29,-26.59,163.75 look=-64.29,-28.35,168.50
+fly eye=-64.29,-27.55,168.50 look=-75.94,-29.31,171.30
+fly eye=-75.94,-28.51,171.30 look=-87.90,-30.27,172.08
+fly eye=-87.90,-29.47,172.08 look=-99.82,-31.23,170.81
+fly eye=-99.82,-30.43,170.81 look=-111.45,-33.19,167.86
+fly eye=-111.45,-32.39,167.86 look=-123.04,-35.83,164.76
+fly eye=-123.04,-35.03,164.76 look=-134.76,-37.10,162.23
+fly eye=-134.76,-36.30,162.23 look=-146.74,-37.94,161.69
+fly eye=-146.74,-37.14,161.69 look=-158.63,-38.78,163.19
+fly eye=-158.63,-37.98,163.19 look=-170.09,-39.62,166.70
+fly eye=-170.09,-38.82,166.70 look=-181.00,-40.38,171.68
+fly eye=-181.00,-39.58,171.68 look=-191.88,-41.10,176.75
+fly eye=-191.88,-40.30,176.75 look=-202.76,-42.82,181.83
+fly eye=-202.76,-42.02,181.83 look=-213.63,-43.54,186.90
+fly eye=-213.63,-42.74,186.90 look=-224.63,-44.07,191.67
+fly eye=-224.63,-43.27,191.67 look=-236.29,-44.43,194.42
+fly eye=-236.29,-43.63,194.42 look=-248.27,-44.69,194.94
+fly eye=-248.27,-43.89,194.94 look=-260.27,-44.75,194.94
+fly eye=-260.27,-43.95,194.94 look=-265.19,-44.77,194.94
 
 # ========================================================== light shafts
 # Low sun through gaps (levels/README.md `shaft`): tops in sunlight with
@@ -1000,3 +1133,24 @@ gap name="VALLEY HEAD" from=38,123,58,147 to=38,123,58,147 hidden=1
 gap name="FULL PIPE" from=86,93.3,93.2,115.3 to=86,93.3,93.2,115.3 hidden=1
 challenge name="DRAIN RUN" area=drain type=reach gap="VALLEY HEAD" time=28 spawn=drain at=4,0,22 intro="PUSH HARD INTO THE FUNNEL AND|RIDE THE STORM DRAIN THROUGH|TO THE VALLEY IN 28 SECONDS."
 challenge name="OVER THE TOP" area=drain type=carve gap="FULL PIPE" time=60 spawn=drain at=-2,0,22 intro="RIDE THE DRAIN TO THE FULL PIPE|AND CARVE UP ITS WALL AND OVER|THE TOP. HOLD LEFT OR RIGHT."
+
+# The spillway valley: the drop-ins' gaps (each from its lip to its
+# landing strip, D5's two), the spill steps, the drain gaps; the bowl at
+# the bottom. Challenges: top to bottom without a bail, a score run, and
+# the three big gaps from their towers (the yellow pads behind them).
+spawn name=valley at=52,-20.38,135 yaw=90
+area id=valley name="SPILLWAY VALLEY" spawn=valley
+gap name="FLARE GAP" from=51.5,103.3,57.1,108.9 to=36,110,52,140
+gap name="SKY GAP" from=-49.7,106.7,-45.1,111.4 to=-62,126,-44,156
+gap name="GIANT GAP" from=-81.7,120.2,-76.1,125.7 to=-110,138,-87,165
+gap name="DECK GAP" from=31.4,92.3,37.0,97.8 to=24.8,98.4,32.9,107.0
+gap name="DOUBLE DROP" from=24.8,100.8,31.2,107.0 to=10,110,25,130
+gap name="SPILL STEPS" from=-32.0,142.4,-21.3,154.4 to=-54.0,155.2,-43.4,167.1
+gap name="DRAIN GAP" from=-206.5,180.0,-202.6,185.4 to=-211.5,181.9,-206.7,187.7
+gap name="DRAIN GAP" from=-214.7,183.8,-210.8,189.2 to=-219.7,185.7,-214.8,191.5
+gap name="VALLEY BOWL" from=-288,173,-262,217 to=-288,173,-262,217 hidden=1
+challenge name="VALLEY RUN" area=valley type=reach gap="VALLEY BOWL" clean=1 time=60 spawn=valley at=50,-20.38,133 intro="RIDE THE VALLEY FROM THE TOP|DOWN TO THE BOWL IN 60 SECONDS|WITHOUT A SINGLE BAIL."
+challenge name="VALLEY SESSION" area=valley type=score target=1500 time=60 spawn=valley at=50,-20.38,137 intro="SCORE 1,500 POINTS ON THE WAY|DOWN THE VALLEY: KICKERS, RAILS,|LEDGES, THE SPILLWAY'S WALLS."
+challenge name="SKY GAP" area=valley type=gap gap="SKY GAP" time=30 spawn=d3top at=-39.3,0,83.2 intro="DROP IN FROM THE 14 M TOWER|AND CLEAR THE SKY GAP ONTO|THE LANDING ON THE HILL."
+challenge name="GIANT GAP" area=valley type=gap gap="GIANT GAP" time=30 spawn=d4top at=-63.5,0,107.0 intro="DROP IN FROM THE 11 M TOWER|AND CLEAR THE GIANT GAP: 28 M|ACROSS AND 20 M DOWN THE HILL."
+challenge name="DOUBLE DROP" area=valley type=gap gap="DOUBLE DROP" time=30 spawn=d5top at=41.8,0,89.4 intro="PUSH OFF THE DECK, DROP ONTO|THE HILL'S KICKER AND CLEAR|THE SECOND GAP INTO THE CHANNEL."

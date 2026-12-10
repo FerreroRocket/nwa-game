@@ -99,6 +99,7 @@ CYCLOID_TOP = 75.0  # degrees: a cycloid roll-in's slope at its top
 STRIP_RING_DEG = 8.0  # degrees of turn between a strip mesh's rings
 STRIP_RING_M = 8.0    # m between them on the straight
 STRIP_FAR_DEG = 20.0  # ... far off (a strip's simplified mesh)
+STRIP_FAR2_DEG = 40.0  # ... furthest (its last LOD level)
 STRIP_LOD_R = 9.0     # m: a strip's LOD levels go as an object this big
                       # (CHAN_LOD_R: in the channel's LOD groups, whose
                       # size is their members' geometric mean, without
@@ -2050,7 +2051,16 @@ class Level:
         # (its LOD levels go as STRIP_LOD_R, not its length; furthest: the
         # coarse one again, never a box round a long ramp)
         m.lod_r = STRIP_LOD_R
-        m.far2 = strip_mesh(S, far, t_, sm, sw['walls'], tall=1.6,
+        # furthest: rings where it has turned STRIP_FAR2_DEG (a tall
+        # roll-in seen from across the city: a few pixels)
+        far2, last_a = [0.0], prof[0][3]
+        for ps, yy, ain, aout, w, b in prof[1:]:
+            if abs(ain - last_a) >= math.radians(STRIP_FAR2_DEG):
+                far2.append(ps)
+                last_a = aout
+        far2 = sorted(set(far2) | {L})
+        far2 = [r for i, r in enumerate(far2) if i == 0 or r - far2[i - 1] > 0.3]
+        m.far2 = strip_mesh(S, far2, t_, sm, sw['walls'], tall=1.6,
                             batter=sw['batter'])  # (its own: baked apart)
         # no ambient occlusion: its sides reach down into the hill it lies
         # on, and their buried corners would shade the strip of them that
@@ -2722,6 +2732,9 @@ class Level:
                                     'trick', 'gap', 'rail')}
         c['target'] = it.num('target', 0)
         c['time'] = it.num('time', 120)
+        c['clean'] = it.get('clean', '0')
+        if c['clean'] not in ('0', '1'):
+            raise LevelError(f"line {it.line}: clean= is 0 or 1")
         c['at'] = it.nums('at', 3, required=True)
         c['line'] = it.line
         for k in ('name', 'area', 'type', 'spawn', 'intro'):
@@ -2909,7 +2922,7 @@ class Level:
                 name=c['name'], intro=c['intro'], kind=CH_KINDS[kind],
                 area=area_ids[c['area']], spawn=self.spawn_index(c['spawn'], line),
                 trick=trick, gap=gap, seg=seg, target=int(c['target']),
-                time=int(c['time']), at=c['at']))
+                time=int(c['time']), clean=int(c['clean']), at=c['at']))
         self.lift_rows = [(x0, z0, x1, z1, self.spawn_index(sp, line), tele)
                           for x0, z0, x1, z1, sp, line, tele in self.lifts]
 
@@ -7234,10 +7247,10 @@ def emit_level(lv, out, mesh_names):
           ["{%s, %s, %d}" % (cstr(n), ", ".join(cfloat(v) for v in a + b), hid)
            for n, a, b, hid in lv.gaps])
     table(f"{p}_challenges", 'lvl_challenge_t',
-          ["{%s, %s, %d, %d, %d, %s, %d, %d, %du, %d, %s, %s, %s}" % (
+          ["{%s, %s, %d, %d, %d, %s, %d, %d, %du, %d, %d, %s, %s, %s}" % (
               cstr(c['name']), cstr(c['intro']), c['kind'], c['area'],
               c['spawn'], c['trick'], c['gap'], c['seg'], c['target'],
-              c['time'], *(cfloat(v) for v in c['at'])) for c in lv.ch_rows])
+              c['time'], c['clean'], *(cfloat(v) for v in c['at'])) for c in lv.ch_rows])
     table(f"{p}_zones", 'lvl_zone_t',
           ["{%s}" % ", ".join(cfloat(v) for v in z) for z in lv.zones])
     table(f"{p}_lifts", 'lvl_lift_t',

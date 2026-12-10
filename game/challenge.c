@@ -72,8 +72,10 @@ chal_event_t chal_step(chal_t *c, const skater_t *sk, const tricks_t *tr) {
   bool done = false;
   if (c->gap_popup_t > 0.0f) c->gap_popup_t -= TICK_DT;
 
-  /* A bail: nothing in progress counts. */
+  /* A bail: nothing in progress counts (a clean challenge is over). */
+  bool bailed = false;
   if (sk->bails != c->bails_seen) {
+    bailed = true;
     c->bails_seen = sk->bails;
     c->landings_seen = sk->landings;
     c->in_air = false;
@@ -158,6 +160,7 @@ chal_event_t chal_step(chal_t *c, const skater_t *sk, const tricks_t *tr) {
   }
 
   if (!ch) return CHAL_NONE;
+  if (bailed && ch->clean) return CHAL_FAILED; /* (time left: BAILED) */
   if (done) {
     if (ch->kind != CH_SCORE && ch->kind != CH_COMBO)
       c->result = (uint32_t)(c->time_left + 0.5f); /* seconds to spare */

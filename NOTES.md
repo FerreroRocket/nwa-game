@@ -1914,7 +1914,7 @@ aa23188 + ef695a1, C 656c931). What's there now:
   24.4 ms (camcorder 32.4 / 25.2), unchanged; play queue peak 1055 of
   1056.
 
-### Phase 3 (2026-12-09, in progress)
+### Phase 3 (2026-12-09 to 12-10, done)
 
 - The plan, phase status, decisions and acceptance checks: docs/spillway-plan.md
   (owner: update it at the end of every phase, then commit).
@@ -1980,14 +1980,26 @@ aa23188 + ef695a1, C 656c931). What's there now:
   a strip on the hill that kicks up level, gap 2 (17 m). Yellow lift
   pads behind D2-D5 (spawns d2top..d5top). test_drop_ins pushes on up
   to 7 m/s (D5's deck); all 9 strips ridden without a bail.
-- Open (committed before `make all`, at the owner's request): the play
-  test's queue peak is 1092 of 1056 (1058 with the car park alone):
-  needs triangles found. Goldens not re-recorded. Not yet looked at in
-  screenshots.
-- Next: D3 SKY GAP, D4 GIANT GAP, D5 DOUBLE DROP (their landings by
-  flight, as D2's would be: check the hill along each line first),
-  valley challenges, a fly path down the valley for the bench. Queue:
-  the plaza view is at 1055 of 1056; the towers need room found.
+- Done 2026-12-10 (details and reasons: docs/spillway-plan.md):
+  D4 rebuilt with an 11 m tower (from 18 m it cleared the hill into the
+  channel); D2's gap renamed FLARE GAP. Channel features (made by
+  captures/valley-plan/features.py, a marked block in city.lvl): V2 step
+  rail, kickers V3/V5/V8, V5 floor ledge and funbox with rail, walkway
+  rails on the north berm, V6 gated spillway (4 dividers, gantry), V7's
+  two drain gaps (kicker, grate strip, landing) and rail; each ridden in
+  test_valley_features. Challenges VALLEY RUN (new `clean=1`: a bail
+  fails it, card says BAILED), VALLEY SESSION (1,500), SKY GAP, GIANT
+  GAP, DOUBLE DROP, all proven (test_valley_challenges); spawn `valley`
+  and area SPILLWAY VALLEY. Bench fly path down the valley.
+- Queue: mega fog 265 -> 215, strips' far LOD (STRIP_FAR2_DEG), markers
+  not drawn past 48 m, D3's pad on a ground tile corner: play peak 1056
+  of 1056 (mega top; plaza 1055). Strike-spots test now needs 55%.
+- Figures: RAM 130,854 B; flash 2,293,760 B in sectors (budget 2304
+  KiB, one sector left); bench worst 31.8 / average 24.4 ms (camcorder
+  31.6 / 25.2), average by stage UP 0.18 XF 7.07 RA 9.39 DE 1.24 FX 0.78
+  PU 5.70.
+- Next: phase 4 (dressing and lighting). No triangle-queue, RAM or
+  flash room left: phase 4 must find its own.
 
 ## Fast builds and tests (2026-12-10)
 

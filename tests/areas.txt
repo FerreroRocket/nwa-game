@@ -68,8 +68,11 @@ views = 6,4,10>3,-1,28 0,1.2,32>0,-3,50 23.08,-6.02,73.81>35.08,-8.68,73.81
 
 [spillway]
 level = city
-rect = -130,55,110,222
-tests = test_valley test_drop_ins test_ground_over_drain test_lift_and_teleport
+rect = -300,55,110,222
+tests = test_valley test_drop_ins test_valley_features test_valley_challenges
+  test_ground_over_drain test_lift_and_teleport
 replays = valley
 views = -20,10,185>-70,-25,140 10,0,100>-40,-20,145
   -43.5,19,86>-50,-8,125 25,-12,128>58,-19,135
+  -25.6,-21.7,147.8>-41.1,-26.7,156.8 -137.7,-35.7,161.9>-156.7,-39.5,162.8
+  -177.4,-37.5,170.0>-191.9,-42.0,176.8 -197.3,-39.9,179.3>-212.7,-44.4,186.5

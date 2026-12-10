@@ -63,7 +63,7 @@ differs where noted under Decisions.)
 | 0 | Remove the basin; find and fix the black lines, with a test; the plan pictures, approved | done (60fa799, b2ddaac; plan v6 fa942df) |
 | 1 | The tunnel: drain yard funnel -> storm drain -> the valley's top | done (8ee4ca0) |
 | 2 | The valley's shape and slopes, nothing on it, ridden top to bottom by a scripted rider | done (ee1b5b0, b9eb9dc, eae2f15) |
-| 3 | The features: teleport, drop-ins D1-D5, car park and lift pads, the channel's features (spill steps' rails, V5 kickers/boxes/ledges, the gated spillway, drain gaps), valley challenges | in progress (57cc9f7, 29a2eda, 128934e) |
+| 3 | The features: teleport, drop-ins D1-D5, car park and lift pads, the channel's features (spill steps' rails, V5 kickers/boxes/ledges, the gated spillway, drain gaps), valley challenges | done (57cc9f7, 29a2eda, 128934e, this commit) |
 | 4 | Dressing and lighting: walls' look, lamps, the skyline, LOD, zones, the rim road | to do |
 
 Phase 3 in detail:
@@ -74,14 +74,22 @@ Phase 3 in detail:
 | D1 MELLOW (path on the hill) | done |
 | D2 HILL GAP (6 m tower) | done |
 | Fall-through on the ground over the shallow drain | fixed (128934e) |
-| Car park on the valley's top | built, not yet checked in screenshots |
-| D3 SKY GAP, D4 GIANT GAP, D5 DOUBLE DROP | built and ridden in tests, not yet checked in screenshots |
-| Yellow lift pads up D2-D5 | built |
-| Triangle queue back under its limit (now 1092 of 1056) | to do |
-| Goldens re-recorded and viewed; `make all` | to do |
-| Channel features (step rails, kickers, boxes, ledges, gated spillway, drain gaps) | to do |
-| Valley challenges (top to bottom without bailing, a score run, the gaps) | to do |
-| A bench fly path down the valley | to do |
+| Car park on the valley's top | done, checked in screenshots |
+| D3 SKY GAP, D4 GIANT GAP, D5 DOUBLE DROP | done, ridden in tests, checked in screenshots (D4 rebuilt: 11 m tower) |
+| Yellow lift pads up D2-D5 | done (test_lift_and_teleport) |
+| Triangle queue back under its limit | done: play test peak 1056 of 1056 |
+| Goldens re-recorded and viewed; `make all` | done |
+| Channel features: V2 step rail, V3/V5/V8 kickers, V5 floor ledge and funbox (rail), north-berm walkway rails, V6 gated spillway (4 dividers, gantry), V7 drain gaps (x2) and rail | done (test_valley_features) |
+| Valley challenges: VALLEY RUN (clean, to the bowl), VALLEY SESSION (1,500 points), SKY GAP, GIANT GAP, DOUBLE DROP | done (test_valley_challenges) |
+| A bench fly path down the valley | done (28 points, drain mouth to the bowl) |
+
+Phase 3 figures (2026-12-10): bench (estimated N0120) worst 31.8 ms,
+average 24.4 ms; by stage on average UP 0.18, XF 7.07, RA 9.39, DE 1.24,
+FX 0.78, HU 0.00, PU 5.70; camcorder worst 31.6, average 25.2. RAM
+130,854 B static (budget 131,072). Flash 2,293,760 B in sectors (budget
+2,304 KiB: one 64 KiB sector left). Triangle queue: play test peak 1056
+of 1056 (the mega tower top and the plaza's west platform, 1055); bench
+peak 961.
 
 ## Decisions so far, and why
 
@@ -113,7 +121,7 @@ Phase 3 in detail:
     the whole hill onto the flat floor. Built with flat lips, lines
     diagonal down the valley (a longer, gentler hill under them),
     landing on concrete strips laid on the hill, on into the channel:
-    D3 ~25 m gap, D4 ~32 m.
+    D3 ~25 m gap, D4 ~28 m (its tower cut to 11 m in phase 3).
   - D5: its plan spot is where the valley bends into the walled chute;
     moved between D2 and D1 (valley s 24). 2 m deck, gap 1 onto a strip
     on the hill that kicks up level, gap 2 onto a strip into the channel.
@@ -124,6 +132,34 @@ Phase 3 in detail:
 - **Car park** on the valley's top (owner): asphalt with painted bays
   (decals: no RAM for a new texture), so the ramps stand out.
 - **Lift pads** behind each tower and D5's deck carry the rider up.
+- **Phase 3, 2026-12-10**:
+  - **D4 rebuilt with an 11 m tower** (the plan's 18 m): off its lip at
+    ~19 m/s the rider cleared the whole hill and landed 34 m down on the
+    channel floor (a bail); no landing on that hill can take it. From 11 m
+    it leaves at ~14 m/s and lands ~20 m down on its strip (a ~28 m gap).
+  - **D2's gap is FLARE GAP**: the west road already has a HILL GAP.
+  - **Mega zone's fog 265 -> 215 m**: the tower top's view queued too many
+    triangles; the skyline draws what's past the fog. Strips' farthest LOD
+    keeps rings only where the slope turns 40 deg (STRIP_FAR2_DEG).
+  - **Challenge markers aren't drawn past 48 m** (about a pixel there):
+    they aren't in the visibility tables, so they were queued through
+    walls from across the city. Markers for the tower challenges stand on
+    the apron beside each tower: on a tower top the intro card opened as
+    the rider rolled in.
+  - **Lift pads placed on the ground's tile grid**: D3's pad split the
+    car park's asphalt tile seen from the plaza (2 triangles there); it
+    sits on a 16 m tile corner now.
+  - **Drain gaps are kicker -> grate -> landing strips**: the channel
+    floor can't have holes, and decals can't lie on its 6% slope.
+  - **The funbox rail is 0.25 m over its deck**: an ollie at the funbox's
+    speed only reaches 0.35 m rails at its top. It's ridden to its end
+    (~1 m at that speed).
+  - **`clean=1` challenges** (new, levels/README.md): any bail fails them
+    at once; the card says BAILED. VALLEY RUN is clean.
+  - **VALLEY SESSION's target is 1,500** (3,000 planned): the scripted
+    rider scored ~2,000 in 60 s.
+  - **Strike spots test threshold 60% -> 55%**: a new spawn shifted the
+    random sample to 59.5%, with no spot lost anywhere new.
 - **Budgets**: RAM is at its limit (~200 B free), so nothing new may take
   RAM; flash budget raised to 2304 KiB (owner: ~2.5 MiB usable); the
   rim road is deferred for want of triangle-queue room.

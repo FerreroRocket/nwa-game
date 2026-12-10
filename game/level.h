@@ -261,6 +261,7 @@ typedef struct {
   int16_t gap, seg;
   uint32_t target;
   uint16_t time_s;   /* time limit */
+  uint8_t clean;     /* failed by any bail */
   float mx, my, mz;  /* its marker in the world */
 } lvl_challenge_t;
 

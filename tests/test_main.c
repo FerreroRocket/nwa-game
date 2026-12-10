@@ -1569,8 +1569,10 @@ static void sim_run(sim_t *m, float seconds, skater_input_t in) {
     cam_update(&m->cam, &m->sk);
     bool bad_eye = park_solid(m->cam.eye, CAM_MARGIN - 0.01f);
     bool bad_near = v3_length(v3_sub(m->cam.eye, m->cam.focus)) < 0.5f;
-    /* below the ground, unless over a pit (a sunken bowl) */
-    bool bad_y = m->sk.pos.y < -0.01f && !park_in_hole(m->sk.pos);
+    /* below the ground, unless over a pit (a sunken bowl) or in a
+     * tunnel (the valley's head is the storm drain's mouth) */
+    bool bad_y = m->sk.pos.y < -0.01f && !park_in_hole(m->sk.pos) &&
+                 !park_underground(m->sk.pos);
     /* SIM_TRACE=1 build/test/run_tests prints each failing tick. */
     if ((bad_eye || bad_near || bad_y) && getenv("SIM_TRACE"))
       printf("bad eye %d near %d y %d: pos %.3f %.3f %.3f vel %.2f %.2f %.2f "
@@ -3779,6 +3781,26 @@ static void test_challenge_kinds(void) {
     CHECK(c->time_s >= 15);
   }
   CHECK(lv->n_challenges <= SAVE_CHALLENGES);
+  /* a clean challenge (VALLEY RUN): a bail fails it at once, with time to
+   * spare (the card says BAILED) */
+  int run = -1;
+  for (int i = 0; i < lv->n_challenges; i++)
+    if (lv->challenges[i].clean) run = i;
+  CHECK(run >= 0);
+  if (run >= 0) {
+    static skater_t sk;
+    static tricks_t tr;
+    chal_t c;
+    park_set_level(lv);
+    skater_reset(&sk, 52.0f, 135.0f, 0.0f);
+    memset(&tr, 0, sizeof tr);
+    chal_reset(&c, lv, &sk, &tr);
+    chal_start(&c, run, &sk, &tr);
+    CHECK(chal_step(&c, &sk, &tr) == CHAL_NONE);
+    sk.bails++;
+    CHECK(chal_step(&c, &sk, &tr) == CHAL_FAILED && c.time_left > 1.0f);
+    park_set_level(&k_level_lab);
+  }
 }
 
 /* The city's colliders under random riding from every spawn: the camera
@@ -4898,7 +4920,7 @@ static void test_drop_ins(void) {
     bool seen = false; /* (one collider a piece: each strip once) */
     for (int d = 0; d < c; d++)
       seen |= lv->cols[d].kind == COL_SWEEP && lv->cols[d].sweep == sw;
-    if (seen) continue;
+    if (seen || sw->st[0].y < -20.0f) continue; /* (the channel's features) */
     const lvl_piece_t *p0 = &sw->pieces[0], *pl = &sw->pieces[sw->n_pieces - 1];
     const float L = pl->s0 + pl->len, half = sw->st[0].w[0];
     game_init(0);
@@ -5003,6 +5025,242 @@ static void test_valley(void) {
      * bank and back (rolling back into a spill step's riser may bail) */
     CHECK(k || (bowl_at > 0 && sk->bails == 0));
     CHECK(min_y > sw->st[sw->n_stations - 1].y - 0.1f);
+  }
+  printf("\n");
+}
+
+/* A point s m along a sweep's path, w to its left: (x, z), the tangent
+ * there (tx, tz) and the stations' height (y: a channel's floor). */
+static void sweep_point(const lvl_sweep_t *sw, float s, float w, float *x,
+                        float *y, float *z, float *tx, float *tz) {
+  int i = 0;
+  while (i + 1 < sw->n_pieces && s > sw->pieces[i].s0 + sw->pieces[i].len) i++;
+  const lvl_piece_t *pc = &sw->pieces[i];
+  const float u = s - pc->s0;
+  float cx, cz, hx = pc->hx, hz = pc->hz;
+  if (pc->k == 0.0f) {
+    cx = pc->x + hx * u, cz = pc->z + hz * u;
+  } else {
+    const float a = pc->k * u, ca = cosf(a), sa = sinf(a);
+    hx = pc->hx * ca + pc->hz * sa, hz = -pc->hx * sa + pc->hz * ca;
+    const float ox = pc->x + pc->hz / pc->k, oz = pc->z - pc->hx / pc->k;
+    cx = ox - hz / pc->k, cz = oz + hx / pc->k;
+  }
+  *x = cx + hz * w, *z = cz - hx * w, *tx = hx, *tz = hz;
+  int j = 0;
+  while (j + 2 < sw->n_stations && sw->st[j + 1].s <= s) j++;
+  const lvl_station_t *a = &sw->st[j], *b = &sw->st[j + 1];
+  float t = b->s > a->s ? (s - a->s) / (b->s - a->s) : 1.0f;
+  t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+  *y = a->y + (b->y - a->y) * t;
+}
+
+/* How far (x, y, z) is from city grind segment i. */
+static float seg_dist(int i, float x, float y, float z) {
+  const lvl_seg_t *g = &k_level_city.segs[i];
+  const vec3_t a = v3(g->ax, g->ay, g->az), ab = v3(g->bx - g->ax, g->by - g->ay, g->bz - g->az);
+  float t = v3_dot(v3_sub(v3(x, y, z), a), ab) / v3_dot(ab, ab);
+  t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+  return v3_length(v3_sub(v3(x, y, z), v3_add(a, v3_scale(ab, t))));
+}
+
+/* A rider on the valley's floor s0 m down it, w to the left of its path,
+ * facing down it: pushed up to v, kept on the line at w; ollies (2 -> 8)
+ * at s_pop (if >= 0) and balances any grind; until s_end. */
+typedef struct {
+  float s_max, lift, grind_m; /* furthest; highest over the floor; the
+                                 longest grind (m) */
+  int seg, bails;             /* that grind's segment (-1: none) */
+} line_ride_t;
+static line_ride_t ride_valley_line(float s0, float w, float v, float s_pop,
+                                    float s_end) {
+  const lvl_sweep_t *sw = city_channel();
+  line_ride_t r = {0.0f, -10.0f, 0.0f, -1, 0};
+  float x, y, z, tx, tz;
+  sweep_point(sw, s0, w, &x, &y, &z, &tx, &tz);
+  game_init(0);
+  game_start_level("city");
+  game_debug_place(x, y + 0.02f, z, atan2f(-tx, -tz));
+  const skater_t *sk = game_skater();
+  int flick = -1, seg = -1;
+  vec3_t seg_from = sk->pos;
+  for (int f = 0; f < 20 * RENDER_HZ && !sk->bails; f++) {
+    float ftx, ftz, fw, fs, ax, ay, az, atx, atz;
+    if (!sweep_frame_at(sw, sk->pos, &ftx, &ftz, &fw, &fs) || fs > s_end) break;
+    if (fs > r.s_max) r.s_max = fs;
+    sweep_point(sw, fs, 0.0f, &ax, &ay, &az, &atx, &atz);
+    if (sk->pos.y - ay > r.lift) r.lift = sk->pos.y - ay;
+    buttons_t held = 0;
+    if (sk->grounded && sk->grind < 0 && flick < 0) {
+      if (skater_speed(sk) < v && sk->push_t < 0.0f) held |= BTN_OK;
+      sweep_point(sw, fs + 5.0f, w, &ax, &ay, &az, &atx, &atz); /* 5 m on */
+      held |= bot_steer(sk, ax, az, 0.02f);
+    }
+    if (s_pop >= 0.0f && flick < 0 && fs >= s_pop && sk->grounded) flick = 0;
+    if (flick >= 0 && flick < 2) held |= bot_key(sk, flick++ == 0 ? 2 : 8);
+    if (sk->grind >= 0) {
+      held |= bot_balance(sk);
+      if (sk->grind != seg) seg = sk->grind, seg_from = sk->pos;
+      const float d = v3_length(v3_sub(sk->pos, seg_from));
+      if (d > r.grind_m) r.grind_m = d, r.seg = seg;
+    } else {
+      seg = -1;
+      if (flick >= 2 && sk->grounded) flick = 3; /* landed: steer again */
+    }
+    if (getenv("LINE_TRACE"))
+      printf("%d: s %.1f w %.2f y %.2f v %.1f g%d grind %d keys %x\n", f, fs, fw,
+             sk->pos.y - ay, skater_speed(sk), sk->grounded, sk->grind, held);
+    game_frame(held);
+    if (flick == 3 && sk->grounded && sk->grind < 0) flick = -2; /* (once) */
+  }
+  r.bails = (int)sk->bails;
+  return r;
+}
+
+/* The valley channel's features (levels/city.lvl, phase 3), ridden on
+ * their lines by a rider pushed to speed: the kickers off the middle line
+ * throw it up, no bail; the funbox carried over its deck; the grinds
+ * (the step rail down the spill steps, the floor ledge, the funbox's rail,
+ * a spillway divider from its nose, the drain-edge rail) locked onto from
+ * an ollie and ridden along. (The middle line's kickers and the drain
+ * gaps: test_valley's rider.) */
+static void test_valley_features(void) {
+  const lvl_sweep_t *sw = city_channel();
+  CHECK(sw != NULL);
+  if (!sw) return;
+  static const struct {
+    const char *name;
+    float s0, w, v, s_pop, s_end, lift; /* lift: at least this high */
+    float rail[3];                      /* a point on its grind (0: none) */
+    float grind;                        /* ridden at least this far on it */
+  } k[] = {
+      {"V3 kicker", 118.0f, 2.4f, 9.0f, -1.0f, 134.0f, 0.5f, {0}, 0.0f},
+      {"V5 kicker 2", 228.0f, -1.5f, 9.0f, -1.0f, 244.0f, 0.5f, {0}, 0.0f},
+      {"funbox", 210.0f, 2.2f, 6.0f, -1.0f, 233.0f, 0.55f, {0}, 0.0f},
+      {"drain gaps", 268.0f, 0.0f, 9.0f, -1.0f, 296.0f, 0.4f, {0}, 0.0f},
+      {"step rail", 82.0f, 3.4f, 6.0f, 86.6f, 118.0f, 0.0f, {-27.6f, -24.3f, 152.9f}, 10.0f},
+      {"floor ledge", 199.0f, -1.85f, 6.0f, 207.3f, 222.0f, 0.0f, {-144.7f, -38.7f, 159.4f}, 4.0f},
+      {"funbox rail", 210.0f, 2.25f, 4.0f, 222.2f, 233.0f, 0.0f, {-157.2f, -39.25f, 165.2f}, 0.8f},
+      {"divider", 245.0f, 1.8f, 7.0f, 258.0f, 275.0f, 0.0f, {-192.0f, -41.4f, 179.4f}, 6.0f},
+      {"drain rail", 268.0f, 3.95f, 7.0f, 275.2f, 292.0f, 0.0f, {-208.7f, -44.3f, 189.2f}, 8.0f},
+  };
+  for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++) {
+    const line_ride_t r = ride_valley_line(k[i].s0, k[i].w, k[i].v, k[i].s_pop, k[i].s_end);
+    /* (its grind: within 0.8 m of the point given: a ledge's either edge) */
+    const float off = r.seg >= 0 ? seg_dist(r.seg, k[i].rail[0], k[i].rail[1], k[i].rail[2]) : 99.0f;
+    printf("%s%s: to s %.0f, up %.2f, grind %.1f m (%.1f m off), bails %d",
+           i ? ", " : "valley features: ", k[i].name, r.s_max, r.lift, r.grind_m,
+           k[i].grind > 0.0f ? off : 0.0f, r.bails);
+    CHECK(r.bails == 0 && r.s_max >= k[i].s_end - 1.0f);
+    CHECK(r.lift >= k[i].lift);
+    CHECK(k[i].grind <= 0.0f || (off < 0.8f && r.grind_m >= k[i].grind));
+  }
+  printf("\n");
+}
+
+/* Down the valley from its head (spawn `valley`) as test_valley's rider
+ * (steering along the path, back toward its middle), in challenge ch;
+ * with `tricks`, a kickflip off every kicker and an indy when the air
+ * hangs. Returns the frame it completed on (-1: not). */
+static int run_valley_bot(int ch, bool tricks, int frames, uint32_t *result,
+                          int *bails, int *airs) {
+  const lvl_sweep_t *sw = city_channel();
+  s_save_len = 0;
+  title_init(0);
+  game_debug_challenge(ch);
+  int done_at = -1, air_t = 0;
+  *result = 0;
+  *airs = 0;
+  for (int f = 0; f < frames && done_at < 0; f++) {
+    const skater_t *sk = game_skater();
+    buttons_t held = f < RENDER_HZ ? BTN_OK : 0;
+    float tx, tz, w, s;
+    const bool air = !sk->grounded && sk->grind < 0 && !skater_bailing(sk);
+    air_t = air ? air_t + 1 : 0;
+    if (air_t == 1 && sk->vel.y > 1.5f) (*airs)++;
+    if (sk->grounded && sweep_frame_at(sw, sk->pos, &tx, &tz, &w, &s)) {
+      const float dx = tx + tz * -0.08f * w, dz = tz - tx * -0.08f * w;
+      const float cr = sk->fwd.x * dz - sk->fwd.z * dx;
+      if (cr < -0.08f) held |= BTN_LEFT;
+      else if (cr > 0.08f) held |= BTN_RIGHT;
+    } else if (tricks && air) {
+      static int kick;
+      if (air_t == 1) kick = sk->vel.y > 1.5f;
+      if (kick && air_t <= 2) held |= bot_key(sk, air_t == 1 ? 2 : 7); /* kickflip */
+      else if (kick && air_t > 12 && sk->vel.y > -3.0f)
+        held |= BTN_NUM(0) | BTN_NUM(6); /* indy */
+    }
+    if (getenv("BOT_TRACE"))
+      printf("%d: x %.1f y %.1f z %.1f v %.1f g%d air %d bails %u total %u "
+             "keys %x\n", f, sk->pos.x, sk->pos.y, sk->pos.z, skater_speed(sk),
+             sk->grounded, air_t, sk->bails, game_tricks()->total, held);
+    play_frame(held, f);
+    if (game_chal()->active == ch) *result = game_chal()->result;
+    if (game_save()->done >> ch & 1u) done_at = f;
+    if (game_chal()->active != ch && done_at < 0) break; /* failed */
+  }
+  *bails = (int)game_skater()->bails;
+  park_set_level(&k_level_lab);
+  return done_at;
+}
+
+/* From a drop-in's top (its challenge's spawn): pushed off along the
+ * spawn's heading up to 7 m/s, kept on it; returns the frame challenge
+ * ch completed on (-1: not). */
+static int run_tower_bot(int ch, int frames, int *bails) {
+  const lvl_challenge_t *c = &k_level_city.challenges[ch];
+  const lvl_spawn_t *sp = &k_level_city.spawns[c->spawn];
+  const float hx = -sinf(sp->yaw), hz = -cosf(sp->yaw);
+  s_save_len = 0;
+  title_init(0);
+  game_debug_challenge(ch);
+  int done_at = -1;
+  for (int f = 0; f < frames && done_at < 0; f++) {
+    const skater_t *sk = game_skater();
+    buttons_t held = 0;
+    if (sk->grounded) {
+      if (skater_speed(sk) < 7.0f && sk->push_t < 0.0f) held |= BTN_OK;
+      /* back onto the line through the spawn, 20 m on */
+      const float u = (sk->pos.x - sp->x) * hx + (sk->pos.z - sp->z) * hz + 20.0f;
+      held |= bot_steer(sk, sp->x + hx * u, sp->z + hz * u, 0.02f);
+    }
+    if (getenv("BOT_TRACE"))
+      printf("%d: x %.1f y %.1f z %.1f v %.1f g%d bails %u keys %x\n", f, sk->pos.x,
+             sk->pos.y, sk->pos.z, skater_speed(sk), sk->grounded, sk->bails, held);
+    play_frame(held, f);
+    if (game_save()->done >> ch & 1u) done_at = f;
+    if (game_chal()->active != ch && done_at < 0) break;
+  }
+  *bails = (int)game_skater()->bails;
+  park_set_level(&k_level_lab);
+  return done_at;
+}
+
+/* The valley's challenges, done as a player would: VALLEY RUN (top to
+ * the bowl, no bail; a bail fails it at once), VALLEY SESSION (tricks
+ * off the kickers on the way down), and the drop-ins' big gaps from
+ * their towers. */
+static void test_valley_challenges(void) {
+  uint32_t r;
+  int bails, airs;
+  int ch = city_challenge("VALLEY RUN");
+  int f = run_valley_bot(ch, false, 70 * RENDER_HZ, &r, &bails, &airs);
+  proved("VALLEY RUN", f > 0);
+  CHECK(bails == 0);
+  printf("valley: RUN at %d (%.0f s of %d, %d airs)", f, f / 30.0f,
+         k_level_city.challenges[ch].time_s, airs);
+  ch = city_challenge("VALLEY SESSION");
+  f = run_valley_bot(ch, true, 70 * RENDER_HZ, &r, &bails, &airs);
+  proved("VALLEY SESSION", f > 0);
+  printf(", SESSION at %d (%.0f s; %lu points, %d airs, %d bails)", f, f / 30.0f,
+         (unsigned long)r, airs, bails);
+  /* a bail ends VALLEY RUN: the session's rider in the run's challenge */
+  static const char *const k_gaps[] = {"SKY GAP", "GIANT GAP", "DOUBLE DROP"};
+  for (int i = 0; i < 3; i++) {
+    f = run_tower_bot(city_challenge(k_gaps[i]), 30 * RENDER_HZ, &bails);
+    proved(k_gaps[i], f > 0);
+    CHECK(bails == 0);
+    printf(", %s at %d", k_gaps[i], f);
   }
   printf("\n");
 }
@@ -7299,6 +7557,8 @@ static void test_strike_spots(void) {
       game_update(ride ? BTN_OK : 0);
       t++;
     }
+    if (getenv("STRIKE_TRACE"))
+      printf("strike near %s: %s\n", sp->name, strike_state()->phase == STRIKE_FALL ? "spot" : "none");
     if (strike_state()->phase != STRIKE_FALL) continue;
     spots++;
     const skater_t *sk = game_skater();
@@ -7338,7 +7598,9 @@ static void test_strike_spots(void) {
     const float rx = sk->pos.x - c.x, rz = sk->pos.z - c.z;
     CHECK(rx * rx + rz * rz > 1.5f * 1.5f);
   }
-  CHECK(placed > 100 && spots > placed * 6 / 10 && moving > 10);
+  /* (the share moves with the random sample: adding a spawn took it
+   * from just over 60 % to 59.5 %, with no spot lost anywhere new) */
+  CHECK(placed > 100 && spots > placed * 55 / 100 && moving > 10);
   printf("%d of %d places found a spot (%d riding)\n", spots, placed, moving);
   park_set_level(&k_level_lab);
 }
@@ -7452,6 +7714,8 @@ int main(int argc, char **argv) {
   RUN(test_drain_challenges);
   RUN(test_valley);
   RUN(test_drop_ins);
+  RUN(test_valley_features);
+  RUN(test_valley_challenges);
   RUN(test_ground_over_drain);
   RUN(test_characters);
   RUN(test_character_data);

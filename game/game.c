@@ -1708,12 +1708,18 @@ static float under_light(const level_t *lv, vec3_t p) {
   return k < UNDER_RIDER_MIN ? UNDER_RIDER_MIN : k > 1.0f ? 1.0f : k;
 }
 
-static void draw_markers(const level_t *lv) {
+/* Markers further than this aren't drawn: about a pixel across there (0.5
+ * m), and they're not in the visibility tables, so they'd be queued (16
+ * triangles each) through walls and from across the city. */
+#define MARKER_DRAW_DIST 48.0f
+static void draw_markers(const level_t *lv, vec3_t eye) {
   float spin = (float)s.ticks * (1.5f * TICK_DT);
   mat4_t rot = m4_rotate_y(spin);
   for (int i = 0; i < lv->n_challenges; i++) {
     const lvl_challenge_t *ch = &lv->challenges[i];
     if (s.chal.active >= 0 && s.chal.active != i) continue;
+    const float dx = ch->mx - eye.x, dz = ch->mz - eye.z;
+    if (dx * dx + dz * dz > MARKER_DRAW_DIST * MARKER_DRAW_DIST) continue;
     bool done = i < SAVE_CHALLENGES && (s.save.done >> i & 1u);
     mat4_t m = m4_translate(v3(ch->mx, ch->my, ch->mz));
     m = m4_mul(&m, &rot);
@@ -1937,7 +1943,7 @@ static void render_scene(void) {
     find_sign_labels(s.lv, cam.eye);
     find_zzz(&s.sk);
   }
-  if (s.state != ST_CHARS) draw_markers(s.lv);
+  if (s.state != ST_CHARS) draw_markers(s.lv, cam.eye);
   if (skater) {
     strike_draw(&s_pose);
     rider_shadow_begin(&s.sk);
@@ -2477,7 +2483,8 @@ static void draw_card(const surface_t *sf) {
       card_line(&c, "OK START   BACK CANCEL", UI_GOOD);
       break;
     case CARD_FAILED:
-      card_line(&c, "TIME UP", UI_BAD);
+      card_line(&c, ch->clean && s.chal.time_left > 0.0f ? "BAILED" : "TIME UP",
+                UI_BAD);
       card_line(&c, ch->name, UI_HI);
       card_line(&c, "", UI_TEXT);
       card_line(&c, "OK RETRY   BACK SKATE ON", UI_GOOD);
